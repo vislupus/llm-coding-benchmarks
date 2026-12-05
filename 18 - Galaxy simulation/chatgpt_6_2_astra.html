@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Protogalaxy — 10,000-body simulation</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, -apple-system, sans-serif;
+      color: #303940;
+      background: rgb(220, 220, 220);
+    }
+    html, body {
+      width: 100%; height: 100%; margin: 0;
+      overflow: hidden;
+      background: rgb(220, 220, 220);
+    }
+    canvas { display: block; }
+    #label, #controls {
+      position: fixed;
+      z-index: 2;
+      left: clamp(12px, 2.5vw, 30px);
+    }
+    #label { top: 18px; pointer-events: none; }
+    #label strong {
+      font-size: 12px; font-weight: 650; letter-spacing: .19em;
+      text-transform: uppercase;
+    }
+    #stats {
+      margin-top: 4px; font: 11px/1.5 ui-monospace, monospace;
+      color: #4c575e; font-variant-numeric: tabular-nums;
+    }
+    #controls {
+      bottom: 16px; display: flex; gap: 5px; flex-wrap: wrap;
+      max-width: calc(100vw - 24px);
+    }
+    button {
+      appearance: none; cursor: pointer;
+      border: 1px solid #aab0b2; border-radius: 5px;
+      background: rgba(226, 226, 226, .88); color: #354047;
+      font: 11px system-ui, sans-serif; padding: 5px 9px;
+    }
+    button:hover, button:focus-visible { background: #eeeeec; }
+  </style>
+</head>
+<body>
+  <div id="label">
+    <strong>Protogalaxy</strong>
+    <div id="stats">Condensing the initial cloud…</div>
+  </div>
+  <div id="controls" aria-label="Simulation controls">
+    <button id="pause" title="Space">Pause</button>
+    <button id="trails" title="T" aria-pressed="true">Trails: on</button>
+    <button id="restart" title="R">Restart</button>
+    <button id="offline">Save offline copy</button>
+  </div>
+
+  <script id="p5-library"
+    src="https://cdn.jsdelivr.net/npm/p5@1.9.4/lib/p5.min.js"></script>
+  <script>
+  "use strict";
+
+  // Capture the clean document before p5 adds its canvas. The exported
+  // version embeds the library as a data URL and has no external assets.
+  const cleanPage = document.documentElement.cloneNode(true);
+  document.getElementById("offline").onclick = async function () {
+    this.disabled = true;
+    try {
+      const page = cleanPage.cloneNode(true);
+      const lib = page.querySelector("#p5-library");
+      if (!lib.getAttribute("src").startsWith("data:")) {
+        const response = await fetch(lib.getAttribute("src"));
+        if (!response.ok) throw new Error("Could not download p5.js");
+        const blob = new Blob([await response.arrayBuffer()],
+                              {type: "text/javascript"});
+        lib.setAttribute("src", await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        }));
+      }
+      const url = URL.createObjectURL(new Blob(
+        ["<!doctype html>\n", page.outerHTML], {type: "text/html"}
+      ));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "protogalaxy-offline.html";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e) {
+      alert("Could not save the offline copy: " + e.message);
+    } finally {
+      this.disabled = false;
+    }
+  };
+
+  p5.disableFriendlyErrors = true;
+
+  new p5(sk => {
+    // Dimensionless units. Positions are in the plane of the galaxy;
+    // the slight inclination seen on screen is only a camera projection.
+    const N = 10000;
+    const G = 1.55e-6;
+    const DT = 1 / 30;
+    const HALF = DT / 2;
+    const EPS2 = 0.010 ** 2;            // stellar gravity softening
+    const CORE_MU = G * 11000;         // compact, fixed Plummer core
+    const CORE2 = 0.057 ** 2;
+    const HALO_V2 = 0.125 ** 2;        // cored logarithmic halo
+    const HALO_R2 = 0.70 ** 2;
+    const LEAF = 8;
+    const THETA2 = 0.62 ** 2;          // smaller = stricter tree opening
+    const MAX_HIT = 0.0012;            // physical, not rendered, radius
+    const PAD = 2 * MAX_HIT;
+    const HISTORY = 13;                // ~0.43 simulation seconds of trail
+
+    const stars = [];
+    const pool = [];                   // reused quadtree nodes
+    const next = new Int32Array(N);    // linked lists inside leaf buckets
+    const mergeI = new Int32Array(N >> 1);
+    const mergeJ = new Int32Array(N >> 1);
+    let used = 0, nMerge = 0, findMergers = false;
+    let time = 0, carry = 0, paused = false, trails = true;
+
+    const stats = document.getElementById("stats");
+    const pauseBtn = document.getElementById("pause");
+    const trailsBtn = document.getElementById("trails");
+
+    // -------- Initial conditions -----------------------------------------
+
+    function appearance(b) {
+      b.diam = Math.min(6.5, 0.52 + (0.78 + 0.44*b.spark)*Math.sqrt(b.m));
+      b.ink = Math.min(1, 0.07 + 0.51*Math.log1p(b.m) + 0.30*b.spark);
+      b.hit = Math.min(MAX_HIT, 0.00032*Math.cbrt(b.m));
+    }
+
+    function restart() {
+      sk.randomSeed(64193);             // reproducible collapse
+      stars.length = 0;
+      let mass = 0;
+
+      for (let i = 0; i < N; ++i) {
+        let r;
+        do {
+          // Exponential surface density: radial density ∝ r exp(-r/R).
+          r = -0.38*Math.log(Math.max(1e-15, sk.random()*sk.random()));
+        } while (r > 1.16 || r < 1e-5);
+
+        const u = sk.random(2*Math.PI);
+        // Two diffuse overdensities, NOT logarithmic spiral coordinates.
+        const a = u - 0.26*Math.sin(2*(u - 0.36)) - 0.035*Math.sin(3*u);
+        const p = sk.createVector(1.02*r*Math.cos(a), 0.98*r*Math.sin(a));
+        const m = 0.5 + 2.3*Math.pow(sk.random(), 3);
+        stars.push({
+          p, old: p.copy(), v: sk.createVector(), a: sk.createVector(),
+          m, spark: sk.random(), hit: 0, diam: 0, ink: 0,
+          busy: false, dead: false
+        });
+        mass += m;
+      }
+
+      for (const b of stars) {
+        b.m *= N/mass;                  // initial disk mass = 10,000
+        appearance(b);
+      }
+
+      // Enclosed disk mass is only a streaming-speed estimate for the
+      // initial conditions. Subsequent disk forces come from the tree.
+      const radial = stars.slice().sort((a,b) => a.p.magSq() - b.p.magSq());
+      let enclosed = 0;
+      for (const b of radial) {
+        const r2 = b.p.magSq(), r = Math.sqrt(r2);
+        const omega2 =
+          CORE_MU / Math.pow(r2 + CORE2, 1.5) +
+          HALO_V2 / (r2 + HALO_R2) +
+          G*(enclosed + 0.5*b.m) / Math.pow(r2 + 0.05**2, 1.5);
+
+        const vc = r*Math.sqrt(omega2);
+        const vt = vc*(0.80 + 0.070*r + 0.065*sk.randomGaussian());
+        const vr = vc*(-0.12 + 0.115*sk.randomGaussian());
+        b.v.set((vr*b.p.x - vt*b.p.y)/r, (vr*b.p.y + vt*b.p.x)/r);
+        enclosed += b.m;
+      }
+
+      time = carry = 0;
+      newest = -1;
+      validHistory = 0;
+      paused = false;
+      pauseBtn.textContent = "Pause";
+      forces(false);
+      recordStep();
+      updateStats();
+    }
+
+    // -------- Pooled, bucketed quadtree ----------------------------------
+    // All particle positions, velocities and accelerations, and all node
+    // centers of mass and acceleration fields, are p5.Vector instances.
+    // Hot loops add into their x/y components to avoid temporary vectors.
+
+    function node(x, y, h) {
+      const i = used++;
+      let n = pool[i];
+      if (!n) pool[i] = n = {c: sk.createVector(), f: sk.createVector()};
+      n.x = x; n.y = y; n.h = h;
+      n.kid = -1; n.head = -1; n.n = 0;
+      n.f.set(0, 0);
+      n.xx = n.xy = n.yy = 0;          // symmetric tidal-field tensor
+      return n;
+    }
+
+    function grow(n, depth) {
+      let m = 0, sx = 0, sy = 0;
+      if (n.n > LEAF && depth < 24) {
+        const h = n.h/2;
+        n.kid = used;
+        for (let q = 0; q < 4; ++q)
+          node(n.x + ((q&1) ? h : -h), n.y + ((q&2) ? h : -h), h);
+
+        let i = n.head;
+        n.head = -1;
+        while (i >= 0) {
+          const after = next[i], p = stars[i].p;
+          const q = (p.x >= n.x ? 1 : 0) | (p.y >= n.y ? 2 : 0);
+          const c = pool[n.kid + q];
+          next[i] = c.head; c.head = i; ++c.n;
+          i = after;
+        }
+        for (let q = 0; q < 4; ++q) {
+          const c = pool[n.kid + q];
+          if (!c.n) continue;
+          grow(c, depth + 1);
+          m += c.m; sx += c.m*c.c.x; sy += c.m*c.c.y;
+        }
+      } else {
+        for (let i = n.head; i >= 0; i = next[i]) {
+          const b = stars[i];
+          m += b.m; sx += b.m*b.p.x; sy += b.m*b.p.y;
+        }
+      }
+      n.m = m;
+      n.c.set(sx/m, sy/m);
+
+      // A bound around the center of mass, used for safe cell opening.
+      let radius = 0;
+      if (n.kid < 0) {
+        let max2 = 0;
+        for (let i = n.head; i >= 0; i = next[i]) {
+          const p = stars[i].p, x = p.x-n.c.x, y = p.y-n.c.y;
+          max2 = Math.max(max2, x*x + y*y);
+        }
+        radius = Math.sqrt(max2);
+      } else {
+        for (let q = 0; q < 4; ++q) {
+          const c = pool[n.kid + q];
+          if (!c.n) continue;
+          const x = c.c.x-n.c.x, y = c.c.y-n.c.y;
+          radius = Math.max(radius, Math.sqrt(x*x+y*y) + c.radius);
+        }
+      }
+      n.radius = radius;
+    }
+
+    // Exact softened Newtonian interaction for a nearby unordered pair.
+    function direct(i, j) {
+      const a = stars[i], b = stars[j];
+      const x = b.p.x-a.p.x, y = b.p.y-a.p.y, r2 = x*x+y*y;
+      const inv = 1/Math.sqrt(r2 + EPS2);
+      const k = G*inv*inv*inv, ka = k*b.m, kb = k*a.m;
+      a.a.x += ka*x; a.a.y += ka*y;
+      b.a.x -= kb*x; b.a.y -= kb*y;
+
+      if (findMergers && r2 < PAD*PAD && !a.busy && !b.busy) {
+        const hit = a.hit+b.hit, vx = b.v.x-a.v.x, vy = b.v.y-a.v.y;
+        // Contact, approaching, and negative relative two-body energy.
+        if (r2 < hit*hit && x*vx+y*vy < 0 &&
+            vx*vx+vy*vy < 2*G*(a.m+b.m)*inv) {
+          a.busy = b.busy = true;
+          mergeI[nMerge] = i; mergeJ[nMerge++] = j;
+        }
+      }
+    }
+
+    // Mutual tree walk: a distant cell pair is visited once, supplying
+    // both cells with an acceleration AND its first spatial derivative.
+    function between(a, b) {
+      const x = b.c.x-a.c.x, y = b.c.y-a.c.y, r2 = x*x+y*y;
+      const reach = a.radius + b.radius + PAD;
+      if (reach*reach < THETA2*r2) {
+        const u = 1/(r2 + EPS2), k = G*u*Math.sqrt(u);
+        const ka = k*b.m, kb = k*a.m;
+        a.f.x += ka*x; a.f.y += ka*y;
+        b.f.x -= kb*x; b.f.y -= kb*y;
+        const xx = 3*u*x*x-1, xy = 3*u*x*y, yy = 3*u*y*y-1;
+        a.xx += ka*xx; a.xy += ka*xy; a.yy += ka*yy;
+        b.xx += kb*xx; b.xy += kb*xy; b.yy += kb*yy;
+        return;
+      }
+
+      if (a.kid < 0 && b.kid < 0) {
+        for (let i = a.head; i >= 0; i = next[i])
+          for (let j = b.head; j >= 0; j = next[j]) direct(i, j);
+        return;
+      }
+      if (a.kid < 0 || (b.kid >= 0 && b.radius > a.radius)) {
+        const t = a; a = b; b = t;
+      }
+      for (let q = 0; q < 4; ++q) {
+        const c = pool[a.kid + q];
+        if (c.n) between(c, b);
+      }
+    }
+
+    function within(n) {
+      if (n.n < 2) return;
+      if (n.kid < 0) {
+        for (let i = n.head; i >= 0; i = next[i])
+          for (let j = next[i]; j >= 0; j = next[j]) direct(i, j);
+        return;
+      }
+      for (let q = 0; q < 4; ++q) {
+        const a = pool[n.kid + q];
+        if (!a.n) continue;
+        within(a);
+        for (let k = 0; k < q; ++k) {
+          const b = pool[n.kid + k];
+          if (b.n) between(a, b);
+        }
+      }
+    }
+
+    function distribute(n) {
+      if (n.kid < 0) {
+        for (let i = n.head; i >= 0; i = next[i]) {
+          const b = stars[i], x = b.p.x-n.c.x, y = b.p.y-n.c.y;
+          b.a.x += n.f.x + n.xx*x + n.xy*y;
+          b.a.y += n.f.y + n.xy*x + n.yy*y;
+        }
+      } else {
+        for (let q = 0; q < 4; ++q) {
+          const c = pool[n.kid + q];
+          if (!c.n) continue;
+          const x = c.c.x-n.c.x, y = c.c.y-n.c.y;
+          c.f.x += n.f.x + n.xx*x + n.xy*y;
+          c.f.y += n.f.y + n.xy*x + n.yy*y;
+          c.xx += n.xx; c.xy += n.xy; c.yy += n.yy;
+          distribute(c);
+        }
+      }
+    }
+
+    function forces(allowMerge) {
+      findMergers = allowMerge;
+      nMerge = 0;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let i = 0; i < stars.length; ++i) {
+        const b = stars[i], x = b.p.x, y = b.p.y, r2 = x*x+y*y;
+        const inv = 1/Math.sqrt(r2 + CORE2);
+        const k = -CORE_MU*inv*inv*inv - HALO_V2/(r2 + HALO_R2);
+        b.a.set(k*x, k*y);
+        b.busy = false;
+        next[i] = i-1;
+        x0 = Math.min(x0,x); x1 = Math.max(x1,x);
+        y0 = Math.min(y0,y); y1 = Math.max(y1,y);
+      }
+      // Refit rather than discard an escaping or off-screen particle.
+      used = 0;
+      const root = node((x0+x1)/2, (y0+y1)/2,
+                        0.5*Math.max(x1-x0, y1-y0) + 1e-7);
+      root.n = stars.length; root.head = stars.length-1;
+      grow(root, 0);
+      within(root);
+      distribute(root);
+    }
+
+    // -------- Fixed-step kick / drift / kick integration -----------------
+
+    function advance() {
+      for (const b of stars) {
+        b.old.set(b.p);
+        b.v.add(HALF*b.a.x, HALF*b.a.y);
+        b.p.add(DT*b.v.x, DT*b.v.y);
+      }
+      forces(true);
+      for (const b of stars) b.v.add(HALF*b.a.x, HALF*b.a.y);
+
+      // Deferred, disjoint mergers: never change the tree mid-traversal.
+      // A perfectly inelastic merger conserves mass and linear momentum.
+      for (let k = 0; k < nMerge; ++k) {
+        const a = stars[mergeI[k]], b = stars[mergeJ[k]];
+        const m = a.m+b.m, w = b.m/m;
+        a.p.lerp(b.p,w); a.old.lerp(b.old,w);
+        a.v.lerp(b.v,w); a.a.lerp(b.a,w);
+        a.spark += w*(b.spark-a.spark);
+        a.m = m; b.dead = true;
+        appearance(a);
+      }
+      if (nMerge) {
+        let write = 0;
+        for (let i = 0; i < stars.length; ++i)
+          if (!stars[i].dead) stars[write++] = stars[i];
+        stars.length = write;
+      }
+      time += DT;
+      recordStep();
+    }
+
+    // -------- Batched WebGL drawing on the p5 canvas ----------------------
+    // Heads are antialiased circular point sprites. Trails are a short
+    // history of actual integrated paths, not extrapolated velocity lines.
+    // Clearing to 220 every frame prevents permanent trails or gray buildup.
+
+    let gl, program, coreBuffer, newest = -1, validHistory = 0;
+    const loc = {}, history = [];
+    const packed = new Float32Array(12*N);
+
+    function initGraphics() {
+      gl = sk.drawingContext;
+      const vs = `
+        precision highp float;
+        attribute vec4 aTravel;
+        attribute vec2 aStyle;
+        uniform vec2 uView;
+        uniform float uT, uPixels;
+        varying mediump float vInk, vDia, vBox;
+        void main() {
+          vec2 p = mix(aTravel.xy, aTravel.zw, uT);
+          p.y *= 0.80;
+          p = vec2(0.9902*p.x-0.1395*p.y, 0.1395*p.x+0.9902*p.y);
+          gl_Position = vec4(p*uView, 0.0, 1.0);
+          vInk = aStyle.y;
+          vDia = aStyle.x*uPixels;
+          vBox = ceil(vDia+1.0);
+          gl_PointSize = vBox;
+        }`;
+      const fs = `
+        precision mediump float;
+        varying mediump float vInk, vDia, vBox;
+        uniform float uOpacity;
+        uniform int uDisc;
+        void main() {
+          float alpha = uOpacity*(0.60+0.40*vInk);
+          if (uDisc != 0) {
+            float r = length(gl_PointCoord-vec2(0.5))*vBox;
+            alpha *= clamp(0.5*vDia+0.5-r, 0.0, 1.0);
+          }
+          vec3 ink = mix(vec3(0.40,0.43,0.45),
+                         vec3(0.065,0.095,0.13), vInk);
+          gl_FragColor = vec4(ink, alpha);
+        }`;
+      function shader(type, source) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, source); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+          throw new Error(gl.getShaderInfoLog(s));
+        return s;
+      }
+      program = gl.createProgram();
+      gl.attachShader(program, shader(gl.VERTEX_SHADER,vs));
+      gl.attachShader(program, shader(gl.FRAGMENT_SHADER,fs));
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS))
+        throw new Error(gl.getProgramInfoLog(program));
+
+      for (const name of ["uView","uT","uPixels","uOpacity","uDisc"])
+        loc[name] = gl.getUniformLocation(program,name);
+      loc.travel = gl.getAttribLocation(program,"aTravel");
+      loc.style = gl.getAttribLocation(program,"aStyle");
+
+      for (let i = 0; i < HISTORY; ++i) {
+        const buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+        gl.bufferData(gl.ARRAY_BUFFER,packed.byteLength,gl.DYNAMIC_DRAW);
+        history.push({buf, n:0});
+      }
+      coreBuffer = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER,coreBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER,
+        new Float32Array([0,0,0,0,7.2,1]), gl.STATIC_DRAW);
+    }
+
+    function recordStep() {
+      newest = (newest+1)%HISTORY;
+      validHistory = Math.min(validHistory+1,HISTORY);
+      const h = history[newest];
+      h.n = stars.length;
+      // Two vertices per path segment: fixed start, interpolatable end.
+      for (let i = 0, k = 0; i < stars.length; ++i, k += 12) {
+        const b = stars[i];
+        packed[k]   = packed[k+2] = packed[k+6] = b.old.x;
+        packed[k+1] = packed[k+3] = packed[k+7] = b.old.y;
+        packed[k+8] = b.p.x; packed[k+9] = b.p.y;
+        packed[k+4] = packed[k+10] = b.diam;
+        packed[k+5] = packed[k+11] = b.ink;
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER,h.buf);
+      gl.bufferSubData(gl.ARRAY_BUFFER,0,packed.subarray(0,12*h.n));
+    }
+
+    function bind(buf, stride, offset) {
+      gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+      gl.vertexAttribPointer(loc.travel,4,gl.FLOAT,false,stride,offset);
+      gl.vertexAttribPointer(loc.style,2,gl.FLOAT,false,stride,offset+16);
+    }
+
+    function paint(t) {
+      gl.viewport(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight);
+      gl.clearColor(220/255,220/255,220/255,1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.disable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(program);
+      gl.enableVertexAttribArray(loc.travel);
+      gl.enableVertexAttribArray(loc.style);
+
+      const s = Math.min(0.46*sk.width/1.18, 0.45*sk.height/0.96);
+      const pixels = Math.max(0.65, Math.min(1.55, Math.sqrt(s/340)));
+      gl.uniform2f(loc.uView,2*s/sk.width,2*s/sk.height);
+      gl.uniform1f(loc.uPixels,pixels);
+
+      if (trails) {
+        gl.uniform1i(loc.uDisc,0);
+        for (let age = validHistory-1; age >= 0; --age) {
+          const h = history[(newest-age+HISTORY)%HISTORY];
+          const fade = Math.max(0,1-Math.max(0,age+t-0.5)/HISTORY);
+          gl.uniform1f(loc.uOpacity,0.46*fade*fade);
+          gl.uniform1f(loc.uT,age === 0 ? t : 1);
+          bind(h.buf,24,0);
+          gl.drawArrays(gl.LINES,0,2*h.n);
+        }
+      }
+
+      // Only the second vertex of each segment is a particle head.
+      const h = history[newest];
+      gl.uniform1i(loc.uDisc,1);
+      gl.uniform1f(loc.uOpacity,0.96);
+      gl.uniform1f(loc.uT,t);
+      bind(h.buf,48,24);
+      gl.drawArrays(gl.POINTS,0,h.n);
+
+      bind(coreBuffer,24,0);
+      gl.uniform1f(loc.uOpacity,1);
+      gl.drawArrays(gl.POINTS,0,1);
+    }
+
+    // -------- p5 lifecycle and controls ----------------------------------
+
+    function updateStats() {
+      let m = 0;
+      for (const b of stars) m += b.m;
+      stats.textContent =
+        `${stars.length.toLocaleString()} particles · ` +
+        `disk mass ${Math.round(m).toLocaleString()} · t ${time.toFixed(1)}`;
+    }
+    function togglePause() {
+      paused = !paused;
+      pauseBtn.textContent = paused ? "Resume" : "Pause";
+    }
+    function toggleTrails() {
+      trails = !trails;
+      trailsBtn.textContent = trails ? "Trails: on" : "Trails: off";
+      trailsBtn.setAttribute("aria-pressed", String(trails));
+    }
+
+    sk.setup = () => {
+      sk.pixelDensity(1);
+      sk.setAttributes({
+        version: 1, alpha: false, antialias: true, preserveDrawingBuffer: false
+      });
+      sk.createCanvas(sk.windowWidth,sk.windowHeight,sk.WEBGL);
+      initGraphics();
+      restart();
+
+      pauseBtn.onclick = togglePause;
+      trailsBtn.onclick = toggleTrails;
+      document.getElementById("restart").onclick = restart;
+      window.addEventListener("keydown", e => {
+        if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.code === "Space" && e.target.tagName !== "BUTTON") {
+          e.preventDefault(); togglePause();
+        } else if (e.code === "KeyT") toggleTrails();
+        else if (e.code === "KeyR") restart();
+      });
+    };
+
+    sk.draw = () => {
+      if (!paused) {
+        // Bounded catch-up: under load, slow simulation time instead of
+        // taking an unstable large step or building a backlog of work.
+        carry = Math.min(1.999*DT, carry + sk.deltaTime*0.001);
+        if (carry >= DT) {
+          advance();
+          carry -= DT;
+        }
+      }
+      paint(carry/DT);
+      if (sk.frameCount % 15 === 0) updateStats();
+    };
+
+    sk.windowResized = () => sk.resizeCanvas(sk.windowWidth,sk.windowHeight,true);
+  });
+  </script>
+</body>
+</html>

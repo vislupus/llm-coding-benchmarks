@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ecogrid — a Monte Carlo ecosystem</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg:#0c1418; --panel:#142126; --border:#304349; --ink:#edf5ee;
+    --muted:#abc0bc; --plant:#8bc878; --herb:#78d9ec; --pred:#ffac75;
+  }
+  * { box-sizing:border-box }
+  body {
+    margin:0; background:var(--bg); color:var(--ink);
+    font:15px/1.45 system-ui,-apple-system,sans-serif;
+  }
+  main { max-width:1470px; margin:auto; padding:22px clamp(12px,3vw,42px) 36px }
+  header,.row,.tools,.legend,.counts { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+  header,.row { justify-content:space-between }
+  h1 { font-size:clamp(32px,5vw,54px); line-height:1; margin:5px 0 9px; letter-spacing:-.045em }
+  h2 { font-size:17px; margin:0 0 9px }
+  p { margin:5px 0 12px }
+  small,.hint,.sub { color:var(--muted) }
+  .eyebrow { color:#a8d8b1; font-size:11px; letter-spacing:.17em; font-weight:750 }
+  .badge { border:1px solid var(--border); padding:5px 10px; border-radius:20px; font-size:12px }
+  button,select,input[type=number] {
+    background:#203238; color:var(--ink); border:1px solid #456068;
+    border-radius:7px; padding:7px 10px; font:inherit;
+  }
+  button { cursor:pointer }
+  button:hover { background:#2c4448 }
+  button.primary { background:#addcb5; border-color:#addcb5; color:#14291e; font-weight:700 }
+  button:focus-visible,select:focus-visible,input:focus-visible { outline:2px solid #a7e6f3 }
+  .tools { margin:15px 0 }
+  .tools label { margin-left:auto }
+  .layout { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(310px,1fr); gap:14px }
+  .panel { min-width:0; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:15px }
+  #world { aspect-ratio:3/2; width:100%; background:#0c181a; overflow:hidden; border:1px solid #385051 }
+  #world canvas { display:block; width:100% !important; height:100% !important; image-rendering:pixelated }
+  .legend { margin:12px 0 6px; gap:16px }
+  .key::before { content:""; display:inline-block; width:10px; height:10px; background:currentColor; margin-right:6px }
+  .plant { color:var(--plant) } .herb { color:var(--herb) } .pred { color:var(--pred) }
+  .hint { font-size:12px }
+  .counts { margin:0 0 13px; align-items:stretch }
+  .counts > div { background:#0e1a1e; padding:7px 9px; border-radius:6px; flex:1 }
+  .counts b { display:block; font-size:20px; font-variant-numeric:tabular-nums }
+  .chart { display:block; width:100%; height:115px; margin:3px 0 12px }
+  .chart-title { font-size:13px; font-weight:650 }
+  table { width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums }
+  th,td { text-align:right; padding:4px 2px; border-bottom:1px solid #2b3d41 }
+  th:first-child,td:first-child { text-align:left }
+  th { color:var(--muted); font-weight:550 }
+  .controls { display:grid; grid-template-columns:1fr 1fr 1.15fr; gap:14px; margin-top:14px }
+  .slider { display:grid; grid-template-columns:1fr auto; gap:1px 10px; margin:9px 0 }
+  .slider label { font-size:13px }
+  .slider output { color:#cbe8cd; font:12px ui-monospace,monospace }
+  .slider input { grid-column:1/-1; width:100%; margin:4px 0; accent-color:#a4d3af }
+  .setup { display:flex; gap:8px; flex-wrap:wrap }
+  .setup label,.tools label { font-size:13px; color:var(--muted) }
+  .setup input { width:100px }
+  details { margin-top:14px }
+  summary { cursor:pointer; font-weight:650 }
+  details p { max-width:105ch; margin:10px 0 0 }
+  footer { margin-top:14px; display:flex; gap:12px; align-items:center; flex-wrap:wrap }
+  @media(max-width:900px) {
+    .layout { grid-template-columns:1fr }
+    .controls { grid-template-columns:1fr 1fr }
+    .controls > :last-child { grid-column:1/-1 }
+    .tools label { margin-left:0 }
+  }
+  @media(max-width:570px) { .controls { grid-template-columns:1fr } .panel { padding:11px } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <div class="eyebrow">FIELD LAB &nbsp;/&nbsp; STOCHASTIC ECOLOGY</div>
+      <h1>Ecogrid</h1>
+      <div class="sub">A living lattice of shoots, grazers, and hunters.</div>
+    </div>
+    <span class="badge" id="engine">Starting renderer…</span>
+  </header>
+
+  <div class="tools">
+    <button id="pause" class="primary">Pause</button>
+    <button id="step" title="Pause at the next completed Monte Carlo sweep">Next sweep</button>
+    <button id="reset">Reset to seed</button>
+    <label>Color animals by
+      <select id="trait">
+        <option value="0">Speed</option>
+        <option value="1">Vision range</option>
+        <option value="2">Fecundity</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="layout">
+    <section class="panel">
+      <div class="row"><h2>Living lattice</h2><small id="clock"></small></div>
+      <div id="world" role="img" aria-label="Live grid of plants, herbivores and predators"></div>
+      <div class="legend">
+        <span class="key plant">Plants</span>
+        <span class="key herb">Herbivores</span>
+        <span class="key pred">Predators</span>
+      </div>
+      <div class="hint">
+        Brighter animals have a higher value of the selected trait.
+        Green brightness shows plant fecundity; dark moss marks recovering roots.
+        Animals are drawn above plants. Opposite edges connect.
+      </div>
+    </section>
+
+    <aside class="panel">
+      <h2>Field observations</h2>
+      <div class="counts">
+        <div class="plant">Plants<b id="n0">–</b></div>
+        <div class="herb">Herbivores<b id="n1">–</b></div>
+        <div class="pred">Predators<b id="n2">–</b></div>
+      </div>
+      <div class="chart-title">Population <small>· log₁₀(1 + count)</small></div>
+      <canvas class="chart" id="popChart" aria-label="Population history"></canvas>
+      <div class="chart-title" id="traitTitle">Mean speed</div>
+      <canvas class="chart" id="traitChart" aria-label="Mean trait history"></canvas>
+      <table>
+        <thead><tr><th>Live means</th><th>Speed</th><th>Vision</th><th>Fec.</th><th>Max G</th></tr></thead>
+        <tbody id="means"></tbody>
+      </table>
+      <div class="hint" style="margin-top:6px">
+        Curves: last 240 sweeps. Max G: deepest lineage ever observed; founders are G0.
+      </div>
+    </aside>
+  </div>
+
+  <div class="controls">
+    <section class="panel">
+      <div class="eyebrow">LIVE</div><h2>Evolution &amp; clock</h2>
+      <div id="evolution"></div>
+      <div class="hint">Mutation is an independent chance per inherited trait, not a change applied to living adults.</div>
+    </section>
+    <section class="panel">
+      <div class="eyebrow">LIVE</div><h2>Ecological pressures</h2>
+      <div id="ecology"></div>
+      <div class="hint">Plant K limits colonization. Lowering it increases dieback rather than instantly erasing plants.</div>
+    </section>
+    <section class="panel">
+      <div class="eyebrow">APPLY WITH RESET</div><h2>Founding community</h2>
+      <div class="setup">
+        <label>Grid
+          <select id="size">
+            <option value="120">120 × 80</option>
+            <option value="180" selected>180 × 120</option>
+            <option value="270">270 × 180</option>
+            <option value="360">360 × 240</option>
+          </select>
+        </label>
+        <label>Seed <input id="seed" type="number" min="0" max="4294967295" value="271828"></label>
+      </div>
+      <div id="founders"></div>
+      <div class="hint">Densities are percentages of grid sites. Initial plant cover is capped at K.</div>
+    </section>
+  </div>
+
+  <details class="panel">
+    <summary>How the experiment works</summary>
+    <p><b>One sweep</b> makes as many random selections as there were living organisms at its start.
+      Each selection draws from the current population with replacement: some individuals act twice,
+      some not at all, and a newborn can be selected immediately.</p>
+    <p><b>Plants</b> colonize mostly neighboring sites, with occasional long-distance seeds.
+      Crowding and the global plant capacity suppress expansion. Grazing either uproots a plant
+      or leaves a root that can produce new leaves. Roots count as living plants.</p>
+    <p><b>Animals</b> pay for movement, vision, and fecundity in energy. They inspect adjacent cells
+      and sample three longer sight lines. Herbivores seek leaves and evade hunters; predators
+      approach herbivores and attempt captures. A well-fed parent can split its energy with an
+      offspring, but only if a randomly chosen neighboring site is unoccupied.</p>
+    <p><b>Evolution</b> comes from inheritance, small unbiased mutations, and differential survival
+      and reproduction. Speed is movement opportunities per activation, vision is sight-line range
+      in cells, and fecundity multiplies birth probability. Extinct guilds do not automatically return.</p>
+    <p><b>Try a comparison:</b> reset twice with the same seed, first with hunting disabled and
+      then with hunting enabled. Watch the herbivore curve and surviving plants. For a selection
+      experiment, compare mutation rates of 0% and 15%; even at 0%, selection can act on variation
+      already present among the founders.</p>
+  </details>
+  <footer>
+    <button id="offline">Save offline HTML</button>
+    <small id="message">Space: pause/run · N: next sweep · R: reset. Offline export saves the app, not a checkpoint.</small>
+  </footer>
+</main>
+
+<script id="p5lib" crossorigin="anonymous"
+  src="https://cdn.jsdelivr.net/npm/p5@1.11.3/lib/p5.min.js"></script>
+<script>
+(() => {
+  "use strict";
+
+  const $ = id => document.getElementById(id);
+  // Capture the clean document before adding sliders, charts, or a renderer.
+  const shell = document.documentElement.cloneNode(true);
+  const cfg = {};
+  const names = ["Plants","Herbivores","Predators"];
+  const classes = ["plant","herb","pred"];
+  const lineColors = ["#8bc878","#78d9ec","#ffac75"];
+  const traitNames = ["speed","vision range","fecundity"];
+  const units = ["movement opportunities / turn","cells","birth multiplier"];
+  const LO = [.35, 1, .45], HI = [1.9, 8, 1.8], JITTER = [.20, .85, .18];
+  const clamp = (x,l,h) => Math.max(l,Math.min(h,x));
+  const fmt = new Intl.NumberFormat();
+  const DX=[1,1,0,-1,-1,-1,0,1], DY=[0,1,1,1,0,-1,-1,-1];
+
+  let W=0,H=0,N=0,K=1,seedState=0,view=0;
+  let nb,plants,animals,plantF,leaf,plantGen,plantShade;
+  let occ,site,kind,energy,gen,traits,shades,count,sum,maxGen;
+  let sweep=0,left=0,debt=0,paused=false,single=false,dirty=true;
+  let prev=0,lastPaint=-1000,lastHUD=-1000,rateStamp=0,rateTick=0,actualRate=0;
+  let surface=null,dc,image,pixels;
+
+  // Histories: time, 3 counts, then 3 traits × 3 guilds.
+  const HISTORY=240;
+  const hist=Array.from({length:13},()=>new Float64Array(HISTORY));
+  let head=0,samples=0;
+
+  // Seeded PRNG. Rendering never consumes random numbers.
+  function rand() {
+    let t=seedState=(seedState+0x6d2b79f5)|0;
+    t=Math.imul(t^(t>>>15),t|1);
+    t^=t+Math.imul(t^(t>>>7),t|61);
+    return ((t^(t>>>14))>>>0)/4294967296;
+  }
+  const ri=n=>Math.floor(rand()*n);
+  const variation=amp=>(rand()-rand())*amp;
+  function inherit(v,t) {
+    return rand()<cfg.mu ? clamp(v+variation(JITTER[t]),LO[t],HI[t]) : v;
+  }
+  const shade=(v,t)=>clamp(Math.round(127*(v-LO[t])/(HI[t]-LO[t])),0,127);
+
+  // Dense live prefix + free suffix. IDs remain stable when another organism dies.
+  class Bag {
+    constructor(n) {
+      this.n=0; this.ids=new Int32Array(n); this.at=new Int32Array(n);
+      for(let i=0;i<n;i++) this.ids[i]=this.at[i]=i;
+    }
+    swap(a,b) {
+      const ids=this.ids,at=this.at,x=ids[a],y=ids[b];
+      ids[a]=y; ids[b]=x; at[x]=b; at[y]=a;
+    }
+    add(id) { this.swap(this.at[id],this.n); this.n++; }
+    del(id) { this.n--; this.swap(this.at[id],this.n); }
+  }
+
+  function slider(parent,key,label,min,max,step,value,scale,suffix) {
+    const row=document.createElement("div");
+    row.className="slider";
+    const lab=document.createElement("label"),out=document.createElement("output");
+    const input=document.createElement("input");
+    input.type="range"; input.id="s-"+key; lab.htmlFor=input.id;
+    lab.textContent=label; input.min=min; input.max=max; input.step=step; input.value=value;
+    row.append(lab,out,input); $(parent).append(row);
+    input.oninput=()=>{
+      const v=Number(input.value);
+      cfg[key]=v*scale; out.textContent=v+suffix;
+      if(key==="cap") K=Math.max(1,Math.floor(N*cfg.cap));
+    };
+    input.oninput();
+  }
+  slider("evolution","rate","Requested sweeps / second",1,40,1,12,1,"");
+  slider("evolution","mu","Mutation probability",0,100,1,10,.01,"%");
+  slider("ecology","cap","Plant carrying capacity K",5,100,1,70,.01,"% of sites");
+  slider("ecology","graze","Grazing success",0,100,1,82,.01,"%");
+  slider("ecology","hunt","Capture strength (base)",0,100,1,58,.01,"%");
+  slider("founders","p0","Initial plants",0,90,1,44,.01,"%");
+  slider("founders","h0","Initial herbivores",0,15,.25,4.5,.01,"%");
+  slider("founders","c0","Initial predators",0,4,.05,.65,.01,"%");
+
+  for(let g=0;g<3;g++) {
+    const tr=document.createElement("tr");
+    tr.innerHTML='<td class="'+classes[g]+'">'+names[g]+'</td>'+
+      [0,1,2,3].map(k=>'<td id="m'+g+k+'">–</td>').join("");
+    $("means").append(tr);
+  }
+
+  function addPlant(s,f,generation) {
+    plants.add(s); plantF[s]=f; leaf[s]=1; plantGen[s]=generation;
+    plantShade[s]=shade(plantF[s],2);
+    sum[0][2]+=plantF[s]; count[0]++;
+    if(generation>maxGen[0]) maxGen[0]=generation;
+  }
+  function killPlant(s) {
+    plants.del(s); sum[0][2]-=plantF[s]; count[0]--;
+    plantF[s]=0; leaf[s]=0;
+  }
+  function addAnimal(g,s,e,v,vis,f,generation) {
+    const id=animals.ids[animals.n];
+    animals.add(id); occ[s]=id; site[id]=s; kind[id]=g;
+    energy[id]=e; gen[id]=generation; count[g]++;
+    traits[0][id]=v; traits[1][id]=vis; traits[2][id]=f;
+    for(let k=0;k<3;k++) {
+      sum[g][k]+=traits[k][id]; shades[k][id]=shade(traits[k][id],k);
+    }
+    if(generation>maxGen[g]) maxGen[g]=generation;
+  }
+  function killAnimal(id) {
+    const g=kind[id];
+    for(let k=0;k<3;k++) sum[g][k]-=traits[k][id];
+    count[g]--; occ[site[id]]=-1; animals.del(id);
+  }
+  function move(id,to) {
+    occ[site[id]]=-1; occ[to]=id; site[id]=to;
+  }
+  function mean(g,k) {
+    return count[g] && (g!==0 || k===2) ? sum[g][k]/count[g] : NaN;
+  }
+  function record() {
+    hist[0][head]=sweep;
+    for(let g=0;g<3;g++) {
+      hist[1+g][head]=count[g];
+      for(let k=0;k<3;k++) hist[4+3*k+g][head]=mean(g,k);
+    }
+    head=(head+1)%HISTORY; samples=Math.min(HISTORY,samples+1);
+  }
+
+  function reset() {
+    W=+$("size").value; H=W*2/3; N=W*H; K=Math.max(1,Math.floor(N*cfg.cap));
+    seedState=Number($("seed").value)>>>0; $("seed").value=seedState;
+
+    nb=new Int32Array(N*8);
+    for(let y=0;y<H;y++) for(let x=0;x<W;x++) {
+      const b=(y*W+x)*8;
+      for(let d=0;d<8;d++)
+        nb[b+d]=((y+DY[d]+H)%H)*W+(x+DX[d]+W)%W;
+    }
+    plants=new Bag(N); animals=new Bag(N);
+    plantF=new Float32Array(N); leaf=new Uint8Array(N);
+    plantGen=new Uint32Array(N); plantShade=new Uint8Array(N);
+    occ=new Int32Array(N); occ.fill(-1); site=new Int32Array(N);
+    kind=new Uint8Array(N); energy=new Float32Array(N); gen=new Uint32Array(N);
+    traits=Array.from({length:3},()=>new Float32Array(N));
+    shades=Array.from({length:3},()=>new Uint8Array(N));
+    count=new Int32Array(3); maxGen=new Uint32Array(3);
+    sum=Array.from({length:3},()=>new Float64Array(3));
+
+    const np=Math.min(K,Math.round(N*cfg.p0));
+    for(let i=0;i<np;i++) {
+      const s=plants.ids[plants.n+ri(N-plants.n)];
+      addPlant(s,1+variation(.38),0);
+    }
+    for(let g=1;g<=2;g++) {
+      const n=Math.round(N*(g===1?cfg.h0:cfg.c0));
+      for(let j=0;j<n;j++) {
+        let s; do { s=ri(N); } while(occ[s]!==-1);
+        addAnimal(g,s,(g===1?12:20)+rand()*15,
+          (g===1?.96:1.16)+variation(.36),
+          (g===1?3.4:4.8)+variation(1.6),1+variation(.33),0);
+      }
+    }
+    sweep=0; left=0; debt=0; single=false; samples=0; head=0;
+    actualRate=0; rateTick=0; prev=rateStamp=performance.now();
+    lastHUD=-1000; lastPaint=-1000; dirty=true;
+    record(); if(surface) resizeSurface(); hud();
+  }
+
+  function plantTurn(s) {
+    const f=plantF[s], room=1-plants.n/K;
+    const neighbor=nb[s*8+ri(8)];
+    const death=.002+.002*f*f+(plantF[neighbor]>0?.003:0)+Math.max(0,-room)*.12;
+    if(rand()<Math.min(.4,death)) { killPlant(s); return; }
+    if(!leaf[s]) { if(rand()<.15) leaf[s]=1; return; }
+    if(room>0 && rand()<.50*f*room) {
+      const to=rand()<.035 ? ri(N) : neighbor;
+      if(plantF[to]===0) addPlant(to,inherit(f,2),plantGen[s]+1);
+    }
+  }
+
+  // At most 8 adjacent cells + 3 short rays per movement opportunity.
+  // No all-pairs neighbor searches and no allocation in the movement loop.
+  function motion(id) {
+    const g=kind[id],s=site[id],b=s*8, start=ri(8);
+    const hungry=energy[id]<(g===1?36:51);
+    let free=-1,food=-1,fd=99,danger=-1,dd=99;
+    for(let j=0;j<8;j++) {
+      const d=(start+j)&7,q=nb[b+d],o=occ[q];
+      if(o<0 && free<0) free=d;
+      if(g===1) {
+        if(o>=0 && kind[o]===2 && dd>1) { danger=d; dd=1; }
+        if(o<0 && leaf[q] && fd>1) { food=d; fd=1; }
+      } else if(o>=0 && kind[o]===1 && fd>1) { food=d; fd=1; }
+    }
+
+    const reach=Math.round(traits[1][id]);
+    if(reach>1 && (g===1 ? dd>1 : hungry && fd>1)) {
+      for(let j=0;j<3;j++) {
+        const d=(start+3*j)&7;
+        let q=nb[b+d];
+        if(occ[q]>=0) continue;
+        for(let r=2;r<=reach;r++) {
+          q=nb[q*8+d];
+          const o=occ[q];
+          if(g===1) {
+            if(o>=0 && kind[o]===2) {
+              if(r<dd) { danger=d; dd=r; }
+              break;
+            }
+            if(o<0 && leaf[q] && r<fd) { food=d; fd=r; }
+          } else if(o>=0 && kind[o]===1) {
+            if(r<fd) { food=d; fd=r; }
+            break;
+          }
+        }
+      }
+    }
+
+    if(g===2 && hungry && fd===1) {
+      const q=nb[b+food],prey=occ[q];
+      const odds=clamp(cfg.hunt*(1+.18*(traits[0][id]-traits[0][prey])),0,1);
+      if(rand()<odds) {
+        const meal=7+.45*energy[prey];
+        killAnimal(prey); move(id,q);
+        energy[id]=Math.min(54,energy[id]+meal);
+      }
+      return false; // At most one capture attempt per activation.
+    }
+
+    let d=free;
+    if(g===1 && danger>=0 && rand()<.94/(1+.14*(dd-1))) {
+      const away=(danger+4)&7, side=rand()<.5?1:-1;
+      const a=(away+side+8)&7, z=(away-side+8)&7;
+      if(occ[nb[b+away]]<0) d=away;
+      else if(occ[nb[b+a]]<0) d=a;
+      else if(occ[nb[b+z]]<0) d=z;
+    } else if(g===1 && hungry && leaf[s]) {
+      return false; // Stay to graze.
+    } else if(hungry && food>=0 && rand()<.91) {
+      d=food;
+    }
+    if(d<0 || occ[nb[b+d]]>=0) return false;
+    move(id,nb[b+d]); energy[id]-=.12;
+    return true;
+  }
+
+  function animalTurn(id) {
+    const g=kind[id],v=traits[0][id],vis=traits[1][id],f=traits[2][id];
+    const cap=g===1?38:54,gate=g===1?20:28;
+    energy[id]-=(g===1?.52:.82)+.24*v*v+.055*vis+.13*f*f;
+    const mortality=(g===1?.0028:.002)+.025*Math.max(0,1-energy[id]/6);
+    if(energy[id]<=0 || rand()<mortality) { killAnimal(id); return; }
+
+    const whole=Math.floor(v),moves=whole+(rand()<v-whole?1:0);
+    for(let j=0;j<moves;j++) if(!motion(id)) break;
+
+    const s=site[id];
+    if(g===1 && leaf[s] && energy[id]<36 && rand()<cfg.graze) {
+      energy[id]=Math.min(cap,energy[id]+5);
+      if(rand()<.34) killPlant(s); else leaf[s]=0;
+    }
+    const e=energy[id];
+    if(e<=0) { killAnimal(id); return; }
+    const birth=(g===1?.27:.20)*f*(e-gate)/(cap-gate);
+    if(e>gate && rand()<birth) {
+      // This succeeds in exact proportion to the fraction of vacant neighbors.
+      const to=nb[s*8+ri(8)];
+      if(occ[to]===-1) {
+        const share=.43*e;
+        energy[id]=e-share-(g===1?1.2:1.8);
+        addAnimal(g,to,share,inherit(v,0),inherit(vis,1),inherit(f,2),gen[id]+1);
+      }
+    }
+  }
+
+  function event() {
+    const p=plants.n,n=p+animals.n;
+    if(!n) return;
+    const k=ri(n);
+    if(k<p) plantTurn(plants.ids[k]); else animalTurn(animals.ids[k-p]);
+  }
+
+  // One pixel per cell, drawn in one upload. Trait colors are cached at birth.
+  const little=new Uint8Array(new Uint32Array([1]).buffer)[0]===1;
+  function color32(r,g,b) {
+    return (little ? (255<<24)|(b<<16)|(g<<8)|r : (r<<24)|(g<<16)|(b<<8)|255)>>>0;
+  }
+  const emptyColor=color32(13,25,28), rootColor=color32(35,62,48);
+  const palettes=[
+    [[39,87,55],[133,197,103]],
+    [[34,139,174],[184,250,255]],
+    [[199,83,44],[255,221,151]]
+  ].map(([a,b])=>Uint32Array.from({length:128},(_,i)=>{
+    const f=i/127;
+    return color32(...a.map((x,k)=>Math.round(x+(b[k]-x)*f)));
+  }));
+
+  function resizeSurface() {
+    surface.size(W,H);
+    dc=surface.canvas.getContext("2d");
+    image=dc.createImageData(W,H); pixels=new Uint32Array(image.data.buffer);
+    dirty=true;
+  }
+  function paint() {
+    pixels.fill(emptyColor);
+    for(let j=0;j<plants.n;j++) {
+      const s=plants.ids[j];
+      pixels[s]=leaf[s]?palettes[0][plantShade[s]]:rootColor;
+    }
+    const colors=shades[view];
+    for(let j=0;j<animals.n;j++) {
+      const id=animals.ids[j];
+      pixels[site[id]]=palettes[kind[id]][colors[id]];
+    }
+    dc.putImageData(image,0,0); dirty=false;
+  }
+
+  function plot(el,isPopulation) {
+    const w=Math.max(120,el.clientWidth),h=el.clientHeight||115;
+    const dpr=Math.min(2,window.devicePixelRatio||1);
+    const ww=Math.round(w*dpr),hh=Math.round(h*dpr);
+    if(el.width!==ww || el.height!==hh) { el.width=ww; el.height=hh; }
+    const c=el.getContext("2d"); c.setTransform(dpr,0,0,dpr,0,0);
+    c.clearRect(0,0,w,h); c.font="10px system-ui,sans-serif";
+    const l=37,r=w-8,top=8,bot=h-18;
+    const maxPop=10**Math.ceil(Math.log10(Math.max(10,N)));
+    const lo=isPopulation?0:LO[view],hi=isPopulation?maxPop:HI[view];
+    const transform=isPopulation ? v=>Math.log10(1+v) : v=>v;
+    const low=transform(lo),span=transform(hi)-low;
+    const Y=v=>bot-(transform(v)-low)/span*(bot-top);
+    const ticks=isPopulation?[0]:[lo,(lo+hi)/2,hi];
+    if(isPopulation) for(let n=10;n<=maxPop;n*=10) ticks.push(n);
+    c.lineWidth=1; c.textAlign="right";
+    for(const v of ticks) {
+      const y=Y(v); c.strokeStyle="#2b3e42";
+      c.beginPath(); c.moveTo(l,y); c.lineTo(r,y); c.stroke();
+      c.fillStyle="#a9beb9";
+      c.fillText(isPopulation?(v>=1000?v/1000+"k":v):Number(v.toFixed(2)),l-5,y+3);
+    }
+    const first=(head-samples+HISTORY)%HISTORY;
+    for(let g=0;g<3;g++) {
+      if(!isPopulation && g===0 && view!==2) continue;
+      const series=hist[isPopulation?1+g:4+view*3+g];
+      c.strokeStyle=lineColors[g]; c.fillStyle=lineColors[g]; c.lineWidth=1.8;
+      c.beginPath(); let pen=false,lastX=0,lastY=0;
+      for(let j=0;j<samples;j++) {
+        const v=series[(first+j)%HISTORY];
+        if(!Number.isFinite(v)) { pen=false; continue; }
+        lastX=l+(r-l)*j/Math.max(1,samples-1); lastY=Y(v);
+        if(pen) c.lineTo(lastX,lastY); else c.moveTo(lastX,lastY);
+        pen=true;
+      }
+      c.stroke();
+      if(pen) { c.beginPath(); c.arc(lastX,lastY,2,0,2*Math.PI); c.fill(); }
+    }
+    c.fillStyle="#a9beb9"; c.textAlign="left";
+    c.fillText("t "+hist[0][first],l,h-3);
+    c.textAlign="right"; c.fillText("t "+sweep,r,h-3);
+  }
+
+  function hud() {
+    for(let g=0;g<3;g++) {
+      $("n"+g).textContent=fmt.format(count[g]);
+      for(let k=0;k<3;k++) {
+        const v=mean(g,k);
+        $("m"+g+k).textContent=Number.isFinite(v)?v.toFixed(2):"—";
+      }
+      $("m"+g+"3").textContent=maxGen[g];
+    }
+    $("clock").textContent=(paused?(single?"Stepping":"Paused"):"Running")+
+      " · sweep "+fmt.format(sweep)+" · "+actualRate.toFixed(1)+"/s";
+    $("pause").textContent=paused?"Run":"Pause";
+    $("traitTitle").textContent="Mean "+traitNames[view]+" · "+units[view];
+    plot($("popChart"),true); plot($("traitChart"),false);
+  }
+
+  // Finish every scheduled event, but split large sweeps across browser frames.
+  // If overloaded, simulation time slows instead of locking up the controls.
+  function frame(now) {
+    const dt=clamp((now-prev)/1000,0,.1); prev=now;
+    if(!paused) debt=Math.min(2,debt+dt*cfg.rate);
+    if(!paused || single) {
+      const deadline=performance.now()+8;
+      do {
+        if(left===0) {
+          if(!single) { if(debt<1) break; debt-=1; }
+          left=Math.max(1,plants.n+animals.n);
+        }
+        const batch=Math.min(384,left);
+        for(let i=0;i<batch;i++) event();
+        left-=batch; dirty=true;
+        if(left===0) {
+          sweep++; record();
+          if(single) { single=false; break; }
+        }
+      } while(performance.now()<deadline);
+    }
+    if(now-rateStamp>=1000) {
+      actualRate=(sweep-rateTick)*1000/(now-rateStamp);
+      rateStamp=now; rateTick=sweep;
+    }
+    if(dirty && now-lastPaint>=1000/32) { paint(); lastPaint=now; }
+    if(now-lastHUD>=210) { hud(); lastHUD=now; }
+  }
+
+  function toggle() { paused=!paused; single=false; debt=0; hud(); }
+  function step() { paused=true; single=true; debt=0; hud(); }
+  $("pause").onclick=toggle; $("step").onclick=step; $("reset").onclick=reset;
+  $("trait").onchange=()=>{ view=+$("trait").value; dirty=true; hud(); };
+  document.addEventListener("keydown",e=>{
+    if(e.repeat || e.ctrlKey || e.metaKey || e.altKey ||
+       e.target.closest("input,select,textarea,button")) return;
+    if(e.code==="Space") { e.preventDefault(); toggle(); }
+    else if(e.key.toLowerCase()==="n") step();
+    else if(e.key.toLowerCase()==="r") reset();
+  });
+
+  $("offline").onclick=async()=>{
+    const btn=$("offline"); btn.disabled=true;
+    try {
+      const tag=shell.querySelector("#p5lib");
+      if(tag.hasAttribute("src")) {
+        $("message").textContent="Embedding the pinned p5.js library…";
+        const response=await fetch(tag.getAttribute("src"));
+        if(!response.ok) throw new Error("Library download failed");
+        const source=await response.text();
+        tag.removeAttribute("src"); tag.removeAttribute("crossorigin");
+        tag.textContent=source.replace(/<\/script/gi,"<\\/script");
+      }
+      const blob=new Blob(["<!doctype html>\n",shell.outerHTML],{type:"text/html"});
+      const url=URL.createObjectURL(blob),a=document.createElement("a");
+      a.href=url; a.download="ecogrid-offline.html"; document.body.append(a);
+      a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),30000);
+      $("message").textContent="Offline copy saved, with p5.js included.";
+    } catch(err) {
+      $("message").textContent="Connect once to embed p5.js. The simulation also works with its offline Canvas fallback.";
+    } finally { btn.disabled=false; }
+  };
+
+  reset();
+  if(typeof window.p5==="function") {
+    new p5(p=>{
+      p.setup=()=>{
+        p.pixelDensity(1);
+        const renderer=p.createCanvas(W,H);
+        renderer.parent($("world")); p.noSmooth(); p.frameRate(60);
+        surface={canvas:renderer.elt,size:(w,h)=>{
+          if(p.width!==w || p.height!==h) p.resizeCanvas(w,h,true);
+        }};
+        resizeSurface(); prev=performance.now();
+        $("engine").textContent="p5.js · pixel lattice";
+      };
+      p.draw=()=>{ if(surface) frame(performance.now()); };
+    },$("world"));
+  } else {
+    const c=document.createElement("canvas"); $("world").append(c);
+    surface={canvas:c,size:(w,h)=>{ c.width=w; c.height=h; }};
+    resizeSurface(); prev=performance.now();
+    $("engine").textContent="Offline Canvas renderer";
+    requestAnimationFrame(function loop(t){ frame(t); requestAnimationFrame(loop); });
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,643 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Street / Metal — Babylon.js Ray Tracer</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #11161c;
+      --panel: #171d25;
+      --line: #303946;
+      --text: #edf2f7;
+      --muted: #a4b0bf;
+      --accent: #82dfce;
+    }
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; }
+    body {
+      background: var(--bg); color: var(--text);
+      font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    main {
+      display: grid; grid-template-columns: minmax(0,1fr) 282px;
+      height: 100%; overflow: hidden;
+    }
+    #stage { position: relative; min-width: 0; min-height: 0; }
+    canvas {
+      display: block; width: 100%; height: 100%;
+      outline: none; touch-action: none; cursor: grab;
+    }
+    canvas:active { cursor: grabbing; }
+    .badge, #meter {
+      position: absolute; left: 14px; pointer-events: none;
+      background: #10151bce; border: 1px solid #ffffff25;
+      border-radius: 8px; padding: 7px 10px; color: #f1f5f8;
+      font: 12px/1.4 ui-monospace, monospace;
+    }
+    .badge { top: 14px; }
+    .badge b { color: var(--accent); }
+    #meter { bottom: 14px; }
+    aside {
+      overflow-y: auto; padding: 21px; background: var(--panel);
+      border-left: 1px solid var(--line);
+    }
+    h1 { margin: 0 0 3px; font-size: 25px; letter-spacing: -.045em; }
+    h2 {
+      margin: 19px 0 10px; padding-top: 14px; border-top: 1px solid var(--line);
+      font-size: 11px; letter-spacing: .15em; text-transform: uppercase;
+      color: var(--accent);
+    }
+    p { margin: 5px 0 10px; }
+    .muted, footer { color: var(--muted); font-size: 12px; }
+    label { display: block; margin-top: 10px; }
+    output { float: right; color: var(--accent); font-variant-numeric: tabular-nums; }
+    input[type=range] { width: 100%; margin: 4px 0 0; accent-color: var(--accent); }
+    select, button {
+      width: 100%; padding: 7px 9px; border: 1px solid #485463;
+      border-radius: 6px; color: var(--text); background: #222b36; font: inherit;
+    }
+    select { margin-top: 4px; }
+    button { cursor: pointer; margin-top: 8px; }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:disabled { opacity: .55; cursor: default; }
+    .tint { display: flex; justify-content: space-between; align-items: center; }
+    input[type=color] {
+      width: 48px; height: 27px; padding: 1px;
+      border: 1px solid var(--line); background: none; cursor: pointer;
+    }
+    footer { margin-top: 15px; }
+    a { color: var(--accent); }
+    @media (max-width: 740px) {
+      main {
+        grid-template-columns: 1fr;
+        grid-template-rows: minmax(0,1fr) min(41vh,350px);
+      }
+      aside { border-left: 0; border-top: 1px solid var(--line); padding: 13px 18px; }
+      h1 { font-size: 21px; }
+      .badge, #meter { left: 8px; padding: 4px 7px; font-size: 10px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <section id="stage" aria-label="Ray-traced street scene">
+    <canvas id="view" tabindex="0" aria-label="Drag to orbit the two spheres"></canvas>
+    <div class="badge"><b>RT</b> / STREET STUDY 01</div>
+    <div id="meter">Starting renderer…</div>
+  </section>
+
+  <aside>
+    <h1>Street / Metal</h1>
+    <p class="muted">Drag to orbit · scroll or pinch to zoom</p>
+    <p id="assetStatus" class="muted" role="status">Loading renderer…</p>
+
+    <h2>Sphere material</h2>
+    <label for="pick">Editing</label>
+    <select id="pick">
+      <option value="0">Sphere 01 — silver at startup</option>
+      <option value="1">Sphere 02 — copper at startup</option>
+    </select>
+
+    <label class="tint" for="tint">Base tint <input id="tint" type="color"></label>
+
+    <label for="refl">Reflectivity <output id="reflV"></output></label>
+    <input id="refl" type="range" min="0" max="1" step=".01">
+
+    <label for="rough">Roughness <output id="roughV"></output></label>
+    <input id="rough" type="range" min=".01" max="1" step=".01">
+
+    <label for="metal">Metalness <output id="metalV"></output></label>
+    <input id="metal" type="range" min="0" max="1" step=".01">
+
+    <label for="gap">Clearance above road <output id="gapV"></output></label>
+    <input id="gap" type="range" min=".08" max="2.2" step=".01">
+
+    <h2>Environment</h2>
+    <label for="heading">Street heading <output id="headingV">0°</output></label>
+    <input id="heading" type="range" min="0" max="360" step="1" value="0">
+
+    <label for="ev">Exposure <output id="evV">0.0 EV</output></label>
+    <input id="ev" type="range" min="-3" max="3" step=".1" value="0">
+
+    <label for="quality">Render resolution</label>
+    <select id="quality">
+      <option value=".60">Fast · 60%</option>
+      <option value=".85" selected>Balanced · 85%</option>
+      <option value="1">Full · 100%</option>
+    </select>
+
+    <button id="home" type="button">Reset camera</button>
+    <button id="pack" type="button" disabled>Save offline HTML</button>
+
+    <footer>
+      Street capture:
+      <a href="https://polyhaven.com/a/potsdamer_platz" target="_blank" rel="noopener">
+        Potsdamer Platz</a>, Poly Haven (CC0).<br>
+      Renderer: Babylon.js + a custom GLSL ray tracer.
+    </footer>
+  </aside>
+</main>
+
+<!-- The offline exporter fills this element with the original HDR file. -->
+<script id="hdr-data" type="application/octet-stream"></script>
+<script id="bjs" src="https://cdn.jsdelivr.net/npm/babylonjs@7.0.0/babylon.js"></script>
+<script>
+(() => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const embeddedHDR = $("hdr-data").textContent.trim();
+  const originalPage = embeddedHDR ? null : document.documentElement.cloneNode(true);
+
+  if (!window.BABYLON) {
+    $("meter").textContent = "Babylon.js could not load.";
+    $("assetStatus").textContent =
+      "Connect to the internet for the first launch, or open an exported offline copy.";
+    return;
+  }
+
+  const B = BABYLON;
+  const canvas = $("view");
+  let engine;
+  try {
+    engine = new B.Engine(canvas, false, {
+      alpha: false, stencil: false, preserveDrawingBuffer: false,
+      powerPreference: "high-performance"
+    }, false);
+  } catch (err) {
+    $("meter").textContent = "WebGL is unavailable.";
+    $("assetStatus").textContent = "Enable browser hardware acceleration and reload.";
+    return;
+  }
+
+  engine.enableOfflineSupport = false;
+  const scene = new B.Scene(engine);
+  scene.autoClear = false;
+  scene.autoClearDepthAndStencil = false;
+  scene.skipPointerMovePicking = true;
+
+  const target = new B.Vector3(0, 1.27, 0);
+  const cam = new B.ArcRotateCamera(
+    "orbit", -Math.PI / 2, 1.49, 6.1, target.clone(), scene
+  );
+  scene.activeCamera = cam;
+  cam.fov = .84;
+  cam.lowerRadiusLimit = 3.4;
+  cam.upperRadiusLimit = 11;
+  cam.lowerBetaLimit = .58;
+  cam.upperBetaLimit = 1.55;
+  cam.panningSensibility = 0;
+  cam.wheelDeltaPercentage = .018;
+  cam.inertia = .72;
+  cam.attachControl(canvas, false);
+
+  let frames = 0;
+  const balls = [
+    { x:-1.08, z:.06, r:.83, gap:.49, tint:"#e5ecf4", refl:.98, rough:.08, metal:1 },
+    { x: 1.04, z:.36, r:.73, gap:.80, tint:"#efaf79", refl:.96, rough:.23, metal:1 }
+  ];
+
+  function linearRGB(hex) {
+    return [1,3,5].map(i => {
+      const x = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4;
+    });
+  }
+  balls.forEach(b => b.rgb = linearRGB(b.tint));
+  const activeBall = () => balls[Number($("pick").value)];
+  const fields = ["refl", "rough", "metal", "gap"];
+
+  function syncPanel() {
+    const b = activeBall();
+    $("tint").value = b.tint;
+    for (const k of fields) {
+      $(k).value = b[k];
+      $(k + "V").value = b[k].toFixed(2) + (k === "gap" ? " m" : "");
+    }
+  }
+  $("pick").onchange = syncPanel;
+  for (const k of fields) {
+    $(k).oninput = () => {
+      activeBall()[k] = Number($(k).value);
+      $(k + "V").value = activeBall()[k].toFixed(2) + (k === "gap" ? " m" : "");
+      frames = 0;
+    };
+  }
+  $("tint").oninput = () => {
+    const b = activeBall();
+    b.tint = $("tint").value;
+    b.rgb = linearRGB(b.tint);
+    frames = 0;
+  };
+  $("heading").oninput = () => {
+    $("headingV").value = $("heading").value + "°";
+    frames = 0;
+  };
+  // Exposure is applied after accumulation, so it doesn't discard samples.
+  $("ev").oninput = () => $("evV").value = (+$("ev").value).toFixed(1) + " EV";
+  $("home").onclick = () => {
+    cam.setTarget(target.clone());
+    cam.alpha = -Math.PI / 2; cam.beta = 1.49; cam.radius = 6.1;
+    cam.inertialAlphaOffset = cam.inertialBetaOffset = cam.inertialRadiusOffset = 0;
+    frames = 0;
+  };
+  syncPanel();
+
+  function resize() {
+    engine.setHardwareScalingLevel(1 / Number($("quality").value));
+    engine.resize();
+  }
+  $("quality").onchange = resize;
+  window.addEventListener("resize", resize);
+  if (window.ResizeObserver) new ResizeObserver(resize).observe($("stage"));
+  resize();
+
+  // Half-float linear HDR history where available; otherwise use float or RGBM.
+  const caps = engine.getCaps();
+  const byteHistory = !caps.textureHalfFloatRender && !caps.textureFloatRender;
+  const rtType = caps.textureHalfFloatRender ? B.Constants.TEXTURETYPE_HALF_FLOAT :
+                 caps.textureFloatRender ? B.Constants.TEXTURETYPE_FLOAT :
+                                           B.Constants.TEXTURETYPE_UNSIGNED_BYTE;
+  const codec = byteHistory ? `
+    vec4 writeRGB(vec3 c) {
+      float m = clamp(ceil(max(c.r,max(c.g,c.b))*255.0/48.0)/255.0,1.0/255.0,1.0);
+      return vec4(c/(48.0*m),m);
+    }
+    vec3 readRGB(vec4 v) { return 48.0*v.a*v.rgb; }
+  ` : `
+    vec4 writeRGB(vec3 c) { return vec4(c,1.0); }
+    vec3 readRGB(vec4 v) { return v.rgb; }
+  `;
+
+  const vertex = `
+    precision highp float;
+    attribute vec2 position;
+    varying vec2 vUV;
+    void main() {
+      vUV = position*.5+.5;
+      gl_Position = vec4(position,0.0,1.0);
+    }
+  `;
+
+  const traceGLSL = `
+    precision highp float;
+    varying vec2 vUV;
+    uniform highp sampler2D prevMap;
+    uniform highp samplerCube skyMap;
+    uniform vec2 resolution, turn;
+    uniform float frameNo, lens, hasPhoto;
+    uniform vec3 eye, camF, camR, camU;
+    uniform vec4 ball0, ball1;       // center.xyz, radius
+    uniform vec3 base0, base1;       // linear RGB
+    uniform vec3 mat0, mat1;         // roughness, metalness, reflectivity
+    const float FAR = 10000.0;
+    const float TAU = 6.28318530718;
+    const vec3 PROBE = vec3(0.0,1.76,-6.08);
+    vec2 rng;
+    ${codec}
+
+    vec2 random2() {
+      rng += vec2(19.19,73.17);
+      vec3 p = fract(vec3(rng.xyx)*vec3(.1031,.1030,.0973));
+      p += dot(p,p.yzx+33.33);
+      return fract((p.xx+p.yz)*p.zy);
+    }
+
+    mat3 basis(vec3 n) {
+      vec3 a = abs(n.y)<.98 ? vec3(0,1,0) : vec3(1,0,0);
+      vec3 t = normalize(cross(a,n));
+      return mat3(t,cross(n,t),n);
+    }
+
+    float hitBall(vec3 o, vec3 d, vec4 b) {
+      vec3 oc = o-b.xyz;
+      float q = dot(oc,d);
+      float h = q*q-dot(oc,oc)+b.w*b.w;
+      if (h<0.0) return FAR;
+      h = sqrt(h);
+      float t = -q-h;
+      if (t>.0005) return t;
+      t = -q+h;
+      return t>.0005 ? t : FAR;
+    }
+
+    vec3 yaw(vec3 d, float s) {
+      return vec3(turn.x*d.x-s*d.z, d.y, s*d.x+turn.x*d.z);
+    }
+
+    // A cheap procedural preview is visible while the real HDR downloads.
+    vec3 preview(vec3 d, vec3 p, bool road) {
+      if (road) {
+        float line = 1.0-smoothstep(.035,.075,abs(abs(p.x)-2.75));
+        line *= step(.48,fract((p.z+1.0)/4.0));
+        return mix(vec3(.105,.117,.13),vec3(.74,.68,.49),line);
+      }
+      float az = (atan(d.z,d.x)/TAU+.5)*38.0;
+      float k = fract(sin(floor(az)*57.13)*4375.31);
+      if (d.y<.10+.34*k) {
+        vec2 w = fract(vec2(az*5.0,d.y*49.0));
+        float glass = step(.18,w.x)*step(w.x,.81)*step(.23,w.y)*step(w.y,.78);
+        return mix(vec3(.15,.17,.19)*(.7+.7*k),vec3(.43,.55,.64),glass);
+      }
+      return mix(vec3(.85,.94,1.05),vec3(.20,.43,.82),sqrt(max(0.0,d.y)));
+    }
+
+    float groundOcclusion(vec3 p, vec4 b) {
+      vec3 v = b.xyz-p;
+      float d2 = max(dot(v,v),.001);
+      return clamp(b.w*b.w/d2*v.y*inversesqrt(d2),0.0,1.0);
+    }
+
+    vec3 street(vec3 o, vec3 d) {
+      // Box-projected street capture. Intersecting the floor before the
+      // lookup gives pavement parallax and a world-space shadow catcher.
+      vec3 sd = (2.0*step(vec3(0),d)-1.0)*max(abs(d),vec3(.00001));
+      vec3 exits = max((vec3(-24,0,-40)-o)/sd,(vec3(24,32,40)-o)/sd);
+      float t = min(exits.x,min(exits.y,exits.z));
+      vec3 p = o+t*d;
+      bool road = d.y<0.0 && exits.y<=min(exits.x,exits.z);
+      vec3 lookup = yaw(normalize(p-PROBE),turn.y);
+      vec3 c;
+      if (hasPhoto>.5) c = textureCube(skyMap,lookup).rgb;
+      else c = preview(lookup,p,road);
+
+      if (road && dot(p.xz,p.xz)<100.0) {
+        // Trace a visibility ray to a sampled point on a soft key light.
+        vec3 key = yaw(normalize(vec3(-.52,.83,-.29)),-turn.y);
+        vec2 u = random2();
+        float a = TAU*u.x, r = .115*sqrt(u.y);
+        vec3 l = normalize(basis(key)*vec3(r*cos(a),r*sin(a),1.0));
+        vec3 start = p+vec3(0,.001,0);
+        bool blocked = min(hitBall(start,l,ball0),hitBall(start,l,ball1))<FAR;
+        float contact = (1.0-.65*groundOcclusion(p,ball0))
+                      * (1.0-.65*groundOcclusion(p,ball1));
+        c *= contact*(blocked ? .56 : 1.0);
+      }
+      return c;
+    }
+
+    vec3 fresnel(vec3 f0, float cosine) {
+      return f0+(1.0-f0)*pow(1.0-clamp(cosine,0.0,1.0),5.0);
+    }
+
+    // Sample a visible GGX microfacet normal, in local surface coordinates.
+    vec3 visibleGGX(vec3 v, float a, vec2 u) {
+      vec3 vh = normalize(vec3(a*v.xy,v.z));
+      float ll = dot(vh.xy,vh.xy);
+      vec3 t1 = ll>0.0 ? vec3(-vh.y,vh.x,0)*inversesqrt(ll) : vec3(1,0,0);
+      vec3 t2 = cross(vh,t1);
+      float r = sqrt(u.x), phi = TAU*u.y;
+      float x = r*cos(phi), y = r*sin(phi);
+      y = mix(sqrt(max(0.0,1.0-x*x)),y,.5*(1.0+vh.z));
+      vec3 h = x*t1+y*t2+sqrt(max(0.0,1.0-x*x-y*y))*vh;
+      return normalize(vec3(a*h.xy,max(.000001,h.z)));
+    }
+
+    vec3 tracePath(vec3 o, vec3 d) {
+      vec3 weight = vec3(1);
+      for (int bounce=0; bounce<3; ++bounce) {
+        float t0 = hitBall(o,d,ball0), t1 = hitBall(o,d,ball1);
+        float t = min(t0,t1);
+        if (t>=FAR) return weight*street(o,d);
+
+        bool first = t0<t1;
+        vec3 p = o+t*d;
+        vec3 n = normalize(p-(first ? ball0.xyz : ball1.xyz));
+        vec3 base = first ? base0 : base1;
+        vec3 m = first ? mat0 : mat1;
+        vec3 v = -d;
+        float nv = max(.00001,dot(n,v));
+        mat3 T = basis(n);
+        vec3 f0 = mix(vec3(.04),base,m.y);
+        float ps = m.z>0.0 ? mix(.24,1.0,m.y) : 0.0;
+        vec2 choose = random2(), u = random2();
+
+        if (choose.x<ps) {
+          float a = max(.0005,m.x*m.x);
+          vec3 localV = vec3(dot(v,T[0]),dot(v,T[1]),nv);
+          vec3 h = T*visibleGGX(localV,a,u);
+          d = reflect(-v,h);
+          float nl = dot(n,d);
+          if (nl<=0.0) return vec3(0);
+          float g1 = 2.0*nl/(nl+sqrt(a*a+(1.0-a*a)*nl*nl));
+          weight *= fresnel(f0,dot(v,h))*(m.z*g1/ps);
+        } else {
+          float phi = TAU*u.x, r = sqrt(u.y);
+          d = T*vec3(r*cos(phi),r*sin(phi),sqrt(1.0-u.y));
+          weight *= base*(1.0-m.y)*(1.0-m.z*fresnel(f0,nv))
+                    /max(.00001,1.0-ps);
+        }
+        o = p+.001*n;
+      }
+      return weight*street(o,d);
+    }
+
+    void main() {
+      rng = gl_FragCoord.xy+frameNo*vec2(47,131);
+      vec3 radiance = vec3(0);
+      for (int i=0; i<2; ++i) {
+        vec2 xy = 2.0*(vUV+(random2()-.5)/resolution)-1.0;
+        xy.x *= resolution.x/resolution.y;
+        vec3 ray = normalize(camF+lens*(xy.x*camR+xy.y*camU));
+        radiance += min(tracePath(eye,ray),vec3(48.0));
+      }
+      radiance *= .5;
+      if (frameNo>0.0) {
+        vec3 old = readRGB(texture2D(prevMap,vUV));
+        radiance = mix(old,radiance,1.0/(frameNo+1.0));
+      }
+      gl_FragColor = writeRGB(radiance);
+    }
+  `;
+
+  const displayGLSL = `
+    precision highp float;
+    varying vec2 vUV;
+    uniform highp sampler2D film;
+    uniform float exposure;
+    ${codec}
+    void main() {
+      vec3 x = readRGB(texture2D(film,vUV))*exp2(exposure);
+      vec3 mapped = clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.0,1.0);
+      gl_FragColor = vec4(pow(mapped,vec3(1.0/2.2)),1);
+    }
+  `;
+
+  const renderer = new B.EffectRenderer(engine);
+  function pass(name, fragmentShader, uniformNames, samplerNames) {
+    return new B.EffectWrapper({
+      engine, name, vertexShader: vertex, fragmentShader,
+      attributeNames: ["position"], uniformNames, samplerNames
+    });
+  }
+  const trace = pass("Ray trace", traceGLSL, [
+    "resolution","turn","frameNo","lens","hasPhoto","eye","camF","camR","camU",
+    "ball0","ball1","base0","base1","mat0","mat1"
+  ], ["prevMap","skyMap"]);
+  const present = pass("Display", displayGLSL, ["exposure"], ["film"]);
+
+  const dummySky = new B.RawCubeTexture(
+    scene, Array.from({length:6}, () => new Uint8Array([100,120,145,255])),
+    1, B.Constants.TEXTUREFORMAT_RGBA, B.Constants.TEXTURETYPE_UNSIGNED_BYTE,
+    false, false, B.Texture.NEAREST_SAMPLINGMODE
+  );
+  let sky = null, skyReady = false, hdrBlob = null;
+  let targets = [], read = 0, width = 0, height = 0;
+
+  function allocate(w,h) {
+    targets.forEach(t => t.dispose());
+    width = w; height = h; read = 0; frames = 0;
+    targets = [0,1].map(i => new B.RenderTargetTexture(
+      "history"+i, {width:w,height:h}, scene, false, true, rtType,
+      false, B.Texture.NEAREST_SAMPLINGMODE, false, false
+    ));
+  }
+
+  trace.onApplyObservable.add(() => {
+    const e = trace.effect;
+    const forward = cam.getTarget().subtract(cam.position).normalize();
+    const right = B.Vector3.Cross(B.Axis.Y,forward).normalize();
+    const up = B.Vector3.Cross(forward,right).normalize();
+    const angle = Number($("heading").value)*Math.PI/180;
+    e.setFloat2("resolution",width,height);
+    e.setFloat2("turn",Math.cos(angle),Math.sin(angle));
+    e.setFloat("frameNo",frames);
+    // Preserve room for both spheres on portrait displays.
+    e.setFloat("lens",Math.tan(cam.fov*.5)*Math.max(1,1.12*height/width));
+    e.setVector3("eye",cam.position);
+    e.setVector3("camF",forward);
+    e.setVector3("camR",right);
+    e.setVector3("camU",up);
+    e.setFloat("hasPhoto",skyReady ? 1 : 0);
+    e.setTexture("skyMap",skyReady ? sky : dummySky);
+    e.setTexture("prevMap",targets[read]);
+    balls.forEach((b,i) => {
+      e.setFloat4("ball"+i,b.x,b.gap+b.r,b.z,b.r);
+      e.setFloat3("base"+i,...b.rgb);
+      e.setFloat3("mat"+i,b.rough,b.metal,b.refl);
+    });
+  });
+  present.onApplyObservable.add(() => {
+    present.effect.setTexture("film",targets[read]);
+    present.effect.setFloat("exposure",Number($("ev").value));
+  });
+
+  let lastCamera = "", lastStatus = 0;
+  const maxFrames = byteHistory ? 48 : 128;
+  engine.runRenderLoop(() => {
+    // Babylon processes the orbit camera's pointer input and inertia here.
+    scene.render();
+    const w = engine.getRenderWidth(true), h = engine.getRenderHeight(true);
+    if (w<1 || h<1) return;
+    if (w!==width || h!==height) allocate(w,h);
+    const key = [cam.alpha,cam.beta,cam.radius].map(v => v.toFixed(5)).join("/");
+    if (key!==lastCamera) { frames = 0; lastCamera = key; }
+
+    if (!trace.effect.isReady() || !present.effect.isReady()) return;
+    if (frames<maxFrames) {
+      const dest = 1-read;
+      renderer.render(trace,targets[dest].renderTarget);
+      read = dest;
+      frames++;
+    }
+    renderer.render(present);
+
+    const now = performance.now();
+    if (now-lastStatus>180) {
+      $("meter").textContent =
+        `${width}×${height} · ${frames*2} samples/pixel · ${Math.round(engine.getFps())} fps`;
+      lastStatus = now;
+    }
+  });
+
+  // No additional loader plugins or image decoders are needed.
+  const hdrURLs = [
+    "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/potsdamer_platz_2k.hdr",
+    "https://raw.githubusercontent.com/pmndrs/drei-assets/master/hdri/potsdamer_platz_1k.hdr"
+  ];
+
+  async function getHDR() {
+    if (embeddedHDR) {
+      const s = atob(embeddedHDR), bytes = new Uint8Array(s.length);
+      for (let i=0; i<s.length; i++) bytes[i] = s.charCodeAt(i);
+      return new Blob([bytes], {type:"application/octet-stream"});
+    }
+    let lastError;
+    for (const url of hdrURLs) {
+      try {
+        const response = await fetch(url);
+        if (!response.ok) throw Error("HTTP "+response.status);
+        return await response.blob();
+      } catch (err) { lastError = err; }
+    }
+    throw lastError;
+  }
+
+  function failedHDR(err) {
+    console.warn("HDR environment:",err);
+    $("assetStatus").textContent =
+      "HDR unavailable. Showing the procedural street preview instead.";
+  }
+  $("assetStatus").textContent = embeddedHDR
+    ? "Opening embedded street capture…"
+    : "Downloading the Potsdamer Platz street capture…";
+  if (embeddedHDR) $("pack").textContent = "Offline assets embedded";
+
+  getHDR().then(blob => {
+    hdrBlob = blob;
+    // Retain the object URL for the lifetime of the scene (also allows context restoration).
+    const url = URL.createObjectURL(blob);
+    sky = new B.HDRCubeTexture(
+      url, scene, 512, true, false, false, false,
+      () => {
+        skyReady = true; frames = 0;
+        $("assetStatus").textContent = "Berlin · Potsdamer Platz · HDR street capture";
+        $("pack").disabled = !!embeddedHDR;
+      },
+      (message,exception) => failedHDR(exception || message)
+    );
+  }).catch(failedHDR);
+
+  function dataURL(blob) {
+    return new Promise((resolve,reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(blob);
+    });
+  }
+
+  // Package the actual library and source HDR, not just a screenshot.
+  $("pack").onclick = async () => {
+    const btn = $("pack");
+    btn.disabled = true;
+    btn.textContent = "Embedding assets…";
+    try {
+      const response = await fetch($("bjs").src);
+      if (!response.ok) throw Error("Could not fetch the Babylon.js bundle.");
+      const jsBlob = new Blob([await response.arrayBuffer()], {type:"text/javascript"});
+      const [js,hdr] = await Promise.all([dataURL(jsBlob),dataURL(hdrBlob)]);
+      const copy = originalPage.cloneNode(true);
+      copy.querySelector("#bjs").setAttribute("src",js);
+      copy.querySelector("#hdr-data").textContent = hdr.slice(hdr.indexOf(",")+1);
+      const file = new Blob(["<!doctype html>\n",copy.outerHTML], {type:"text/html"});
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(file);
+      link.href = url;
+      link.download = "street-tracer-offline.html";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url),30000);
+    } catch (err) {
+      $("assetStatus").textContent = "Offline export failed: "+err.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Save offline HTML";
+    }
+  };
+})();
+</script>
+</body>
+</html>

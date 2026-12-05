@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Meridian — Space Battle</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #070814; overflow: hidden; }
+  #view { width: 100%; height: 100%; display: block; touch-action: none; }
+  #boot {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    background: radial-gradient(ellipse at 50% 40%, #16182c, #070814 70%);
+    color: #d5def2; font-family: "Avenir Next", "Segoe UI", sans-serif;
+    z-index: 4; transition: opacity 0.45s ease;
+  }
+  #boot.hide { opacity: 0; pointer-events: none; }
+  #boot p { margin: 0.35rem 0 0; letter-spacing: 0.22em; font-size: 0.72rem; text-transform: uppercase; color: #8ea0c8; }
+  .hud, .hint, .btn, .banner {
+    font-family: "Avenir Next", "Segoe UI", sans-serif;
+  }
+  .hud {
+    position: absolute; z-index: 2; top: 14px; left: 14px; right: 14px;
+    display: flex; justify-content: space-between; gap: 10px; pointer-events: none;
+  }
+  .side {
+    background: rgba(8, 10, 22, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 14px; padding: 10px 14px; min-width: 132px;
+    backdrop-filter: blur(8px); color: #c9d4ee;
+  }
+  .side span { display: block; font-size: 0.72rem; letter-spacing: 0.16em; text-transform: uppercase; }
+  .side b { display: block; margin-top: 2px; font-size: 1.45rem; font-weight: 700; }
+  .azure span, .azure b { color: #8ecbff; }
+  .crimson { text-align: right; }
+  .crimson span, .crimson b { color: #ff8d86; }
+  .title {
+    align-self: flex-start; text-align: center; color: #eef3ff;
+    padding-top: 8px; text-shadow: 0 2px 16px rgba(0, 0, 0, 0.45);
+  }
+  .title b { display: block; font-size: 1.15rem; letter-spacing: 0.28em; font-weight: 700; }
+  .title span { display: block; margin-top: 2px; font-size: 0.75rem; letter-spacing: 0.14em; text-transform: uppercase; color: #9aa8c8; }
+  .hint {
+    position: absolute; z-index: 2; left: 14px; bottom: 16px;
+    background: rgba(8, 10, 22, 0.62); color: #d5def2;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 999px; padding: 8px 14px; font-size: 0.82rem;
+    pointer-events: none;
+  }
+  .btn {
+    position: absolute; z-index: 2; right: 14px; bottom: 14px;
+    min-height: 44px; padding: 0 16px; border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: #12162a; color: #eef3ff; font-size: 0.95rem;
+  }
+  .btn:hover { background: #1b2140; }
+  .btn:focus-visible { outline: 2px solid #8ecbff; outline-offset: 2px; }
+  .banner {
+    position: absolute; z-index: 3; left: 50%; top: 42%;
+    transform: translate(-50%, -50%);
+    background: rgba(8, 10, 22, 0.82); color: #f4f7ff;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 18px; padding: 18px 22px 16px; text-align: center;
+    min-width: min(320px, calc(100vw - 36px));
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  }
+  .banner[hidden] { display: none; }
+  .banner b { display: block; font-size: 1.35rem; letter-spacing: 0.04em; }
+  .banner p { margin: 6px 0 12px; color: #b7c3de; }
+  .banner button {
+    min-height: 44px; padding: 0 16px; border-radius: 999px;
+    border: 0; background: #eef3ff; color: #12162a; font: inherit; font-weight: 650;
+  }
+  @media (max-width: 720px) {
+    .title { display: none; }
+    .side { min-width: 0; padding: 8px 10px; }
+    .side b { font-size: 1.2rem; }
+    .hint { right: 14px; bottom: 68px; text-align: center; }
+  }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="boot"><div><b>Meridian</b><p>Forming the line…</p></div></div>
+<div class="hud">
+  <div class="side azure"><span>Azure fleet</span><b id="azureCount">10</b></div>
+  <div class="title"><b>MERIDIAN</b><span>Fleet action</span></div>
+  <div class="side crimson"><span>Crimson fleet</span><b id="crimsonCount">10</b></div>
+</div>
+<p class="hint">Drag to orbit · scroll or pinch to zoom · arrows to turn</p>
+<button class="btn" id="spinBtn" type="button" aria-pressed="true">Pause spin</button>
+<div class="banner" id="banner" hidden>
+  <b id="bannerTitle">Azure holds the line</b>
+  <p>Every opposing ship is gone.</p>
+  <button type="button" id="again">Fight again</button>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/babylonjs@7.43.0/babylon.min.js"></script>
+<script>
+(function () {
+  const boot = document.getElementById("boot");
+  const canvas = document.getElementById("view");
+  const spinBtn = document.getElementById("spinBtn");
+  const banner = document.getElementById("banner");
+  const bannerTitle = document.getElementById("bannerTitle");
+  const azureCount = document.getElementById("azureCount");
+  const crimsonCount = document.getElementById("crimsonCount");
+  if (typeof BABYLON === "undefined") {
+    boot.querySelector("p").textContent = "Couldn’t load the 3D library. Reopen with a network connection.";
+    return;
+  }
+
+  const B = BABYLON;
+  const engine = new B.Engine(canvas, true, {
+    preserveDrawingBuffer: true,
+    stencil: true,
+    antialias: true,
+    powerPreference: "high-performance",
+  });
+  engine.setHardwareScalingLevel(Math.max(1, (window.devicePixelRatio || 1) / 1.55));
+
+  const scene = new B.Scene(engine);
+  scene.clearColor = new B.Color4(0.015, 0.02, 0.04, 1);
+  scene.skipPointerMovePicking = true;
+
+  const camera = new B.ArcRotateCamera("cam", Math.PI / 2, 0.55, 108, new B.Vector3(0, 0, 0), scene);
+  camera.attachControl(canvas, true);
+  camera.lowerRadiusLimit = 28;
+  camera.upperRadiusLimit = 240;
+  camera.lowerBetaLimit = 0.25;
+  camera.upperBetaLimit = 1.45;
+  const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+  camera.radius = aspect < 0.9 ? 118 : 100;
+  camera.wheelPrecision = 18;
+  camera.pinchPrecision = 28;
+  camera.panningSensibility = 0;
+  camera.inertia = 0.82;
+  camera.angularSensibilityX = 700;
+  camera.angularSensibilityY = 700;
+  camera.minZ = 0.2;
+  camera.maxZ = 900;
+  camera.useAutoRotationBehavior = true;
+  camera.autoRotationBehavior.idleRotationSpeed = 0.035;
+  camera.autoRotationBehavior.idleRotationWaitTime = 2800;
+  camera.autoRotationBehavior.zoomStopsAnimation = false;
+
+  const hemi = new B.HemisphericLight("hemi", new B.Vector3(0.1, 1, 0.2), scene);
+  hemi.intensity = 0.38;
+  hemi.diffuse = new B.Color3(0.75, 0.82, 1);
+  hemi.groundColor = new B.Color3(0.08, 0.05, 0.12);
+  hemi.specular = new B.Color3(0, 0, 0);
+
+  const sun = new B.DirectionalLight("sun", new B.Vector3(-0.35, -0.7, 0.4), scene);
+  sun.intensity = 0.95;
+  sun.diffuse = new B.Color3(0.85, 0.9, 1);
+  sun.specular = new B.Color3(0.4, 0.42, 0.5);
+
+  const glow = new B.GlowLayer("glow", scene);
+  glow.intensity = 0.72;
+
+  const puff = new B.DynamicTexture("puff", 64, scene, false);
+  {
+    const ctx = puff.getContext();
+    const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 30);
+    g.addColorStop(0, "rgba(255,255,255,1)");
+    g.addColorStop(0.4, "rgba(255,255,255,0.65)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    puff.update(false);
+    puff.hasAlpha = true;
+  }
+
+  function matColor(name, hex, spec) {
+    const m = new B.StandardMaterial(name, scene);
+    m.diffuseColor = B.Color3.FromHexString(hex);
+    m.specularColor = new B.Color3(spec, spec, spec + 0.04);
+    m.specularPower = 40;
+    return m;
+  }
+  function glowMat(name, hex) {
+    const m = new B.StandardMaterial(name, scene);
+    m.emissiveColor = B.Color3.FromHexString(hex);
+    m.diffuseColor = B.Color3.FromHexString(hex);
+    m.disableLighting = true;
+    return m;
+  }
+
+  const azure = {
+    hull: matColor("aHull", "#1a4f8c", 0.22),
+    trim: matColor("aTrim", "#b9ddff", 0.3),
+    dark: matColor("aDark", "#0d2244", 0.1),
+    engine: glowMat("aEng", "#8ad4ff"),
+    bolt: glowMat("aBolt", "#7ec8ff"),
+  };
+  const crimson = {
+    hull: matColor("cHull", "#8d2430", 0.22),
+    trim: matColor("cTrim", "#ffc2b8", 0.28),
+    dark: matColor("cDark", "#3a1016", 0.1),
+    engine: glowMat("cEng", "#ff6a45"),
+    bolt: glowMat("cBolt", "#ff4d45"),
+  };
+  const glassMat = matColor("glass", "#9fb4d4", 0.45);
+  glassMat.alpha = 0.85;
+  const hpBg = matColor("hpBg", "#12141f", 0);
+  hpBg.disableLighting = true;
+  const hpAzure = glowMat("hpA", "#7ecbff");
+  const hpCrimson = glowMat("hpC", "#ff6d64");
+  const flashMat = glowMat("flash", "#fff1c9");
+  const waveMat = glowMat("wave", "#ffe1a8");
+  waveMat.alpha = 0.7;
+  waveMat.backFaceCulling = false;
+  const debrisMat = matColor("debris", "#8a93a8", 0.15);
+
+  function box(name, w, h, d, material, parent, x, y, z) {
+    const m = B.MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
+    m.material = material;
+    m.parent = parent;
+    m.position.set(x, y, z);
+    m.isPickable = false;
+    return m;
+  }
+  function cyl(name, h, dTop, dBot, material, parent, x, y, z, rx) {
+    const m = B.MeshBuilder.CreateCylinder(name, {
+      height: h, diameterTop: dTop, diameterBottom: dBot, tessellation: 10,
+    }, scene);
+    m.material = material;
+    m.parent = parent;
+    m.position.set(x, y, z);
+    if (rx) m.rotation.x = rx;
+    m.isPickable = false;
+    return m;
+  }
+
+  function addEngine(parent, mats, x, y, z) {
+    const bell = cyl("bell", 0.45, 0.42, 0.62, mats.dark, parent, x, y, z, Math.PI / 2);
+    const core = B.MeshBuilder.CreateSphere("core", { diameter: 0.36, segments: 8 }, scene);
+    core.material = mats.engine;
+    core.parent = parent;
+    core.position.set(x, y, z - 0.12);
+    core.isPickable = false;
+    glow.addIncludedOnlyMesh && null;
+    return core;
+  }
+
+  function buildEscort(mats, name) {
+    const root = new B.TransformNode(name, scene);
+    box("hull", 0.7, 0.42, 2.5, mats.hull, root, 0, 0, 0);
+    box("spine", 0.22, 0.16, 2.7, mats.trim, root, 0, 0.22, 0.05);
+    cyl("nose", 1.15, 0.02, 0.62, mats.hull, root, 0, 0, 1.7, Math.PI / 2);
+    box("wingL", 1.35, 0.06, 0.85, mats.dark, root, -1.0, 0, -0.15);
+    box("wingR", 1.35, 0.06, 0.85, mats.dark, root, 1.0, 0, -0.15);
+    box("tipL", 0.16, 0.28, 0.55, mats.trim, root, -1.62, 0.1, -0.15);
+    box("tipR", 0.16, 0.28, 0.55, mats.trim, root, 1.62, 0.1, -0.15);
+    const canopy = B.MeshBuilder.CreateSphere("canopy", { diameter: 0.38, segments: 8 }, scene);
+    canopy.material = glassMat;
+    canopy.parent = root;
+    canopy.position.set(0, 0.28, 0.55);
+    canopy.scaling.set(1, 0.7, 1.4);
+    canopy.isPickable = false;
+    box("fin", 0.06, 0.55, 0.42, mats.trim, root, 0, 0.42, -1.05);
+    const engine = addEngine(root, mats, 0, 0, -1.35);
+    return { root, engines: [engine], length: 3.4, width: 3.5, barY: 1.15 };
+  }
+
+  function buildFlagship(mats, name) {
+    const root = new B.TransformNode(name, scene);
+    box("hull", 1.5, 0.7, 5.4, mats.hull, root, 0, 0, 0);
+    box("keel", 0.9, 0.35, 4.2, mats.dark, root, 0, -0.42, -0.1);
+    cyl("nose", 1.8, 0.05, 1.15, mats.hull, root, 0, 0, 3.3, Math.PI / 2);
+    box("mandL", 0.28, 0.22, 1.6, mats.trim, root, -0.55, -0.05, 3.15);
+    box("mandR", 0.28, 0.22, 1.6, mats.trim, root, 0.55, -0.05, 3.15);
+    box("bridge", 0.7, 0.55, 1.3, mats.trim, root, 0, 0.62, 0.4);
+    const canopy = B.MeshBuilder.CreateSphere("canopy", { diameter: 0.42, segments: 8 }, scene);
+    canopy.material = glassMat;
+    canopy.parent = root;
+    canopy.position.set(0, 0.95, 0.7);
+    canopy.scaling.set(1.2, 0.6, 1);
+    canopy.isPickable = false;
+    box("wingL", 2.3, 0.08, 1.5, mats.dark, root, -1.7, -0.05, -0.4);
+    box("wingR", 2.3, 0.08, 1.5, mats.dark, root, 1.7, -0.05, -0.4);
+    box("fin", 0.08, 1.1, 0.7, mats.trim, root, 0, 0.85, -1.8);
+    const engines = [
+      addEngine(root, mats, 0, 0.05, -2.7),
+      addEngine(root, mats, -0.55, -0.05, -2.45),
+      addEngine(root, mats, 0.55, -0.05, -2.45),
+    ];
+    return { root, engines, length: 7.2, width: 6.4, barY: 2.15 };
+  }
+
+  function addBar(ship, mats) {
+    const bg = B.MeshBuilder.CreatePlane("hpbg", { width: 3.1, height: 0.28 }, scene);
+    bg.parent = ship.root;
+    bg.position.y = ship.barY;
+    bg.material = hpBg;
+    bg.billboardMode = B.Mesh.BILLBOARDMODE_ALL;
+    bg.isPickable = false;
+    glow.addExcludedMesh(bg);
+    const fill = B.MeshBuilder.CreatePlane("hp", { width: 2.9, height: 0.18 }, scene);
+    fill.parent = ship.root;
+    fill.position.y = ship.barY;
+    fill.position.z = 0.05;
+    fill.material = ship.team === "azure" ? hpAzure : hpCrimson;
+    fill.billboardMode = B.Mesh.BILLBOARDMODE_ALL;
+    fill.isPickable = false;
+    glow.addExcludedMesh(fill);
+    ship.hpFill = fill;
+  }
+
+  const ships = [];
+  const projectiles = [];
+  const fx = [];
+  let flashLights = 0;
+  let winner = null;
+
+  function spawnFleet(team, mats, zSign) {
+    const flag = buildFlagship(mats, team + "-flag");
+    const ship = {
+      team, mats, flag: true, hp: 120, maxHp: 120,
+      root: flag.root, engines: flag.engines,
+      length: flag.length, width: flag.width, barY: flag.barY,
+      forward: new B.Vector3(0, 0, zSign),
+      speed: 7,
+      cooldown: 0.6 + Math.random() * 1.4,
+      dead: false, doomed: false, explodeIn: 0,
+      position: new B.Vector3(0, 0, zSign * -32),
+    };
+    ships.push(ship);
+    for (let i = 0; i < 9; i++) {
+      const esc = buildEscort(mats, team + "-" + i);
+      const a = (i / 9) * Math.PI * 2 + 0.2;
+      const s = {
+        team, mats, flag: false, hp: 42, maxHp: 42,
+        root: esc.root, engines: esc.engines,
+        length: esc.length, width: esc.width, barY: esc.barY,
+        forward: new B.Vector3(0, 0, zSign),
+        speed: 11,
+        cooldown: Math.random() * 2.6,
+        dead: false, doomed: false, explodeIn: 0,
+        position: new B.Vector3(
+          Math.cos(a) * 11,
+          Math.sin(a) * 6,
+          zSign * -32 + Math.cos(a * 2) * 3.5
+        ),
+      };
+      ships.push(s);
+    }
+  }
+  spawnFleet("azure", azure, 1);
+  spawnFleet("crimson", crimson, -1);
+  ships.forEach((s) => {
+    addBar(s, s.mats);
+    s.root.position.copyFrom(s.position);
+    aimShip(s);
+    const ps = new B.ParticleSystem("thrust" + s.root.name, 30, scene);
+    ps.particleTexture = puff;
+    ps.emitter = s.position.clone();
+    ps.minLifeTime = 0.05;
+    ps.maxLifeTime = 0.18;
+    ps.emitRate = s.flag ? 50 : 28;
+    ps.minSize = 0.15;
+    ps.maxSize = s.flag ? 0.9 : 0.48;
+    ps.minEmitPower = 2;
+    ps.maxEmitPower = 5;
+    const c = s.team === "azure" ? new B.Color4(0.55, 0.85, 1, 0.9) : new B.Color4(1, 0.42, 0.22, 0.9);
+    ps.color1 = c;
+    ps.color2 = new B.Color4(c.r, c.g, c.b, 0);
+    ps.blendMode = B.ParticleSystem.BLENDMODE_ADD;
+    ps.direction1 = new B.Vector3(0, 0, -1);
+    ps.direction2 = new B.Vector3(0, 0, -1);
+    ps.start();
+    s.thrust = ps;
+    if (s.flag) {
+      const lamp = new B.PointLight("lamp" + s.team, s.position.clone(), scene);
+      lamp.diffuse = s.team === "azure" ? new B.Color3(0.5, 0.78, 1) : new B.Color3(1, 0.38, 0.22);
+      lamp.specular = lamp.diffuse;
+      lamp.intensity = 14;
+      lamp.range = 26;
+      s.lamp = lamp;
+    }
+  });
+
+  function aimShip(ship) {
+    const f = ship.forward;
+    const h = Math.hypot(f.x, f.z) || 0.0001;
+    ship.root.rotation.y = Math.atan2(f.x, f.z);
+    ship.root.rotation.x = -Math.atan2(f.y, h);
+    ship.root.rotation.z = ship.bank || 0;
+    ship.root.position.copyFrom(ship.position);
+  }
+
+  function nearestEnemy(ship) {
+    let best = null;
+    let bestD = 1e9;
+    for (let i = 0; i < ships.length; i++) {
+      const o = ships[i];
+      if (o.dead || o.team === ship.team) continue;
+      const d = B.Vector3.DistanceSquared(ship.position, o.position);
+      if (d < bestD) { bestD = d; best = o; }
+    }
+    return best;
+  }
+
+  function alive(team) {
+    let n = 0;
+    for (let i = 0; i < ships.length; i++) if (!ships[i].dead && ships[i].team === team) n++;
+    return n;
+  }
+
+  function fire(ship) {
+    const origin = ship.position.add(ship.forward.scale(ship.length * 0.55));
+    const right = new B.Vector3(ship.forward.z, 0, -ship.forward.x);
+    if (right.lengthSquared() < 1e-4) right.copyFromFloats(1, 0, 0);
+    right.normalize();
+    const shots = ship.flag ? [-1.15, 1.15] : [0];
+    for (let i = 0; i < shots.length; i++) {
+      const pos = origin.add(right.scale(shots[i]));
+      const mesh = B.MeshBuilder.CreateCylinder("bolt", {
+        height: ship.flag ? 2.5 : 1.8,
+        diameter: ship.flag ? 0.22 : 0.16,
+        tessellation: 6,
+      }, scene);
+      mesh.material = ship.mats.bolt;
+      mesh.position.copyFrom(pos);
+      mesh.isPickable = false;
+      const aim = ship.forward.clone().normalize();
+      const q = new B.Quaternion();
+      B.Quaternion.FromUnitVectorsToRef(B.Axis.Y, aim, q);
+      mesh.rotationQuaternion = q;
+      const ps = new B.ParticleSystem("trail", 40, scene);
+      ps.particleTexture = puff;
+      ps.emitter = mesh;
+      ps.minLifeTime = 0.2;
+      ps.maxLifeTime = 0.55;
+      ps.emitRate = 90;
+      ps.minSize = 0.16;
+      ps.maxSize = 0.62;
+      ps.minEmitPower = 0.2;
+      ps.maxEmitPower = 1.4;
+      const c = ship.team === "azure"
+        ? new B.Color4(0.45, 0.75, 1, 0.9)
+        : new B.Color4(1, 0.35, 0.28, 0.9);
+      ps.color1 = c;
+      ps.color2 = new B.Color4(c.r, c.g, c.b, 0);
+      ps.blendMode = B.ParticleSystem.BLENDMODE_ADD;
+      ps.gravity = B.Vector3.Zero();
+      ps.direction1 = ship.forward.scale(-1.2);
+      ps.direction2 = ship.forward.scale(-4);
+      ps.start();
+      projectiles.push({
+        team: ship.team,
+        mesh, ps,
+        position: pos.clone(),
+        velocity: ship.forward.scale(54 + ship.speed),
+        life: 2.6,
+        radius: ship.flag ? 1.15 : 0.85,
+        damage: 16,
+      });
+    }
+    ship.cooldown = 3;
+  }
+
+  function queueExplode(ship, delay) {
+    if (!ship || ship.dead || ship.doomed) return;
+    ship.doomed = true;
+    ship.explodeIn = delay;
+  }
+
+  function explode(ship) {
+    if (ship.dead) return;
+    ship.dead = true;
+    ship.root.setEnabled(false);
+    if (ship.thrust) {
+      ship.thrust.stop();
+      const thrust = ship.thrust;
+      setTimeout(() => thrust.dispose(), 280);
+    }
+    if (ship.lamp) ship.lamp.setEnabled(false);
+    const pos = ship.position.clone();
+    const scale = ship.flag ? 1.7 : 1;
+    const flash = B.MeshBuilder.CreateSphere("flash", { diameter: 1.4, segments: 8 }, scene);
+    flash.material = flashMat.clone("flash" + fx.length);
+    flash.position.copyFrom(pos);
+    flash.isPickable = false;
+    const wave = B.MeshBuilder.CreateTorus("wave", { diameter: 2, thickness: 0.08, tessellation: 36 }, scene);
+    wave.material = waveMat.clone("wave" + fx.length);
+    wave.position.copyFrom(pos);
+    wave.isPickable = false;
+    const fire = new B.ParticleSystem("fire", 80, scene);
+    fire.particleTexture = puff;
+    fire.emitter = pos.clone();
+    fire.minLifeTime = 0.25;
+    fire.maxLifeTime = 0.7;
+    fire.emitRate = 220;
+    fire.minSize = 0.5 * scale;
+    fire.maxSize = 2.2 * scale;
+    fire.minEmitPower = 4;
+    fire.maxEmitPower = 12 * scale;
+    fire.gravity = new B.Vector3(0, 0.2, 0);
+    fire.direction1 = new B.Vector3(-1, -1, -1);
+    fire.direction2 = new B.Vector3(1, 1, 1);
+    fire.color1 = new B.Color4(1, 0.75, 0.3, 1);
+    fire.color2 = new B.Color4(1, 0.25, 0.05, 0.6);
+    fire.blendMode = B.ParticleSystem.BLENDMODE_ADD;
+    fire.targetStopDuration = 0.22;
+    fire.start();
+    const sparks = new B.ParticleSystem("sparks", 50, scene);
+    sparks.particleTexture = puff;
+    sparks.emitter = pos.clone();
+    sparks.minLifeTime = 0.3;
+    sparks.maxLifeTime = 0.9;
+    sparks.emitRate = 160;
+    sparks.minSize = 0.08;
+    sparks.maxSize = 0.22;
+    sparks.minEmitPower = 8;
+    sparks.maxEmitPower = 22 * scale;
+    sparks.direction1 = new B.Vector3(-1, -1, -1);
+    sparks.direction2 = new B.Vector3(1, 1, 1);
+    sparks.color1 = new B.Color4(1, 0.95, 0.7, 1);
+    sparks.color2 = new B.Color4(1, 0.45, 0.1, 0.2);
+    sparks.blendMode = B.ParticleSystem.BLENDMODE_ADD;
+    sparks.targetStopDuration = 0.16;
+    sparks.start();
+    const debris = [];
+    for (let i = 0; i < (ship.flag ? 14 : 8); i++) {
+      const d = B.MeshBuilder.CreateBox("deb", {
+        width: 0.18 + Math.random() * 0.35,
+        height: 0.12 + Math.random() * 0.2,
+        depth: 0.2 + Math.random() * 0.4,
+      }, scene);
+      d.material = Math.random() > 0.5 ? ship.mats.hull : debrisMat;
+      d.position.copyFrom(pos);
+      d.isPickable = false;
+      debris.push({
+        mesh: d,
+        velocity: new B.Vector3(
+          (Math.random() - 0.5) * 18,
+          (Math.random() - 0.5) * 18,
+          (Math.random() - 0.5) * 18
+        ),
+        spin: new B.Vector3(Math.random() * 4, Math.random() * 4, Math.random() * 4),
+      });
+    }
+    let light = null;
+    if (flashLights < 3) {
+      light = new B.PointLight("boom", pos, scene);
+      light.diffuse = new B.Color3(1, 0.72, 0.4);
+      light.intensity = ship.flag ? 40 : 24;
+      light.range = ship.flag ? 55 : 32;
+      flashLights++;
+    }
+    fx.push({ t: 0, life: 1.55, flash, wave, fire, sparks, debris, light, scale, pos });
+
+    const reach = ship.width;
+    for (let i = 0; i < ships.length; i++) {
+      const other = ships[i];
+      if (other === ship || other.dead || other.doomed) continue;
+      if (B.Vector3.Distance(other.position, pos) <= reach) {
+        queueExplode(other, 0.08 + Math.random() * 0.12);
+      }
+    }
+  }
+
+  function killProjectile(p) {
+    p.ps.stop();
+    p.mesh.dispose();
+    setTimeout(() => p.ps.dispose(), 400);
+  }
+
+  const tmp = new B.Vector3();
+  const desired = new B.Vector3();
+
+  function updateShip(ship, dt) {
+    if (ship.dead) return;
+    if (ship.doomed) {
+      ship.explodeIn -= dt;
+      if (ship.explodeIn <= 0) explode(ship);
+      return;
+    }
+    const enemy = nearestEnemy(ship);
+    desired.set(0, 0, 0);
+    if (enemy) {
+      enemy.position.subtractToRef(ship.position, desired);
+      const dist = desired.length() || 1;
+      tmp.copyFrom(enemy.forward).scaleInPlace(enemy.speed * Math.min(1.15, dist / 58));
+      desired.addInPlace(tmp);
+      desired.y += Math.sin(performance.now() * 0.00115 + ship.position.x * 0.17) * 7;
+      desired.normalize();
+      const side = B.Vector3.Cross(desired, B.Axis.Y);
+      if (side.lengthSquared() < 1e-4) side.copyFromFloats(1, 0, 0);
+      side.normalize();
+      const weave = Math.sin(performance.now() * 0.001 * (ship.flag ? 0.7 : 1.3) + ship.position.x);
+      if (dist < 20) desired.addInPlace(side.scale(0.95 * weave));
+      else desired.addInPlace(side.scale(0.25 * weave));
+      if (dist < 10) desired.addInPlace(side.scale(1.1));
+      ship.cooldown -= dt;
+      const aimDot = B.Vector3.Dot(ship.forward, desired.normalize());
+      if (ship.cooldown <= 0 && aimDot > 0.72 && dist < 90) fire(ship);
+    } else {
+      desired.copyFrom(ship.forward);
+    }
+    for (let i = 0; i < ships.length; i++) {
+      const o = ships[i];
+      if (o === ship || o.dead) continue;
+      const d = B.Vector3.Distance(ship.position, o.position);
+      const min = (ship.width + o.width) * 0.42;
+      if (d < min && d > 0.001) {
+        tmp.copyFrom(ship.position).subtractInPlace(o.position).scaleInPlace((min - d) / d);
+        desired.addInPlace(tmp);
+      }
+    }
+    const home = ship.position.length();
+    if (home > 78) desired.addInPlace(ship.position.scale(-0.04));
+    if (desired.lengthSquared() < 1e-6) return;
+    desired.normalize();
+    const turn = ship.flag ? 0.7 : 1.25;
+    B.Vector3.LerpToRef(ship.forward, desired, Math.min(1, turn * dt), ship.forward);
+    ship.forward.normalize();
+    const yawNow = Math.atan2(ship.forward.x, ship.forward.z);
+    const yawWant = Math.atan2(desired.x, desired.z);
+    let dyaw = yawWant - yawNow;
+    while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+    while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+    ship.bank = (ship.bank || 0) + (Math.max(-0.7, Math.min(0.7, -dyaw * 1.4)) - (ship.bank || 0)) * Math.min(1, dt * 3);
+    const cruise = ship.flag ? 9 : 14;
+    ship.speed += ((enemy ? cruise : 6) - ship.speed) * Math.min(1, dt * 0.8);
+    ship.position.addInPlace(ship.forward.scale(ship.speed * dt));
+    aimShip(ship);
+    const nozzle = ship.position.subtract(ship.forward.scale(ship.length * 0.48));
+    ship.thrust.emitter.copyFrom(nozzle);
+    ship.thrust.direction1.copyFrom(ship.forward.scale(-1));
+    ship.thrust.direction2.copyFrom(ship.forward.scale(-0.35));
+    if (ship.lamp) {
+      ship.lamp.position.copyFrom(nozzle);
+      ship.lamp.intensity = 12 + Math.sin(performance.now() * 0.018 + ship.position.z) * 4;
+    }
+    const frac = Math.max(0, ship.hp / ship.maxHp);
+    ship.hpFill.scaling.x = Math.max(0.02, frac);
+    ship.hpFill.position.x = (frac - 1) * 1.45;
+  }
+
+  function updateProjectiles(dt) {
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+      const p = projectiles[i];
+      p.life -= dt;
+      p.position.addInPlace(p.velocity.scale(dt));
+      p.mesh.position.copyFrom(p.position);
+      let hit = false;
+      if (p.life > 0) {
+        for (let s = 0; s < ships.length; s++) {
+          const ship = ships[s];
+          if (ship.dead || ship.team === p.team) continue;
+          const reach = p.radius + ship.width * 0.22;
+          if (B.Vector3.DistanceSquared(p.position, ship.position) < reach * reach) {
+            ship.hp -= p.damage;
+            if (ship.hp <= 0) queueExplode(ship, 0);
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (hit || p.life <= 0) {
+        killProjectile(p);
+        projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  function updateFx(dt) {
+    for (let i = fx.length - 1; i >= 0; i--) {
+      const f = fx[i];
+      f.t += dt;
+      const u = f.t / f.life;
+      const s = 1 + f.t * 16 * f.scale;
+      f.flash.scaling.setAll(s);
+      f.flash.material.alpha = Math.max(0, 1 - f.t / 0.35);
+      f.wave.scaling.setAll(1 + f.t * 22 * f.scale);
+      f.wave.material.alpha = Math.max(0, 0.75 * (1 - u));
+      if (f.light) f.light.intensity = Math.max(0, (f.scale > 1 ? 40 : 24) * (1 - f.t / 0.45));
+      for (let d = 0; d < f.debris.length; d++) {
+        const bit = f.debris[d];
+        bit.mesh.position.addInPlace(bit.velocity.scale(dt));
+        bit.mesh.rotation.x += bit.spin.x * dt;
+        bit.mesh.rotation.y += bit.spin.y * dt;
+        bit.velocity.scaleInPlace(1 - dt * 0.4);
+      }
+      if (f.t >= f.life) {
+        f.flash.dispose();
+        f.wave.material.dispose();
+        f.wave.dispose();
+        f.fire.dispose();
+        f.sparks.dispose();
+        for (let d = 0; d < f.debris.length; d++) f.debris[d].mesh.dispose();
+        if (f.light) { f.light.dispose(); flashLights--; }
+        fx.splice(i, 1);
+      }
+    }
+  }
+
+  function nebula(name, hex, x, y, z, size) {
+    const tex = new B.DynamicTexture(name + "t", 256, scene, false);
+    const ctx = tex.getContext();
+    const g = ctx.createRadialGradient(128, 128, 8, 128, 128, 122);
+    g.addColorStop(0, "rgba(255,255,255,0.9)");
+    g.addColorStop(0.45, "rgba(255,255,255,0.35)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+    tex.update(false);
+    tex.hasAlpha = true;
+    const plane = B.MeshBuilder.CreatePlane(name, { size: size }, scene);
+    const mat = new B.StandardMaterial(name + "m", scene);
+    mat.emissiveColor = B.Color3.FromHexString(hex);
+    mat.opacityTexture = tex;
+    mat.disableLighting = true;
+    mat.backFaceCulling = false;
+    plane.material = mat;
+    plane.position.set(x, y, z);
+    plane.billboardMode = B.Mesh.BILLBOARDMODE_ALL;
+    plane.isPickable = false;
+    glow.addExcludedMesh(plane);
+  }
+  nebula("nebA", "#6a4a9a", -70, 18, -30, 150);
+  nebula("nebB", "#1d4e86", 90, -16, 20, 130);
+  nebula("nebC", "#8a3058", 10, 24, -110, 110);
+
+  const pcs = new B.PointsCloudSystem("stars", 2, scene);
+  pcs.addPoints(1800, (p) => {
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(2 * Math.random() - 1);
+    const r = 160 + Math.random() * 220;
+    p.position = new B.Vector3(
+      r * Math.sin(phi) * Math.cos(theta),
+      r * Math.cos(phi) * 0.55,
+      r * Math.sin(phi) * Math.sin(theta)
+    );
+    const a = 0.35 + Math.random() * 0.65;
+    p.color = new B.Color4(0.85, 0.9, 1, a);
+  });
+  pcs.buildMeshAsync().then((mesh) => { mesh.isPickable = false; });
+
+  let shown = false;
+  scene.onAfterRenderObservable.add(() => {
+    if (shown) return;
+    shown = true;
+    boot.classList.add("hide");
+  });
+
+  let time = 0;
+  scene.onBeforeRenderObservable.add(() => {
+    const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
+    time += dt;
+    for (let i = 0; i < ships.length; i++) updateShip(ships[i], dt);
+    updateProjectiles(dt);
+    updateFx(dt);
+    const a = alive("azure");
+    const c = alive("crimson");
+    azureCount.textContent = String(a);
+    crimsonCount.textContent = String(c);
+    if (!winner && (a === 0 || c === 0) && (a + c) < 20) {
+      if (a === 0 && c === 0) {
+        winner = "draw";
+        bannerTitle.textContent = "Both lines break";
+      } else if (a === 0) {
+        winner = "crimson";
+        bannerTitle.textContent = "Crimson holds the line";
+      } else {
+        winner = "azure";
+        bannerTitle.textContent = "Azure holds the line";
+      }
+      banner.hidden = false;
+    }
+  });
+
+  spinBtn.addEventListener("click", () => {
+    const on = spinBtn.getAttribute("aria-pressed") !== "true";
+    spinBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    spinBtn.textContent = on ? "Pause spin" : "Spin";
+    camera.useAutoRotationBehavior = on;
+  });
+  document.getElementById("again").addEventListener("click", () => location.reload());
+  window.addEventListener("keydown", (e) => {
+    const step = 0.06;
+    if (e.key === "ArrowLeft") { camera.alpha += step; e.preventDefault(); }
+    else if (e.key === "ArrowRight") { camera.alpha -= step; e.preventDefault(); }
+    else if (e.key === "ArrowUp") { camera.beta = Math.max(camera.lowerBetaLimit, camera.beta - step); e.preventDefault(); }
+    else if (e.key === "ArrowDown") { camera.beta = Math.min(camera.upperBetaLimit, camera.beta + step); e.preventDefault(); }
+  });
+
+  window.__battle = { ships, projectiles, fx };
+  engine.runRenderLoop(() => scene.render());
+  window.addEventListener("resize", () => engine.resize());
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sofia Climate Dashboard</title>
+  <style>
+    :root {
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      color: #193137;
+      background: #f2f6f5;
+      --muted: #52676b;
+      --accent: #096b62;
+      --border: #d3e0dd;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 1200px; margin: auto; padding: 24px clamp(14px, 3vw, 36px) 40px; }
+    header { margin-bottom: 20px; }
+    h1 { margin: 4px 0; font-size: clamp(2rem, 5vw, 3rem); line-height: 1.1; }
+    h2 { margin: 0; font-size: 1.15rem; }
+    p { line-height: 1.5; }
+    header p, article p, small { color: var(--muted); }
+    header p { margin: 8px 0; }
+    .eyebrow {
+      color: var(--accent);
+      font-size: .78rem;
+      font-weight: 750;
+      letter-spacing: .13em;
+      text-transform: uppercase;
+    }
+    .card {
+      min-width: 0;
+      padding: 18px;
+      background: white;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: 0 2px 8px #19313708;
+    }
+    .controls, .chart-heading {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+      gap: 12px 18px;
+    }
+    label { display: grid; gap: 5px; font-size: .85rem; font-weight: 650; }
+    button, select, input { font: inherit; }
+    button, select {
+      min-height: 36px;
+      padding: 5px 10px;
+      color: inherit;
+      background: white;
+      border: 1px solid #aac0bb;
+      border-radius: 7px;
+    }
+    button { background: var(--accent); color: white; border-color: var(--accent); cursor: pointer; }
+    :disabled { opacity: .55; }
+    input[type="file"] { max-width: 100%; padding: 6px 0; }
+    .picker { max-width: 100%; }
+    #status { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; color: var(--muted); font-size: .88rem; }
+    #cdnWarning { padding: 10px; background: #fff0d7; border-radius: 7px; }
+    #period { margin: 22px 0 10px; }
+    .stats, .charts { display: grid; gap: 14px; }
+    .stats { grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); }
+    .metric { display: grid; align-content: start; gap: 5px; }
+    .metric span { font-size: .88rem; font-weight: 650; }
+    .metric strong { font-size: 1.65rem; color: var(--accent); font-variant-numeric: tabular-nums; }
+    .charts { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 16px 0; }
+    .chart-heading { justify-content: space-between; align-items: center; }
+    .view { display: flex; align-items: center; gap: 7px; }
+    article p { font-size: .9rem; margin: 6px 0 12px; }
+    .plot { position: relative; height: 270px; }
+    details { line-height: 1.55; }
+    summary { cursor: pointer; font-weight: 650; }
+    details li + li { margin-top: 5px; }
+    @media (max-width: 800px) {
+      .charts { grid-template-columns: 1fr; }
+      .plot { height: 250px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">Bulgaria · Daily observations</p>
+    <h1>Sofia climate dashboard</h1>
+    <p>Explore recorded temperatures and threshold days. Hover or tap a chart for values;
+      select a legend entry to hide or show a series.</p>
+  </header>
+
+  <section class="card controls" aria-label="Data and year range">
+    <label>Start year <select id="start" disabled></select></label>
+    <label>End year <select id="end" disabled></select></label>
+    <button id="reset" type="button" disabled>All years</button>
+    <label class="picker">Choose CSV
+      <input id="file" type="file" accept=".csv,text/csv">
+    </label>
+    <p id="status" role="status">Loading local data…</p>
+  </section>
+
+  <p id="cdnWarning" role="alert" hidden>
+    Chart.js could not load from the CDN. Summary statistics are still available;
+    check your network connection and reload to see the charts.
+  </p>
+
+  <h2 id="period">Selected period</h2>
+  <section class="stats" aria-label="Summary statistics">
+    <div class="card metric">
+      <span>Overall mean temperature</span><strong id="meanValue">—</strong><small id="meanNote"></small>
+    </div>
+    <div class="card metric">
+      <span>Temperature trend per decade</span><strong id="trendValue">—</strong><small id="trendNote"></small>
+    </div>
+    <div class="card metric">
+      <span>Very hot days · TMAX ≥ 30 °C</span><strong id="hotValue">—</strong><small id="hotNote"></small>
+    </div>
+    <div class="card metric">
+      <span>Very cold days · TMIN ≤ −10 °C</span><strong id="coldValue">—</strong><small id="coldNote"></small>
+    </div>
+  </section>
+
+  <section class="charts" aria-label="Temperature charts">
+    <article class="card">
+      <h2>Annual mean temperature</h2>
+      <p>Mean of the available daily TAVG readings, with a fitted linear trend.</p>
+      <div class="plot"><canvas id="annual" role="img" aria-label="Annual mean temperature and trend"></canvas></div>
+    </article>
+    <article class="card">
+      <h2>Annual temperature extremes</h2>
+      <p>The highest daily TMAX and lowest daily TMIN recorded in each year.</p>
+      <div class="plot"><canvas id="extremes" role="img" aria-label="Annual maximum and minimum temperatures"></canvas></div>
+    </article>
+    <article class="card">
+      <div class="chart-heading">
+        <h2>Monthly mean temperature</h2>
+        <label class="view">View
+          <select id="monthMode" disabled>
+            <option value="timeline">Monthly timeline</option>
+            <option value="profile">Jan–Dec profile</option>
+          </select>
+        </label>
+      </div>
+      <p id="monthNote">One mean per month in the selected period.</p>
+      <div class="plot"><canvas id="monthly" role="img" aria-label="Monthly mean temperatures"></canvas></div>
+    </article>
+    <article class="card">
+      <h2>Very hot and very cold days</h2>
+      <p>Observed counts per year, not estimates for days with missing readings.</p>
+      <div class="plot"><canvas id="counts" role="img" aria-label="Yearly counts of very hot and very cold days"></canvas></div>
+    </article>
+  </section>
+
+  <details class="card">
+    <summary>How the statistics are calculated</summary>
+    <ul>
+      <li>TAVG, TMAX and TMIN are divided by 10 to convert tenths of a degree to °C.
+        Blank, nonnumeric and ±9999 values are treated as missing, independently for each column.</li>
+      <li>Each date counts once. If a date has multiple records, its valid TAVG values are
+        averaged, its highest TMAX is retained, and its lowest TMIN is retained.</li>
+      <li>Temperature means give each date with a reported TAVG equal weight. Missing TAVG
+        values are not inferred from TMIN and TMAX. The Jan–Dec profile pools dates by calendar month.</li>
+      <li>The trend is an ordinary least-squares fit to the selected annual means, with equal
+        weight per year. It requires at least two years with TAVG. Incomplete years are included;
+        uneven seasonal coverage can affect the estimate.</li>
+    </ul>
+  </details>
+  <noscript>This dashboard requires JavaScript.</noscript>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.js"></script>
+<script>
+(() => {
+  "use strict";
+
+  const CSV = "temperature_Sofia_2809794_1952-01-01 - 2021-11-28.csv";
+  const $ = id => document.getElementById(id);
+  const start = $("start"), end = $("end"), mode = $("monthMode");
+  const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+  const color = { mean: "#08786d", trend: "#695486", hot: "#bc4926", cold: "#276bb0" };
+  const integer = n => n.toLocaleString("en-US");
+  const meanOf = bin => bin.n ? bin.sum / bin.n : null;
+  const charts = new Map();
+  let years = [], loadVersion = 0;
+
+  if (!window.Chart) $("cdnWarning").hidden = false;
+
+  // Read quoted CSV fields, including embedded commas, escaped quotes and CRLF.
+  function csvRows(text) {
+    text = text.replace(/^\uFEFF/, "");
+    const headerLine = text.trimStart().split(/[\r\n]/, 1)[0];
+    const sep = headerLine.includes(",") ? "," : headerLine.includes(";") ? ";" : "\t";
+    const rows = [];
+    let row = [], field = "", quoted = false;
+
+    function finishRow() {
+      row.push(field);
+      if (row.some(s => s.trim() !== "")) rows.push(row);
+      row = [];
+      field = "";
+    }
+
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quoted) {
+        if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
+        else if (c === '"') quoted = false;
+        else field += c;
+      } else if (c === '"' && field.trim() === "") {
+        quoted = true;
+      } else if (c === sep) {
+        row.push(field);
+        field = "";
+      } else if (c === "\r" || c === "\n") {
+        if (c === "\r" && text[i + 1] === "\n") i++;
+        finishRow();
+      } else {
+        field += c;
+      }
+    }
+    if (quoted) throw new Error("The CSV contains an unclosed quoted field.");
+    finishRow();
+    return rows;
+  }
+
+  function degrees(field) {
+    const s = (field ?? "").trim();
+    if (!s) return null; // Number("") would incorrectly give 0 °C.
+    const raw = Number(s);
+    return Number.isFinite(raw) && Math.abs(raw) !== 9999 ? raw / 10 : null;
+  }
+
+  function emptyYear(year) {
+    return {
+      year, sum: 0, n: 0, max: null, min: null, nMax: 0, nMin: 0, hot: 0, cold: 0,
+      months: Array.from({ length: 12 }, () => ({ sum: 0, n: 0 }))
+    };
+  }
+
+  function aggregate(text) {
+    const rows = csvRows(text);
+    if (!rows.length) throw new Error("The CSV is empty.");
+    const header = rows[0].map(s => s.trim().toUpperCase());
+    const required = ["DATE", "TAVG", "TMAX", "TMIN"];
+    const ix = Object.fromEntries(required.map(k => [k, header.indexOf(k)]));
+    const missing = required.filter(k => ix[k] < 0);
+    if (missing.length) throw new Error("Missing CSV column(s): " + missing.join(", ") + ".");
+
+    const days = new Map();
+    let skipped = 0;
+    for (let i = 1; i < rows.length; i++) {
+      const r = rows[i];
+      // Extract calendar parts directly, without a local-time-zone conversion.
+      const m = /^(\d{4})-?(\d{2})-?(\d{2})(?:[T ].*)?$/.exec((r[ix.DATE] ?? "").trim());
+      if (!m) { skipped++; continue; }
+      const year = +m[1], month = +m[2], day = +m[3];
+      if (month < 1 || month > 12 || day < 1 ||
+          day > new Date(Date.UTC(year, month, 0)).getUTCDate()) {
+        skipped++;
+        continue;
+      }
+
+      const avg = degrees(r[ix.TAVG]), max = degrees(r[ix.TMAX]), min = degrees(r[ix.TMIN]);
+      if (avg === null && max === null && min === null) { skipped++; continue; }
+
+      const key = year * 10000 + month * 100 + day;
+      if (!days.has(key)) days.set(key, { year, month: month - 1, sum: 0, n: 0, max: null, min: null });
+      const d = days.get(key);
+      if (avg !== null) { d.sum += avg; d.n++; }
+      if (max !== null) d.max = Math.max(d.max ?? max, max);
+      if (min !== null) d.min = Math.min(d.min ?? min, min);
+    }
+    if (!days.size) throw new Error("No usable temperatures on valid dates (YYYY-MM-DD or YYYYMMDD).");
+
+    const byYear = new Map();
+    for (const d of days.values()) {
+      if (!byYear.has(d.year)) byYear.set(d.year, emptyYear(d.year));
+      const y = byYear.get(d.year);
+      if (d.n) {
+        const avg = meanOf(d), month = y.months[d.month];
+        y.sum += avg; y.n++;
+        month.sum += avg; month.n++;
+      }
+      if (d.max !== null) {
+        y.nMax++;
+        y.max = Math.max(y.max ?? d.max, d.max);
+        if (d.max >= 30) y.hot++;
+      }
+      if (d.min !== null) {
+        y.nMin++;
+        y.min = Math.min(y.min ?? d.min, d.min);
+        if (d.min <= -10) y.cold++;
+      }
+    }
+
+    // Keep missing years on the time axis instead of connecting across them.
+    const first = Math.min(...byYear.keys()), last = Math.max(...byYear.keys());
+    const series = Array.from({ length: last - first + 1 }, (_, i) =>
+      byYear.get(first + i) ?? emptyYear(first + i));
+    return { series, dates: days.size, skipped };
+  }
+
+  function regression(selected) {
+    const p = selected.filter(y => y.n > 0);
+    if (p.length < 2) return null;
+    const xMean = p.reduce((s, y) => s + y.year, 0) / p.length;
+    const yMean = p.reduce((s, y) => s + meanOf(y), 0) / p.length;
+    let xx = 0, xy = 0;
+    for (const y of p) {
+      const dx = y.year - xMean;
+      xx += dx * dx;
+      xy += dx * (meanOf(y) - yMean);
+    }
+    const slope = xy / xx; // °C per year
+    return {
+      slope, n: p.length, first: p[0].year, last: p[p.length - 1].year,
+      predict: year => yMean + slope * (year - xMean)
+    };
+  }
+
+  function line(label, data, ink, extra = {}) {
+    return {
+      label, data, borderColor: ink, backgroundColor: ink, borderWidth: 2,
+      pointRadius: data.length > 100 ? 1 : 2.5, pointHoverRadius: 4,
+      spanGaps: false, ...extra
+    };
+  }
+
+  function bar(label, data, ink) {
+    return { label, data, backgroundColor: ink, borderRadius: 2, maxBarThickness: 32 };
+  }
+
+  function plot(id, type, labels, datasets) {
+    if (!window.Chart) return;
+    const existing = charts.get(id);
+    if (existing) {
+      existing.data.labels = labels;
+      existing.data.datasets = datasets;
+      existing.update("none");
+      return;
+    }
+
+    const isBar = type === "bar";
+    charts.set(id, new Chart($(id), {
+      type, data: { labels, datasets },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { position: "bottom", labels: { boxWidth: 17 } },
+          tooltip: { callbacks: {
+            label(ctx) {
+              const v = ctx.parsed.y;
+              const value = v == null ? "No data" : isBar ? `${integer(v)} days` : `${v.toFixed(2)} °C`;
+              return `${ctx.dataset.label}: ${value}`;
+            }
+          } }
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { autoSkip: true, maxTicksLimit: 8, maxRotation: 0 } },
+          y: {
+            beginAtZero: isBar,
+            title: { display: true, text: isBar ? "Observed days" : "Temperature (°C)" },
+            ticks: isBar ? { precision: 0 } : {}
+          }
+        }
+      }
+    }));
+  }
+
+  function plotMonthly(selected) {
+    const labels = [], values = [];
+    if (mode.value === "profile") {
+      $("monthNote").textContent = "Daily TAVG pooled by calendar month across the selected years.";
+      months.forEach((name, i) => {
+        let sum = 0, n = 0;
+        for (const y of selected) { sum += y.months[i].sum; n += y.months[i].n; }
+        labels.push(name);
+        values.push(n ? sum / n : null);
+      });
+    } else {
+      $("monthNote").textContent = "One mean per month in the selected period.";
+      for (const y of selected) {
+        y.months.forEach((m, i) => {
+          labels.push(`${y.year}-${String(i + 1).padStart(2, "0")}`);
+          values.push(meanOf(m));
+        });
+      }
+    }
+    plot("monthly", "line", labels, [line("Monthly mean", values, color.mean)]);
+  }
+
+  function render() {
+    if (!years.length) return;
+    const lo = +start.value, hi = +end.value;
+    const selected = years.filter(y => y.year >= lo && y.year <= hi);
+    const labels = selected.map(y => String(y.year));
+    const total = k => selected.reduce((s, y) => s + y[k], 0);
+    const n = total("n"), nMax = total("nMax"), nMin = total("nMin");
+    const fit = regression(selected);
+
+    $("period").textContent = `Summary · ${lo === hi ? lo : `${lo}–${hi}`}`;
+    $("meanValue").textContent = n ? `${(total("sum") / n).toFixed(2)} °C` : "—";
+    $("meanNote").textContent = `${integer(n)} days with TAVG`;
+    $("trendValue").textContent = fit
+      ? `${fit.slope > 0 ? "+" : ""}${(10 * fit.slope).toFixed(2)} °C` : "—";
+    $("trendNote").textContent = fit ? `Linear fit to ${fit.n} annual means` : "Needs two years with TAVG";
+    $("hotValue").textContent = nMax ? integer(total("hot")) : "—";
+    $("hotNote").textContent = `Out of ${integer(nMax)} days with TMAX`;
+    $("coldValue").textContent = nMin ? integer(total("cold")) : "—";
+    $("coldNote").textContent = `Out of ${integer(nMin)} days with TMIN`;
+
+    const annual = [line("Annual mean", selected.map(meanOf), color.mean)];
+    if (fit) {
+      annual.push(line("Linear trend", selected.map(y =>
+        y.year >= fit.first && y.year <= fit.last ? fit.predict(y.year) : null
+      ), color.trend, { borderDash: [6, 4], pointRadius: 0 }));
+    }
+    plot("annual", "line", labels, annual);
+    plot("extremes", "line", labels, [
+      line("Highest TMAX", selected.map(y => y.max), color.hot),
+      line("Lowest TMIN", selected.map(y => y.min), color.cold)
+    ]);
+    plot("counts", "bar", labels, [
+      bar("TMAX ≥ 30 °C", selected.map(y => y.nMax ? y.hot : null), color.hot),
+      bar("TMIN ≤ −10 °C", selected.map(y => y.nMin ? y.cold : null), color.cold)
+    ]);
+    plotMonthly(selected);
+  }
+
+  function fullRange() {
+    start.selectedIndex = 0;
+    end.selectedIndex = end.options.length - 1;
+    render();
+  }
+  start.addEventListener("change", () => {
+    if (+start.value > +end.value) end.value = start.value;
+    render();
+  });
+  end.addEventListener("change", () => {
+    if (+end.value < +start.value) start.value = end.value;
+    render();
+  });
+  mode.addEventListener("change", render);
+  $("reset").addEventListener("click", fullRange);
+
+  async function load(name, readText) {
+    const version = ++loadVersion;
+    $("status").textContent = `Reading ${name}…`;
+    try {
+      const text = await readText();
+      if (version !== loadVersion) return; // A newer file selection takes priority.
+      const result = aggregate(text);
+      years = result.series;
+
+      for (const select of [start, end]) {
+        select.replaceChildren();
+        for (const y of years) select.add(new Option(String(y.year), String(y.year)));
+      }
+      for (const control of [start, end, mode, $("reset")]) control.disabled = false;
+      fullRange();
+
+      $("status").textContent = `${name} · ${integer(result.dates)} distinct dates with data` +
+        (result.skipped ? ` · ${integer(result.skipped)} unusable rows skipped` : "");
+    } catch (err) {
+      if (version === loadVersion) {
+        $("status").textContent = err.message + (years.length ? " Previous data remain displayed." : "");
+      }
+    }
+  }
+
+  $("file").addEventListener("change", event => {
+    const file = event.target.files[0];
+    if (file) load(file.name, () => file.text());
+  });
+
+  load(CSV, async () => {
+    let response;
+    try {
+      response = await fetch("./" + encodeURIComponent(CSV), { cache: "no-store" });
+    } catch {
+      throw new Error("Automatic CSV loading is unavailable. Use Choose CSV, or serve this folder over local HTTP.");
+    }
+    if (!response.ok) {
+      throw new Error(`Could not load ${CSV} (HTTP ${response.status}). Check its name and location, or use Choose CSV.`);
+    }
+    return response.text();
+  });
+})();
+</script>
+</body>
+</html>

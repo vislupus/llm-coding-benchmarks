@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Diffusion-Limited Aggregation</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root {
+      color-scheme: dark;
+      font: 15px/1.45 system-ui, sans-serif;
+      color: #e8f1f5;
+      background: #0b1118;
+    }
+    body { margin: 0; }
+    main { width: min(92vw, 860px); margin: 24px auto; }
+    h1 { margin: 0; font-size: clamp(1.5rem, 4vw, 2.3rem); }
+    p { margin: 4px 0 16px; color: #a6bac5; }
+    .bar, .actions {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 14px;
+    }
+    .bar { margin-bottom: 9px; font-size: .9rem; }
+    .dot {
+      display: inline-block; width: 9px; height: 9px;
+      margin-right: 5px; border-radius: 50%;
+    }
+    #status { margin-left: auto; color: #a6bac5; }
+    #field {
+      position: relative; height: clamp(300px, 60vh, 580px);
+      overflow: hidden; border-radius: 12px;
+      background: radial-gradient(ellipse at center, #152532, #080f17);
+      box-shadow: 0 0 0 1px #30414d;
+    }
+    #field::before {
+      content: ""; position: absolute; inset: 50px;
+      border: 1px dashed #425463; pointer-events: none;
+    }
+    canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .controls {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+      gap: 12px 24px; margin: 18px 0;
+    }
+    .controls label { font-weight: 600; }
+    output { float: right; color: #9dd9cd; }
+    output, #fixedCount { font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; margin: 8px 0 0; accent-color: #72ddc2; }
+    button {
+      padding: 7px 16px; border: 1px solid #425765; border-radius: 7px;
+      background: #192a36; color: inherit; font: inherit; cursor: pointer;
+    }
+    button:hover:not(:disabled) { background: #243d4c; }
+    button:disabled { opacity: .45; cursor: default; }
+    small { color: #a6bac5; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Diffusion-limited aggregation</h1>
+  <p>Amber particles wander inward. Each one that touches the cluster becomes part of it.</p>
+
+  <div class="bar">
+    <span><i class="dot" style="background:#81e8cf"></i><b id="fixedCount">1</b> fixed</span>
+    <span><i class="dot" style="background:#ffc073"></i>Moving particles</span>
+    <span id="status" role="status">Growing</span>
+  </div>
+
+  <div id="field" role="img" aria-label="Animated particle aggregation with a dashed stopping boundary">
+    <canvas id="cluster"></canvas>
+    <canvas id="moving"></canvas>
+  </div>
+
+  <section class="controls" aria-label="Simulation settings">
+    <div>
+      <label for="population">Particle count</label>
+      <output id="populationOut" for="population">100</output>
+      <input id="population" type="range" min="10" max="300" step="10" value="100">
+    </div>
+    <div>
+      <label for="speed">Speed</label>
+      <output id="speedOut" for="speed">180 steps/s</output>
+      <input id="speed" type="range" min="30" max="360" step="10" value="180">
+    </div>
+    <div>
+      <label for="bias">Inward bias</label>
+      <output id="biasOut" for="bias">12%</output>
+      <input id="bias" type="range" min="0" max="40" step="1" value="12">
+    </div>
+  </section>
+
+  <div class="actions">
+    <button id="pause" type="button">Pause</button>
+    <button id="restart" type="button">Restart</button>
+    <small>Growth stops at the dashed line, 50 px from the canvas edge.</small>
+  </div>
+</main>
+
+<script>
+(() => {
+  "use strict";
+
+  const $ = id => document.getElementById(id);
+  const field = $("field");
+  const solid = $("cluster").getContext("2d");
+  const moving = $("moving").getContext("2d");
+  const population = $("population"), speed = $("speed"), bias = $("bias");
+  const fixedLabel = $("fixedCount"), pauseButton = $("pause");
+
+  // Simulation coordinates are CSS pixels, with (0, 0) at the seed.
+  const R = 2.2, DIAMETER = 2 * R, STEP = 1.65, MARGIN = 50;
+  const TAU = 2 * Math.PI;
+  // Larger than contact distance + maximum travel in one step.
+  const BIN = Math.ceil(DIAMETER + 2 * STEP);
+  const binKey = (i, j) => (i << 16) | (j & 0xffff);
+
+  const grid = new Map();   // Each bin holds only its nearby fixed particles.
+  const walkers = [];
+  let halfW = 0, halfH = 0, pixelRatio = 0;
+  let clusterRadius = 0, fixedCount = 0, shownCount = -1;
+  let stepsPerSecond = 180, inwardBias = 0.12;
+  let mode = "idle", frameId = 0, lastTime = 0, stepCredit = 0;
+
+  function atLimit(x, y) {
+    // Measure from the particle's outer surface to the nearest actual edge.
+    return Math.min(halfW - Math.abs(x), halfH - Math.abs(y)) - R <= MARGIN;
+  }
+
+  function paintFixed(p) {
+    solid.fillStyle = p.color;
+    solid.beginPath();
+    solid.arc(p.x, p.y, R, 0, TAU);
+    solid.fill();
+  }
+
+  function addFixed(x, y) {
+    const distance = Math.hypot(x, y);
+    const p = {
+      x, y,
+      color: `hsl(${160 + Math.min(55, distance * 0.24)}, 82%, 70%)`
+    };
+    const key = binKey(Math.floor(x / BIN), Math.floor(y / BIN));
+    let bin = grid.get(key);
+    if (!bin) grid.set(key, bin = []);
+    bin.push(p);
+
+    clusterRadius = Math.max(clusterRadius, distance);
+    fixedCount++;
+    paintFixed(p);          // The lower canvas retains this drawing.
+  }
+
+  function launch(p) {
+    const angle = Math.random() * TAU;
+    const ux = Math.cos(angle), uy = Math.sin(angle);
+    // Launch in an annulus around the cluster. If the ray reaches a wall
+    // first, launch just inside the wall instead of outside the canvas.
+    const distance = Math.max(0, Math.min(
+      clusterRadius + 20 + 16 * Math.random(),
+      (halfW - R - 1) / Math.max(1e-9, Math.abs(ux)),
+      (halfH - R - 1) / Math.max(1e-9, Math.abs(uy))
+    ));
+    p.x = ux * distance;
+    p.y = uy * distance;
+  }
+
+  function matchPopulation() {
+    const target = population.valueAsNumber;
+    if (walkers.length > target) walkers.length = target;
+    while (walkers.length < target) {
+      const p = { x: 0, y: 0 };
+      launch(p);
+      walkers.push(p);
+    }
+  }
+
+  // Find the earliest contact along a movement segment, rather than just
+  // testing its endpoint. This lets a walker stick exactly on first touch.
+  function contactTime(x, y, dx, dy) {
+    const ix = Math.floor(x / BIN), iy = Math.floor(y / BIN);
+    const a = dx * dx + dy * dy;
+    let earliest = Infinity;
+
+    for (let j = iy - 1; j <= iy + 1; j++) {
+      for (let i = ix - 1; i <= ix + 1; i++) {
+        const bin = grid.get(binKey(i, j));
+        if (!bin) continue;
+
+        for (const q of bin) {
+          const rx = q.x - x, ry = q.y - y;
+          const c = rx * rx + ry * ry - DIAMETER * DIAMETER;
+          if (c <= 0) return 0; // A nearby walker may just have become fixed.
+
+          const b = rx * dx + ry * dy;
+          if (b <= 0) continue; // Moving away.
+          const discriminant = b * b - a * c;
+          if (discriminant < 0) continue;
+
+          const t = c / (b + Math.sqrt(discriminant));
+          if (t <= 1 && t < earliest) earliest = t;
+        }
+      }
+    }
+    return earliest;
+  }
+
+  function advance(p) {
+    const angle = Math.random() * TAU;
+    const pull = inwardBias / (Math.hypot(p.x, p.y) || 1);
+    let dx = STEP * (Math.cos(angle) - pull * p.x);
+    let dy = STEP * (Math.sin(angle) - pull * p.y);
+
+    // Reflect free particles at the canvas edges.
+    if (Math.abs(p.x + dx) > halfW - R) dx = -dx;
+    if (Math.abs(p.y + dy) > halfH - R) dy = -dy;
+
+    const t = contactTime(p.x, p.y, dx, dy);
+    if (t === Infinity) {
+      p.x += dx;
+      p.y += dy;
+      return false;
+    }
+
+    const x = p.x + t * dx, y = p.y + t * dy;
+    addFixed(x, y);
+    launch(p); // Reuse this walker's slot for its replacement.
+    return atLimit(x, y);
+  }
+
+  function drawWalkers() {
+    moving.clearRect(-halfW, -halfH, 2 * halfW, 2 * halfH);
+    moving.fillStyle = "#ffc073";
+    moving.beginPath();
+    for (const p of walkers) {
+      moving.moveTo(p.x + R, p.y);
+      moving.arc(p.x, p.y, R, 0, TAU);
+    }
+    moving.fill();
+
+    if (shownCount !== fixedCount) {
+      fixedLabel.textContent = fixedCount.toLocaleString();
+      shownCount = fixedCount;
+    }
+  }
+
+  function setMode(next) {
+    cancelAnimationFrame(frameId);
+    mode = next;
+    pauseButton.disabled = mode === "finished";
+    pauseButton.textContent = mode === "paused" ? "Resume" : "Pause";
+    $("status").textContent = {
+      running: "Growing",
+      paused: "Paused",
+      finished: "Finished · 50 px boundary reached"
+    }[mode];
+
+    if (mode === "running") {
+      lastTime = performance.now();
+      stepCredit = 0;
+      frameId = requestAnimationFrame(frame);
+    }
+  }
+
+  function frame(now) {
+    // Fixed-size physics steps, independent of the display refresh rate.
+    // Cap catch-up work after a slow frame or a backgrounded tab.
+    const elapsed = Math.max(0, Math.min((now - lastTime) / 1000, 0.05));
+    lastTime = now;
+    stepCredit += elapsed * stepsPerSecond;
+    const steps = Math.floor(stepCredit);
+    stepCredit -= steps;
+
+    for (let s = 0; s < steps; s++) {
+      for (const p of walkers) {
+        if (advance(p)) {
+          drawWalkers();
+          setMode("finished");
+          return; // No other particle can attach after the boundary is hit.
+        }
+      }
+    }
+    if (steps) drawWalkers();
+    frameId = requestAnimationFrame(frame);
+  }
+
+  function restart() {
+    grid.clear();
+    walkers.length = 0;
+    fixedCount = clusterRadius = 0;
+    solid.clearRect(-halfW, -halfH, 2 * halfW, 2 * halfH);
+    addFixed(0, 0);
+    matchPopulation();
+    drawWalkers();
+    setMode(atLimit(0, 0) ? "finished" : "running");
+  }
+
+  function fitCanvas() {
+    const { width, height } = field.getBoundingClientRect();
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    if (!width || !height) return;
+    if (width === 2 * halfW && height === 2 * halfH && ratio === pixelRatio) return;
+    halfW = width / 2;
+    halfH = height / 2;
+    pixelRatio = ratio;
+
+    for (const ctx of [solid, moving]) {
+      const canvas = ctx.canvas;
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+      ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height,
+                       canvas.width / 2, canvas.height / 2);
+    }
+
+    if (!fixedCount) { restart(); return; }
+
+    // Resizing clears the canvas buffers: repaint without losing the cluster.
+    let reached = false;
+    for (const bin of grid.values()) {
+      for (const p of bin) {
+        paintFixed(p);
+        if (atLimit(p.x, p.y)) reached = true;
+      }
+    }
+    for (const p of walkers) {
+      if (Math.abs(p.x) > halfW - R || Math.abs(p.y) > halfH - R) launch(p);
+    }
+    drawWalkers();
+    if (reached) setMode("finished");
+  }
+
+  function readSettings() {
+    stepsPerSecond = speed.valueAsNumber;
+    inwardBias = bias.valueAsNumber / 100;
+    $("populationOut").value = population.value;
+    $("speedOut").value = `${stepsPerSecond} steps/s`;
+    $("biasOut").value = `${bias.value}%`;
+    if (fixedCount && mode !== "finished") {
+      matchPopulation();
+      drawWalkers();
+    }
+  }
+
+  for (const control of [population, speed, bias]) {
+    control.addEventListener("input", readSettings);
+  }
+  pauseButton.addEventListener("click", () =>
+    setMode(mode === "running" ? "paused" : "running")
+  );
+  $("restart").addEventListener("click", restart);
+  window.addEventListener("resize", fitCanvas);
+  if ("ResizeObserver" in window) new ResizeObserver(fitCanvas).observe(field);
+
+  readSettings();
+  fitCanvas();
+})();
+</script>
+</body>
+</html>

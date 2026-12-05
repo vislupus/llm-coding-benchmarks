@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pip's Star Maze</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root {
+      color-scheme: light;
+      font-family: ui-rounded, "Trebuchet MS", system-ui, sans-serif;
+      color: #263d50;
+      background: #e5f7f0;
+    }
+    body { margin: 0; padding: clamp(10px, 2vw, 24px); }
+    main { max-width: 960px; margin: auto; }
+    header { text-align: center; margin-bottom: 14px; }
+    h1 {
+      margin: 0 0 5px;
+      color: #355477;
+      font-size: clamp(1.8rem, 5vw, 2.8rem);
+      line-height: 1.1;
+    }
+    header p { margin: 0 auto; max-width: 48em; line-height: 1.45; }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 218px;
+      gap: 16px;
+      align-items: start;
+    }
+    .frame {
+      position: relative;
+      aspect-ratio: 1;
+      overflow: hidden;
+      border: 3px solid #367478;
+      border-radius: 17px;
+      background: #bde7d9;
+      box-shadow: 0 5px 0 #acd5c7;
+    }
+    #board, #board svg { display: block; width: 100%; height: 100%; }
+    #board:focus-visible { outline: 4px solid #a24fba; outline-offset: -5px; }
+    #banner {
+      position: absolute;
+      top: 48%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: max-content;
+      max-width: 92%;
+      padding: .6em 1em;
+      border: 3px solid #684d84;
+      border-radius: 1em;
+      background: #fff8ed;
+      color: #573979;
+      font-weight: 900;
+      font-size: clamp(1.15rem, 3vw, 1.9rem);
+      text-align: center;
+      pointer-events: none;
+    }
+    aside {
+      display: grid;
+      gap: 14px;
+      padding: 15px;
+      background: #fffdf6;
+      border: 2px solid #bdded6;
+      border-radius: 18px;
+    }
+    .actions { display: grid; gap: 10px; }
+    button {
+      min-height: 45px;
+      border: 2px solid #536482;
+      border-radius: 14px;
+      background: #e3ddff;
+      color: #303958;
+      font: inherit;
+      font-weight: 800;
+      cursor: pointer;
+      touch-action: manipulation;
+      user-select: none;
+    }
+    button:focus-visible { outline: 3px solid #9147ad; outline-offset: 2px; }
+    button:active { background: #c9bfff; }
+    #hint[aria-pressed="true"] { background: #c7f0bc; }
+    #fresh { background: #ffe5a7; }
+    .pad {
+      display: grid;
+      grid-template: repeat(2, 46px) / repeat(3, 46px);
+      justify-content: center;
+      gap: 4px;
+    }
+    .pad button { background: #d6f1ff; font-size: 1.45rem; line-height: 1; }
+    .pad button:active { background: #a8dafa; }
+    [data-dir="0"] { grid-area: 1 / 2; }
+    [data-dir="3"] { grid-area: 2 / 1; }
+    [data-dir="2"] { grid-area: 2 / 2; }
+    [data-dir="1"] { grid-area: 2 / 3; }
+    #status {
+      margin: 0;
+      padding: 10px;
+      border-radius: 12px;
+      background: #edf6eb;
+      line-height: 1.4;
+    }
+    @media (max-width: 700px) {
+      .layout { grid-template-columns: 1fr; gap: 10px; }
+      aside { grid-template-columns: minmax(0, 1fr) auto; padding: 10px; gap: 8px; }
+      #status { grid-column: 1 / -1; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Pip's Star Maze</h1>
+    <p id="help">
+      Help Pip the bunny find the gold star! Use the arrow keys or the big
+      arrows below. Watch out for the jelly pals!
+    </p>
+  </header>
+
+  <div class="layout">
+    <div class="frame">
+      <div id="board" tabindex="0" role="group"
+           aria-label="Pip's maze board" aria-describedby="help"></div>
+      <div id="banner" aria-hidden="true" hidden></div>
+    </div>
+
+    <aside aria-label="Game controls">
+      <div class="actions">
+        <button type="button" id="hint" aria-pressed="false" aria-controls="board">
+          Show star path
+        </button>
+        <button type="button" id="fresh">New maze</button>
+      </div>
+
+      <div class="pad" role="group" aria-label="Move Pip">
+        <button type="button" data-dir="0" aria-label="Move up">↑</button>
+        <button type="button" data-dir="3" aria-label="Move left">←</button>
+        <button type="button" data-dir="2" aria-label="Move down">↓</button>
+        <button type="button" data-dir="1" aria-label="Move right">→</button>
+      </div>
+
+      <p id="status" role="status" aria-live="polite"></p>
+    </aside>
+  </div>
+</main>
+
+<script>
+/*
+ * Inline drawing-only adaptation of SVG.js 2.x.
+ * Source: https://github.com/svgdotjs/svg.js/tree/2.7.1
+ *
+ * Included: SVG.invent/extend, the Element/Parent/Container/Shape hierarchy,
+ * SVG documents, groups, numeric shapes, string paths and basic attributes.
+ * Unused modules are omitted to keep this offline file small. The game script
+ * also works with the full SVG.js 2.7.1 distribution in place of this block.
+ *
+ * MIT License
+ * Copyright (c) 2012-2018 Wout Fierens and contributors
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ */
+(function (window, document) {
+  "use strict";
+  var SVG = window.SVG = function (element) { return new SVG.Doc(element); };
+  SVG.ns = "http://www.w3.org/2000/svg";
+  SVG.did = 1000;
+  SVG.eid = function (name) {
+    return "Svgjs" + name.charAt(0).toUpperCase() + name.slice(1) + SVG.did++;
+  };
+  SVG.create = function (name) {
+    var node = document.createElementNS(SVG.ns, name);
+    node.setAttribute("id", SVG.eid(name));
+    return node;
+  };
+  SVG.extend = function () {
+    var modules = [].slice.call(arguments), methods = modules.pop();
+    for (var i = modules.length - 1; i >= 0; i--)
+      for (var key in methods) modules[i].prototype[key] = methods[key];
+  };
+  SVG.invent = function (config) {
+    var initializer = typeof config.create === "function" ? config.create :
+      function () { this.constructor.call(this, SVG.create(config.create)); };
+    if (config.inherit) initializer.prototype = new config.inherit();
+    if (config.extend) SVG.extend(initializer, config.extend);
+    if (config.construct) SVG.extend(config.parent || SVG.Container, config.construct);
+    return initializer;
+  };
+
+  SVG.Element = SVG.invent({
+    create: function (node) {
+      if (node) {
+        this.node = node;
+        this.type = node.nodeName;
+        this.node.instance = this;
+      }
+    },
+    extend: {
+      attr: function (a, v) {
+        if (typeof a === "object") {
+          for (var key in a) this.attr(key, a[key]);
+        } else if (v === null) {
+          this.node.removeAttribute(a);
+        } else if (v === undefined) {
+          return this.node.getAttribute(a);
+        } else {
+          this.node.setAttribute(a, v);
+        }
+        return this;
+      },
+      move: function (x, y) { return this.attr({ x: x, y: y }); },
+      size: function (w, h) { return this.attr({ width: w, height: h }); },
+      fill: function (color) { return this.attr("fill", color); },
+      remove: function () {
+        if (this.node.parentNode) this.node.parentNode.removeChild(this.node);
+        return this;
+      }
+    }
+  });
+  SVG.Parent = SVG.invent({
+    create: function (node) { this.constructor.call(this, node); },
+    inherit: SVG.Element,
+    extend: {
+      add: function (element, i) {
+        if (i == null) this.node.appendChild(element.node);
+        else this.node.insertBefore(element.node, this.node.childNodes[i]);
+        return this;
+      },
+      put: function (element, i) { this.add(element, i); return element; },
+      clear: function () {
+        while (this.node.lastChild) this.node.removeChild(this.node.lastChild);
+        return this;
+      }
+    }
+  });
+  SVG.Container = SVG.invent({
+    create: function (node) { this.constructor.call(this, node); },
+    inherit: SVG.Parent
+  });
+  SVG.Shape = SVG.invent({
+    create: function (node) { this.constructor.call(this, node); },
+    inherit: SVG.Element
+  });
+  SVG.Doc = SVG.invent({
+    create: function (element) {
+      if (!element) return;
+      var host = typeof element === "string" ? document.getElementById(element) : element;
+      if (host.nodeName.toLowerCase() === "svg") {
+        this.constructor.call(this, host);
+      } else {
+        this.constructor.call(this, SVG.create("svg"));
+        host.appendChild(this.node);
+      }
+      this.size("100%", "100%").attr({ xmlns: SVG.ns, version: "1.1" });
+    },
+    inherit: SVG.Container
+  });
+  SVG.G = SVG.invent({
+    create: "g", inherit: SVG.Container,
+    construct: { group: function () { return this.put(new SVG.G()); } }
+  });
+  SVG.Rect = SVG.invent({
+    create: "rect", inherit: SVG.Shape,
+    construct: {
+      rect: function (w, h) { return this.put(new SVG.Rect()).size(w, h); }
+    }
+  });
+  SVG.Circle = SVG.invent({
+    create: "circle", inherit: SVG.Shape,
+    construct: {
+      circle: function (size) { return this.put(new SVG.Circle()).attr("r", size / 2); }
+    }
+  });
+  SVG.Ellipse = SVG.invent({
+    create: "ellipse", inherit: SVG.Shape,
+    construct: {
+      ellipse: function (w, h) {
+        return this.put(new SVG.Ellipse()).attr({ rx: w / 2, ry: h / 2 });
+      }
+    }
+  });
+  SVG.extend(SVG.Circle, SVG.Ellipse, {
+    center: function (x, y) { return this.attr({ cx: x, cy: y }); }
+  });
+  SVG.Path = SVG.invent({
+    create: "path", inherit: SVG.Shape,
+    extend: { plot: function (d) { return this.attr("d", d); } },
+    construct: {
+      path: function (d) { return this.put(new SVG.Path()).plot(d || ""); }
+    }
+  });
+})(window, document);
+</script>
+
+<script>
+(() => {
+  "use strict";
+
+  // A cell is identified by row * W + column. Its four passage bits are
+  // north, east, south, west. A missing bit is a solid wall.
+  const W = 20, H = 20, N = W * H, START = 0, GOAL = N - 1;
+  const TILE = 32, PAD = 7, SIZE = W * TILE + 2 * PAD;
+  const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];
+  const DOT_MS = 115, MAX_DOTS = 220;
+  const $ = id => document.getElementById(id);
+  const rand = n => Math.floor(Math.random() * n);
+  const pick = list => list[rand(list.length)];
+  const px = c => (c % W + 0.5) * TILE;
+  const py = c => (Math.floor(c / W) + 0.5) * TILE;
+  const quiet = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  const draw = SVG("board").attr({
+    viewBox: `0 0 ${SIZE} ${SIZE}`,
+    preserveAspectRatio: "xMidYMid meet",
+    role: "img",
+    "aria-label": "A twenty by twenty maze. Pip starts at the upper left; the gold star is at the lower right."
+  });
+
+  let passages, nextToGoal, safeRoute;
+  let world, guide, guideBase, guideDashes, trailLayer, actorLayer, star, ripple;
+  let hero, pals, dots, untilDot;
+  let guideOn = false, mode = "play", clock = 0, endAge = 0;
+  let previousFrame = null, asleep = false;
+  const held = new Map();
+  let queuedTurn = null;
+
+  function neighbor(c, dir) {
+    const x = c % W + DX[dir], y = Math.floor(c / W) + DY[dir];
+    return x < 0 || x >= W || y < 0 || y >= H ? -1 : y * W + x;
+  }
+
+  function openDirections(c) {
+    const out = [];
+    for (let d = 0; d < 4; d++) {
+      if (passages[c] & (1 << d)) out.push(d);
+    }
+    return out;
+  }
+
+  // Randomized Prim's algorithm. Each new passage attaches an unvisited
+  // square to the tree, so the finished maze is connected and has no cycles.
+  function generateMaze() {
+    const bits = new Uint8Array(N), seen = new Uint8Array(N), frontier = [];
+
+    // Reserve two little two-square homes on opposite outer edges. Attaching
+    // each home just once makes it a side branch, never part of the required
+    // start-to-star route. Each monster is guaranteed room to take a step.
+    const homes = [
+      { first: 5 + rand(W - 10), inward: 2 },
+      { first: (H - 1) * W + 5 + rand(W - 10), inward: 0 }
+    ];
+    for (const h of homes) seen[h.first] = seen[h.first + 1] = 1;
+
+    function connect(c, d) {
+      const n = neighbor(c, d);
+      bits[c] |= 1 << d;
+      bits[n] |= 1 << ((d + 2) % 4);
+    }
+    function visit(c) {
+      seen[c] = 1;
+      for (let d = 0; d < 4; d++) {
+        const n = neighbor(c, d);
+        if (n !== -1 && !seen[n]) frontier.push([c, d, n]);
+      }
+    }
+
+    visit(START);
+    while (frontier.length) {
+      const i = rand(frontier.length);
+      const [from, dir, to] = frontier[i];
+      frontier[i] = frontier[frontier.length - 1];
+      frontier.pop();
+      if (seen[to]) continue;
+      connect(from, dir);
+      visit(to);
+    }
+    for (const h of homes) {
+      connect(h.first, 1);
+      connect(h.first, h.inward);
+    }
+    return { bits, spawns: homes.map(h => h.first + 1) };
+  }
+
+  // One breadth-first search from the star gives the correct next step
+  // toward it from EVERY square, including squares in dead ends.
+  function solveMaze() {
+    nextToGoal = new Int16Array(N).fill(-1);
+    nextToGoal[GOAL] = GOAL;
+    const queue = [GOAL];
+    for (let head = 0; head < queue.length; head++) {
+      const c = queue[head];
+      for (const d of openDirections(c)) {
+        const n = neighbor(c, d);
+        if (nextToGoal[n] !== -1) continue;
+        nextToGoal[n] = c;
+        queue.push(n);
+      }
+    }
+    safeRoute = new Uint8Array(N);
+    for (let c = START; ; c = nextToGoal[c]) {
+      safeRoute[c] = 1;
+      if (c === GOAL) break;
+    }
+  }
+
+  // All artwork below is created and updated through SVG.js.
+  function disk(g, x, y, r, color) {
+    return g.circle(2 * r).center(x, y).fill(color);
+  }
+  function oval(g, x, y, w, h, color, outline = "none", weight = 0) {
+    return g.ellipse(w, h).center(x, y).attr({
+      fill: color, stroke: outline, "stroke-width": weight
+    });
+  }
+  function shape(g, d, fill, stroke = "none", weight = 0) {
+    return g.path(d).attr({
+      fill, stroke, "stroke-width": weight,
+      "stroke-linecap": "round", "stroke-linejoin": "round"
+    });
+  }
+  function place(g, x, y) {
+    g.attr("transform", `translate(${x.toFixed(2)} ${y.toFixed(2)})`);
+  }
+
+  function drawBoard() {
+    draw.clear();
+    draw.rect(SIZE, SIZE).fill("#bde7d9");
+    world = draw.group();
+    place(world, PAD, PAD);
+    world.rect(W * TILE, H * TILE).fill("#fff9e8");
+
+    // Batch the checkerboard and walls into paths rather than making a
+    // separate SVG element for every edge. Each shared wall is drawn once.
+    let checks = "", walls = "";
+    for (let c = 0; c < N; c++) {
+      const col = c % W, row = Math.floor(c / W);
+      const x = col * TILE, y = row * TILE;
+      if ((row + col) % 2) checks += `M${x} ${y}h${TILE}v${TILE}h-${TILE}z`;
+      if (row === 0) walls += `M${x} ${y}h${TILE}`;
+      if (col === 0) walls += `M${x} ${y}v${TILE}`;
+      if (!(passages[c] & 2)) walls += `M${x + TILE} ${y}v${TILE}`;
+      if (!(passages[c] & 4)) walls += `M${x} ${y + TILE}h${TILE}`;
+    }
+    shape(world, checks, "#fff0d5");
+    disk(world, px(START), py(START), 13, "#c5f1d0");
+    world.rect(TILE - 5, TILE - 5)
+      .move((W - 1) * TILE + 2.5, (H - 1) * TILE + 2.5)
+      .attr({ rx: 7, fill: "#e7d6ff" });
+
+    guide = world.group();
+    guideBase = shape(guide, "M0 0", "none", "#ffce64", 6);
+    guideDashes = shape(guide, "M0 0", "none", "#915a21", 2)
+      .attr("stroke-dasharray", "3 7");
+    trailLayer = world.group();
+
+    shape(world, walls, "none", "#31686f", 3.8);
+    shape(world, walls, "none", "#75bbb0", 1.5);
+
+    const goalAnchor = world.group();
+    place(goalAnchor, px(GOAL), py(GOAL));
+    star = goalAnchor.group();
+    shape(star,
+      "M0 -12 L3.5 -4.3 L12 -3 L6 3 L7.5 11 L0 7.2 " +
+      "L-7.5 11 L-6 3 L-12 -3 L-3.5 -4.3 Z",
+      "#ffd34f", "#835921", 1.7);
+    disk(star, -2.7, 0, 1.05, "#62431d");
+    disk(star, 2.7, 0, 1.05, "#62431d");
+    shape(star, "M-2 3 Q0 5 2 3", "none", "#62431d", 1);
+    actorLayer = world.group();
+  }
+
+  function updateGuide() {
+    guide.attr("display", guideOn ? "inline" : "none");
+    if (!guideOn) return;
+    let c = hero.cell, d = `M${px(c)} ${py(c)}`;
+    while (c !== GOAL) {
+      c = nextToGoal[c];
+      d += `L${px(c)} ${py(c)}`;
+    }
+    guideBase.plot(d);
+    guideDashes.plot(d);
+  }
+
+  // The outer group moves between cells. The inner group bobs and tilts
+  // independently; the eye group can blink without changing the hitbox.
+  function makeArt() {
+    const root = actorLayer.group();
+    oval(root, 0, 10, 19, 5, "#536076").attr("opacity", 0.18);
+    return { root, body: root.group(), eyes: null };
+  }
+
+  function makeBunny() {
+    const a = makeArt(), g = a.body, ink = "#50404d", fur = "#fffaf4";
+    shape(g, "M-8 -3 C-13 -15 -8 -16 -6 -12 L-3 -4 Z", fur, ink, 1.5);
+    shape(g, "M2 -4 C2 -16 8 -17 8 -12 Q8 -6 7 -3 Z", fur, ink, 1.5);
+    shape(g, "M-8 -11 L-6 -6 M6 -12 L5 -6", "none", "#f4a6b8", 2);
+    oval(g, -5, 10, 7, 4, fur, ink, 1);
+    oval(g, 5, 10, 7, 4, fur, ink, 1);
+    oval(g, 0, 2, 21, 18, fur, ink, 1.6);
+    shape(g, "M-7 8 Q0 12 7 8 L5 11 Q0 13 -6 10 Z", "#32a59c");
+    oval(g, -7, 4, 4, 2.7, "#f6b3bd");
+    oval(g, 7, 4, 4, 2.7, "#f6b3bd");
+    a.eyes = g.group();
+    disk(a.eyes, -4, 0, 1.55, ink);
+    disk(a.eyes, 4, 0, 1.55, ink);
+    disk(a.eyes, -4.35, -0.45, 0.45, "#fff");
+    disk(a.eyes, 3.65, -0.45, 0.45, "#fff");
+    shape(g, "M-1.6 3 Q0 2 1.6 3 L0 4.8 Z", "#dc8399");
+    shape(g, "M-2.5 5.4 Q0 8 2.5 5.4", "none", ink, 1);
+    return a;
+  }
+
+  function makeJelly(color) {
+    const a = makeArt(), g = a.body, ink = "#55405c";
+    shape(g, "M-5 -6 Q-9 -9 -8 -12 M5 -7 Q9 -9 8 -12", "none", ink, 1.5);
+    disk(g, -8, -12, 2.1, color);
+    disk(g, 8, -12, 2.1, color);
+    shape(g,
+      "M-11 3 Q-12 -9 0 -10 Q11 -10 11 3 L11.5 8 " +
+      "Q10 13 6 9 Q3 13 0 9 Q-3 13 -6 9 Q-12 13 -11 5 Z",
+      color, ink, 1.5);
+    oval(g, -7, 4.2, 3.8, 2.4, "#ffc4c3");
+    oval(g, 7, 4.2, 3.8, 2.4, "#ffc4c3");
+    a.eyes = g.group();
+    for (const x of [-4, 4]) {
+      oval(a.eyes, x, 0, 4.4, 5, "#fffefb");
+      disk(a.eyes, x, 0.4, 1.25, ink);
+    }
+    shape(g, "M-3 4 Q0 8 3 4", "none", ink, 1.3);
+    return a;
+  }
+
+  function actor(cell, art, stepMs) {
+    return {
+      cell, to: cell, previous: -1,
+      x: px(cell), y: py(cell), oldX: px(cell), oldY: py(cell),
+      art, stepMs, elapsed: 0, moving: false, wait: 0,
+      wiggle: Math.random() * Math.PI * 2,
+      blinkOffset: rand(3200), closed: null
+    };
+  }
+
+  // This is the only way an actor starts a step. Both keyboard movement
+  // and monster movement must pass the same wall check.
+  function beginStep(a, dir) {
+    if (a.moving || !(passages[a.cell] & (1 << dir))) return false;
+    a.to = neighbor(a.cell, dir);
+    a.elapsed = 0;
+    a.moving = true;
+    return true;
+  }
+
+  // Sample the actual moving time, not key repeats or frame counts.
+  // Interpolation puts a dot at its proper point between two frames.
+  function leaveDots(x0, y0, x1, y1, movingMs) {
+    if (movingMs <= 0) return;
+    let t = untilDot;
+    for (; t <= movingMs; t += DOT_MS) {
+      const f = t / movingMs;
+      const dot = disk(trailLayer, x0 + (x1 - x0) * f,
+                       y0 + (y1 - y0) * f, 2.15, "#439cb2")
+        .attr({ stroke: "#22627a", "stroke-width": 0.55 });
+      dots.push(dot);
+      if (dots.length > MAX_DOTS) dots.shift().remove();
+    }
+    untilDot = t - movingMs;
+  }
+
+  function advance(a, dt) {
+    a.oldX = a.x;
+    a.oldY = a.y;
+    if (!a.moving) return;
+
+    const movingMs = Math.min(dt, a.stepMs - a.elapsed);
+    a.elapsed += movingMs;
+    const f = a.elapsed / a.stepMs;
+    a.x = px(a.cell) + (px(a.to) - px(a.cell)) * f;
+    a.y = py(a.cell) + (py(a.to) - py(a.cell)) * f;
+    if (a === hero) leaveDots(a.oldX, a.oldY, a.x, a.y, movingMs);
+
+    if (a.elapsed >= a.stepMs) {
+      a.previous = a.cell;
+      a.cell = a.to;
+      a.moving = false;
+      if (a === hero) {
+        if (guideOn) updateGuide();
+      } else {
+        a.wait = 140 + rand(270); // Tiny pauses give little players time.
+      }
+    }
+  }
+
+  function steerHero() {
+    if (hero.moving) return;
+    // A quick tap is remembered even if released between animation frames.
+    if (queuedTurn !== null) {
+      const d = queuedTurn;
+      queuedTurn = null;
+      if (beginStep(hero, d)) return;
+    }
+    // Holding an arrow keeps walking. Most recently pressed arrow wins.
+    const dirs = Array.from(held.values()).reverse();
+    for (const d of dirs) if (beginStep(hero, d)) return;
+  }
+
+  function steerJelly(m, dt) {
+    if (m.moving || (m.wait -= dt) > 0) return;
+    const choices = openDirections(m.cell).filter(d => {
+      const n = neighbor(m.cell, d);
+      // Keep the winning route safe, and don't pile two pals into one cell.
+      return !safeRoute[n] && !pals.some(other =>
+        other !== m && (other.cell === n || (other.moving && other.to === n))
+      );
+    });
+    if (!choices.length) { m.wait = 150; return; }
+
+    // A pal will boop Pip if he is next door. Otherwise it wanders,
+    // preferring not to reverse immediately unless it reaches a dead end.
+    let d = choices.find(dir => neighbor(m.cell, dir) === hero.cell);
+    if (d === undefined) {
+      const onward = choices.filter(dir => neighbor(m.cell, dir) !== m.previous);
+      d = pick(onward.length ? onward : choices);
+    }
+    beginStep(m, d);
+  }
+
+  // Test the closest approach during the frame, not just the final cells.
+  // Thus Pip cannot slip through a pal by swapping places mid-step.
+  function touched(a, b) {
+    const x = a.oldX - b.oldX, y = a.oldY - b.oldY;
+    const vx = (a.x - b.x) - x, vy = (a.y - b.y) - y;
+    const length2 = vx * vx + vy * vy;
+    const t = length2 ? Math.max(0, Math.min(1, -(x * vx + y * vy) / length2)) : 0;
+    return (x + t * vx) ** 2 + (y + t * vy) ** 2 <= (0.54 * TILE) ** 2;
+  }
+
+  function clearInput() { held.clear(); queuedTurn = null; }
+
+  function finish(caught) {
+    mode = caught ? "boop" : "won";
+    endAge = 0;
+    clearInput();
+    $("banner").textContent = caught ? "Boop! Let's try again!" : "You found the star!";
+    $("banner").hidden = false;
+    $("status").textContent = caught
+      ? "A jelly pal found Pip! A fresh maze is coming…"
+      : "Hooray for Pip! Choose New maze to play again.";
+    ripple = world.circle(TILE).center(hero.x, hero.y).attr({
+      fill: "none", stroke: caught ? "#c85e95" : "#d49a20", "stroke-width": 3
+    });
+  }
+
+  function paintActor(a) {
+    place(a.art.root, a.x, a.y);
+    const walking = mode === "play" && a.moving;
+    const wave = quiet.matches ? 0 :
+      Math.sin(clock / (walking ? 95 : 360) + a.wiggle);
+    const bob = walking ? -Math.abs(wave) * 1.05 : wave * 0.35;
+    const tilt = wave * (walking ? 3.5 : 1.2);
+    a.art.body.attr("transform",
+      `translate(0 ${bob.toFixed(2)}) rotate(${tilt.toFixed(2)})`);
+
+    const blink = !quiet.matches && (clock + a.blinkOffset) % 3200 < 115;
+    if (blink !== a.closed) {
+      a.closed = blink;
+      a.art.eyes.attr("transform", blink ? "scale(1 0.14)" : "scale(1 1)");
+    }
+  }
+
+  function paint() {
+    paintActor(hero);
+    for (const m of pals) paintActor(m);
+    const scale = quiet.matches ? 1 : 1 + 0.065 * Math.sin(clock / 280);
+    star.attr("transform", `scale(${scale.toFixed(3)})`);
+    if (ripple) {
+      const f = quiet.matches ? 0.35 : (endAge % 900) / 900;
+      ripple.attr({ r: TILE * (0.4 + 0.55 * f), opacity: 0.85 * (1 - f) });
+    }
+  }
+
+  function newGame() {
+    clearInput();
+    const maze = generateMaze();
+    passages = maze.bits;
+    solveMaze();
+    drawBoard();
+
+    dots = [];
+    untilDot = DOT_MS;
+    ripple = null;
+    clock = endAge = 0;
+    mode = "play";
+    hero = actor(START, makeBunny(), 185);
+    pals = maze.spawns.map((c, i) => {
+      const m = actor(c, makeJelly(["#ce9aee", "#fa9b85"][i]), 410 + rand(100));
+      m.wait = 1000 + 450 * i;
+      return m;
+    });
+
+    $("banner").hidden = true;
+    $("status").textContent = guideOn
+      ? "A new maze! Follow the gold path from Pip to the star."
+      : "Find the gold star. The little blue dots show where Pip has hopped!";
+    updateGuide();
+    paint();
+  }
+
+  // One clock for the entire game. It only supplies timing; SVG.js draws
+  // every frame. Restarts never create additional loops or stale timers.
+  function frame(stamp) {
+    const dt = previousFrame === null ? 0 : Math.min(35, stamp - previousFrame);
+    previousFrame = stamp;
+    if (!asleep && !document.hidden) {
+      clock += dt;
+      if (mode === "play") {
+        steerHero();
+        advance(hero, dt);
+        for (const m of pals) {
+          steerJelly(m, dt);
+          advance(m, dt);
+        }
+        if (pals.some(m => touched(hero, m))) finish(true);
+        else if (hero.cell === GOAL) finish(false);
+      } else {
+        endAge += dt;
+        if (mode === "boop" && endAge >= 1550) newGame();
+      }
+      paint();
+    }
+    requestAnimationFrame(frame);
+  }
+
+  function press(source, dir) {
+    if (mode !== "play") return;
+    held.delete(source);
+    held.set(source, dir);
+    queuedTurn = dir;
+  }
+
+  const arrows = { ArrowUp: 0, ArrowRight: 1, ArrowDown: 2, ArrowLeft: 3 };
+  window.addEventListener("keydown", e => {
+    if (!(e.key in arrows) || e.altKey || e.ctrlKey || e.metaKey) return;
+    e.preventDefault(); // Arrow keys move Pip instead of scrolling the page.
+    if (!e.repeat) press(e.key, arrows[e.key]);
+  });
+  window.addEventListener("keyup", e => {
+    if (e.key in arrows) held.delete(e.key);
+  });
+
+  // Pointer capture lets a child release outside a button without leaving
+  // that direction stuck. Buttons also support keyboard/assistive clicks.
+  for (const button of document.querySelectorAll(".pad button")) {
+    const dir = Number(button.dataset.dir);
+    button.addEventListener("pointerdown", e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      button.setPointerCapture(e.pointerId);
+      press("pointer:" + e.pointerId, dir);
+    });
+    for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      button.addEventListener(event, e => held.delete("pointer:" + e.pointerId));
+    }
+    button.addEventListener("click", e => {
+      if (e.detail === 0 && mode === "play") queuedTurn = dir;
+    });
+  }
+
+  $("hint").addEventListener("click", () => {
+    guideOn = !guideOn;
+    $("hint").setAttribute("aria-pressed", String(guideOn));
+    $("hint").textContent = guideOn ? "Hide star path" : "Show star path";
+    updateGuide();
+    if (mode === "play") {
+      $("status").textContent = guideOn
+        ? "Follow the gold path! It starts at Pip's square."
+        : "Path hidden. You can ask for it again any time.";
+    }
+  });
+  $("fresh").addEventListener("click", () => {
+    newGame();
+    $("board").focus({ preventScroll: true });
+  });
+
+  // Pause when the child switches windows; never fast-forward on return.
+  window.addEventListener("blur", () => { asleep = true; clearInput(); });
+  window.addEventListener("focus", () => { asleep = false; previousFrame = null; });
+  document.addEventListener("visibilitychange", () => {
+    previousFrame = null;
+    clearInput();
+  });
+
+  newGame();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

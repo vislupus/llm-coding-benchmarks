@@ -1,0 +1,2831 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Eldermere</title>
+<style>
+  :root {
+    --bg: #100e0c;
+    --ink: #f4efe6;
+    --muted: #cbbba6;
+    --gold: #e0b56a;
+    --gold-dim: rgba(224, 181, 106, 0.45);
+    --panel: rgba(16, 12, 10, 0.58);
+    --display: "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif;
+    --ui: "Avenir Next", "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    overflow: hidden; touch-action: none;
+    font-family: var(--ui);
+  }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; }
+  button, [role="button"] { cursor: pointer; font: inherit; color: inherit; }
+  button { border: 0; background: transparent; }
+  #boot {
+    position: fixed; inset: 0; z-index: 5;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background:
+      radial-gradient(ellipse at 50% 40%, rgba(80, 48, 28, 0.45), transparent 55%),
+      linear-gradient(180deg, #1a120e 0%, #0c0e12 100%);
+    transition: opacity 0.7s ease;
+  }
+  #boot.hide { opacity: 0; pointer-events: none; }
+  .crest {
+    width: 54px; height: 64px; margin-bottom: 18px;
+    background: linear-gradient(180deg, var(--gold), #8a5a28);
+    clip-path: polygon(50% 0, 100% 18%, 84% 100%, 50% 82%, 16% 100%, 0 18%);
+    box-shadow: 0 10px 40px rgba(0,0,0,0.35);
+  }
+  #boot h1 {
+    font-family: var(--display); font-weight: 500; letter-spacing: 0.28em;
+    font-size: 28px; margin: 0 0 6px; font-variant: small-caps;
+  }
+  #boot p { margin: 0; color: var(--muted); letter-spacing: 0.16em; font-size: 12px; text-transform: uppercase; }
+  #status { margin-top: 22px; color: var(--gold); font-size: 13px; letter-spacing: 0.08em; min-height: 1.2em; }
+  .bar { margin-top: 14px; width: min(280px, 70vw); height: 2px; background: rgba(244,239,230,0.15); }
+  .bar > i { display: block; height: 100%; width: 8%; background: var(--gold); transition: width 0.2s ease; }
+  #fail { display: none; max-width: 440px; text-align: center; line-height: 1.5; color: #f0d0c4; padding: 0 24px; }
+  #hud {
+    position: fixed; inset: 0; z-index: 2; pointer-events: none;
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  body.shot #hud, body.shot #touch { opacity: 0; pointer-events: none; }
+  .top, .bottom { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .brand { pointer-events: none; text-shadow: 0 2px 16px rgba(0,0,0,0.65); }
+  .brand .kicker { display: block; letter-spacing: 0.22em; font-size: 10px; text-transform: uppercase; color: var(--gold); }
+  .brand h1 {
+    margin: 2px 0 0; font-family: var(--display); font-weight: 500; font-size: 28px;
+    letter-spacing: 0.18em; line-height: 1;
+  }
+  .brand .loc { margin-top: 6px; color: var(--muted); font-size: 13px; letter-spacing: 0.04em; }
+  .panel {
+    pointer-events: auto;
+    background: var(--panel);
+    border: 1px solid var(--gold-dim);
+    backdrop-filter: blur(10px);
+    border-radius: 999px;
+    display: flex; padding: 4px; gap: 2px;
+  }
+  .panel button, .modes button, .mini button {
+    min-height: 44px; padding: 0 14px; border-radius: 999px;
+    color: var(--muted); letter-spacing: 0.08em; font-size: 12px; text-transform: uppercase;
+  }
+  .panel button.on, .modes button.on, .mini button.on {
+    background: var(--gold); color: #23180f;
+  }
+  .bottom { align-items: flex-end; }
+  .modes { display: flex; gap: 8px; pointer-events: auto; flex-wrap: wrap; }
+  .modes button, .mini button {
+    background: var(--panel); border: 1px solid var(--gold-dim); backdrop-filter: blur(10px);
+  }
+  .hint {
+    pointer-events: none; color: var(--muted); font-size: 12px; letter-spacing: 0.04em;
+    text-shadow: 0 2px 10px rgba(0,0,0,0.8); line-height: 1.45; max-width: 420px;
+  }
+  .rightcol { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  .mini { display: flex; gap: 8px; pointer-events: auto; }
+  .cross {
+    position: fixed; left: 50%; top: 50%; width: 10px; height: 10px; z-index: 2;
+    transform: translate(-50%, -50%); pointer-events: none; opacity: 0;
+  }
+  body.look .cross { opacity: 0.85; }
+  .cross::before, .cross::after {
+    content: ""; position: absolute; background: rgba(244,239,230,0.85);
+  }
+  .cross::before { left: 4px; top: 0; width: 1px; height: 10px; }
+  .cross::after { left: 0; top: 4px; width: 10px; height: 1px; }
+  .letter {
+    display: none; position: fixed; left: 0; right: 0; height: 8vh; background: #000; z-index: 3; pointer-events: none;
+  }
+  body.shot .letter { display: block; }
+  .letter.topb { top: 0; } .letter.botb { bottom: 0; }
+  #touch { display: none; position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+  @media (pointer: coarse) {
+    #touch { display: block; }
+    .hint { display: none; }
+    .brand h1 { font-size: 22px; letter-spacing: 0.14em; }
+    .panel button, .modes button, .mini button { padding: 0 12px; }
+  }
+  .stick {
+    pointer-events: auto; position: absolute; width: 128px; height: 128px; border-radius: 50%;
+    border: 1px solid var(--gold-dim); background: rgba(16,12,10,0.35);
+    left: max(16px, env(safe-area-inset-left)); bottom: max(88px, calc(env(safe-area-inset-bottom) + 78px));
+    touch-action: none;
+  }
+  .stick i {
+    position: absolute; width: 54px; height: 54px; border-radius: 50%; background: rgba(224,181,106,0.85);
+    left: 37px; top: 37px;
+  }
+  .lookpad {
+    pointer-events: auto; position: absolute; right: 0; top: 0; bottom: 0; width: 46%;
+    touch-action: none;
+  }
+  .tbtn {
+    pointer-events: auto; position: absolute; min-width: 64px; min-height: 48px;
+    border-radius: 999px; border: 1px solid var(--gold-dim);
+    background: var(--panel); color: var(--ink); letter-spacing: 0.08em; text-transform: uppercase; font-size: 12px;
+  }
+  #btn-jump { right: max(18px, env(safe-area-inset-right)); bottom: max(96px, calc(env(safe-area-inset-bottom) + 86px)); }
+  #btn-drop { right: max(92px, calc(env(safe-area-inset-right) + 74px)); bottom: max(96px, calc(env(safe-area-inset-bottom) + 86px)); }
+  .fps {
+    position: fixed; left: 16px; bottom: 8px; z-index: 2; color: rgba(244,239,230,0.55);
+    font-size: 11px; letter-spacing: 0.06em; pointer-events: none;
+  }
+  body.shot .fps { display: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="cross" aria-hidden="true"></div>
+<div class="letter topb"></div>
+<div class="letter botb"></div>
+<div id="boot">
+  <div class="crest" aria-hidden="true"></div>
+  <h1>Eldermere</h1>
+  <p>A vale under white crowns</p>
+  <div id="status">Waking the GPU…</div>
+  <div class="bar" aria-hidden="true"><i id="bar"></i></div>
+  <p id="fail"></p>
+</div>
+<div id="hud">
+  <div class="top">
+    <div class="brand">
+      <span class="kicker">Voxel realm</span>
+      <h1>ELDERMERE</h1>
+      <div class="loc" id="loc">The aerial approach</div>
+    </div>
+    <div class="panel" role="group" aria-label="Time of day">
+      <button type="button" data-time="dawn">Dawn</button>
+      <button type="button" data-time="day">Day</button>
+      <button type="button" data-time="dusk" class="on">Dusk</button>
+      <button type="button" data-time="night">Night</button>
+      <button type="button" id="auto">Auto</button>
+    </div>
+  </div>
+  <div class="bottom">
+    <div>
+      <div class="modes" role="group" aria-label="Camera">
+        <button type="button" data-mode="orbit" class="on">Orbit</button>
+        <button type="button" data-mode="fly">Fly</button>
+        <button type="button" data-mode="walk">Walk</button>
+      </div>
+      <p class="hint" id="hint">Drag to look around the vale. Scroll to close in. Then fly or walk the streets.</p>
+    </div>
+    <div class="rightcol">
+      <div class="mini">
+        <button type="button" id="bloom" class="on">Bloom</button>
+        <button type="button" id="shot">Showcase</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="touch">
+  <div class="stick" id="stick"><i id="knob"></i></div>
+  <div class="lookpad" id="lookpad"></div>
+  <button type="button" class="tbtn" id="btn-jump">Rise</button>
+  <button type="button" class="tbtn" id="btn-drop">Down</button>
+</div>
+<div class="fps" id="fps"></div>
+<script>
+(() => {
+"use strict";
+const DIMX = 256, DIMY = 88, DIMZ = 256;
+const SEA = 23;
+const V = new Uint8Array(DIMX * DIMY * DIMZ);
+const TAKEN = new Uint8Array(DIMX * DIMZ);
+const STRIDE = DIMX * DIMZ;
+const AIR=0, GRASS=1, DIRT=2, STONE=3, COBBLE=4, SAND=5, WATER=6, SNOW=7;
+const WOOD=8, PLANK=9, LEAF=10, PINE=11, AUTUMN=12, THATCH=13, SLATE=14, TILE=15;
+const BRICK=16, SBRICK=17, MOSS=18, HAY=19, FARM=20, PATH=21;
+const WHEAT=22, FLOWER=23, FLOWERY=24, FLOWERP=25;
+const WINDOW=26, TORCH=27, LAVA=28, BASALT=29, ASH=30, DEAD=31, IRON=32, GOLD=33;
+const PLASTER=34, TIMBER=35, MARBLE=36, GRAVEL=37;
+const WOOLR=38, WOOLB=39, WOOLG=40, WOOLY=41, REED=42, EMBER=43, FOAM=44;
+const COL = new Float32Array(64 * 3);
+const TOPC = new Float32Array(64 * 3);
+const HAS_TOP = new Uint8Array(64);
+const SOLID = new Uint8Array(64);
+const PLANT = new Uint8Array(64);
+const EMIT = new Float32Array(64);
+function def(id, rgb, o = {}) {
+  const c = COL;
+  c[id*3] = rgb[0]/255; c[id*3+1] = rgb[1]/255; c[id*3+2] = rgb[2]/255;
+  if (o.top) {
+    HAS_TOP[id] = 1;
+    TOPC[id*3] = o.top[0]/255; TOPC[id*3+1] = o.top[1]/255; TOPC[id*3+2] = o.top[2]/255;
+  }
+  SOLID[id] = o.solid ? 1 : 0;
+  PLANT[id] = o.plant ? 1 : 0;
+  EMIT[id] = o.emit || 0;
+}
+def(GRASS,[112,78,48],{solid:1,top:[78,164,68]});
+def(DIRT,[122,84,52],{solid:1});
+def(STONE,[142,140,134],{solid:1});
+def(COBBLE,[112,108,102],{solid:1});
+def(SAND,[198,180,128],{solid:1});
+def(WATER,[40,110,120],{solid:0});
+def(SNOW,[236,240,246],{solid:1,top:[246,248,252]});
+def(WOOD,[112,76,44],{solid:1});
+def(PLANK,[168,124,74],{solid:1});
+def(PINE,[28,92,70],{solid:1});
+def(AUTUMN,[196,92,36],{solid:1});
+def(LEAF,[46,122,58],{solid:1});
+def(THATCH,[214,164,62],{solid:1});
+def(SLATE,[64,74,92],{solid:1});
+def(TILE,[178,62,46],{solid:1});
+def(BRICK,[154,74,60],{solid:1});
+def(SBRICK,[196,186,168],{solid:1});
+def(MOSS,[90,118,76],{solid:1});
+def(HAY,[204,174,68],{solid:1});
+def(FARM,[102,72,42],{solid:1});
+def(PATH,[138,120,94],{solid:1});
+def(WHEAT,[206,176,72],{plant:1});
+def(FLOWER,[198,64,74],{plant:1});
+def(FLOWERY,[232,196,64],{plant:1});
+def(FLOWERP,[198,120,176],{plant:1});
+def(WINDOW,[255,198,120],{solid:1,emit:1});
+def(TORCH,[255,150,60],{plant:1,emit:2});
+def(LAVA,[255,96,28],{solid:1,emit:3});
+def(BASALT,[52,50,58],{solid:1});
+def(ASH,[86,80,76],{solid:1});
+def(DEAD,[92,80,70],{solid:1});
+def(IRON,[132,140,146],{solid:1});
+def(GOLD,[214,170,72],{solid:1});
+def(PLASTER,[230,222,206],{solid:1});
+def(TIMBER,[78,50,34],{solid:1});
+def(MARBLE,[234,230,222],{solid:1});
+def(GRAVEL,[124,118,110],{solid:1});
+def(WOOLR,[168,46,50],{solid:1});
+def(WOOLB,[52,78,148],{solid:1});
+def(WOOLG,[52,118,82],{solid:1});
+def(WOOLY,[214,176,64],{solid:1});
+def(REED,[78,128,66],{plant:1});
+def(EMBER,[255,120,40],{solid:1,emit:2});
+def(FOAM,[232,238,240],{solid:1});
+
+const RIVER = [[210,22],[198,44],[186,66],[176,90],[168,112],[152,134],[134,156],[122,180],[138,204],[172,224],[210,242]];
+const VOLC = { x: 236, z: 226 };
+let rngS = 1337;
+function rnd() { rngS = (rngS + 0x6D2B79F5) | 0; let t = Math.imul(rngS ^ (rngS >>> 15), 1 | rngS); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const idx = (x,y,z) => x + z * DIMX + y * STRIDE;
+function get(x,y,z) {
+  x |= 0; y |= 0; z |= 0;
+  if (x < 0 || y < 0 || z < 0 || x >= DIMX || y >= DIMY || z >= DIMZ) return 0;
+  return V[idx(x,y,z)];
+}
+function set(x,y,z,id) {
+  x |= 0; y |= 0; z |= 0;
+  if (x < 0 || y < 0 || z < 0 || x >= DIMX || y >= DIMY || z >= DIMZ) return;
+  V[idx(x,y,z)] = id;
+}
+function stamp(x,z) {
+  if (x < 0 || z < 0 || x >= DIMX || z >= DIMZ) return;
+  TAKEN[x + z * DIMX] = 1;
+}
+function isCube(id) { return SOLID[id] === 1; }
+function segDist(px, pz, ax, az, bx, bz) {
+  const abx = bx - ax, abz = bz - az;
+  const l2 = abx * abx + abz * abz || 1;
+  let t = ((px - ax) * abx + (pz - az) * abz) / l2;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const dx = px - (ax + abx * t), dz = pz - (az + abz * t);
+  return Math.hypot(dx, dz);
+}
+function riverDist(x, z) {
+  let b = 1e9;
+  for (let i = 0; i < RIVER.length - 1; i++) {
+    const d = segDist(x, z, RIVER[i][0], RIVER[i][1], RIVER[i+1][0], RIVER[i+1][1]);
+    if (d < b) b = d;
+  }
+  return b;
+}
+function riverHalf(z) { return 5.2 + 2.4 * Math.sin(z * 0.031) + (z > 200 ? 3.5 : 0); }
+function smooth(a, b, x) {
+  const t = Math.max(0, Math.min(1, (x - a) / ((b - a) || 1)));
+  return t * t * (3 - 2 * t);
+}
+function heightAt(x, z) {
+  let h = 26;
+  h += Math.sin(x * 0.045) * 2.1 + Math.cos(z * 0.04 + 1.2) * 1.7;
+  h += Math.sin((x + z) * 0.018) * 3.2;
+  h += Math.sin(x * 0.12 + z * 0.05) * Math.cos(z * 0.09) * 1.3;
+  const mtn = smooth(62, 6, z);
+  h += mtn * (26 + Math.sin(x * 0.075) * 10 + Math.sin(x * 0.19 + 2) * 4.5 + Math.cos(x * 0.03) * 6);
+  const west = Math.exp(-((x - 28) * (x - 28)) / 1400) * smooth(120, 30, z);
+  h += west * 16;
+  const ch = Math.exp(-((x - 104) ** 2) / 1100 - ((z - 80) ** 2) / 900);
+  h += ch * 12;
+  const vx = x - VOLC.x, vz = z - VOLC.z;
+  const vd = Math.hypot(vx, vz);
+  if (vd < 46) {
+    let cone = 26 + Math.pow(1 - vd / 46, 1.2) * 40;
+    if (vd < 11) cone = 49 - (11 - vd) * 0.15;
+    h = Math.max(h, cone);
+  }
+  const rd = riverDist(x, z);
+  const rw = riverHalf(z);
+  if (rd < rw + 7) {
+    const bed = 16.5 + smooth(0, rw + 6, rd) * (h - 16);
+    const gorge = rd < rw ? 16 + rd * 0.15 : bed;
+    h = Math.min(h, rd < rw + 1.2 ? 16 + smooth(0, rw, rd) * 4 : gorge);
+  }
+  if (z > 228) h = Math.min(h, 18 + (255 - z) * 0.15);
+  return Math.max(8, Math.min(DIMY - 8, Math.round(h)));
+}
+function groundY(x, z) {
+  x |= 0; z |= 0;
+  for (let y = DIMY - 1; y >= 0; y--) if (isCube(get(x, y, z))) return y;
+  return 0;
+}
+function surfaceFor(x, z, h) {
+  const vd = Math.hypot(x - VOLC.x, z - VOLC.z);
+  if (vd < 11) return LAVA;
+  if (vd < 40 && h > 30) return vd < 18 ? BASALT : ASH;
+  if (h >= 54 || (z < 24 && h > 40)) return SNOW;
+  const rd = riverDist(x, z);
+  if (rd < riverHalf(z) + 2.4 || h < SEA) return SAND;
+  if (x > 148 && x < 186 && z > 52 && z < 96 && h < 40 && rd > 8) return GRASS;
+  return GRASS;
+}
+function fillColumn(x, z, h) {
+  const top = surfaceFor(x, z, h);
+  for (let y = 0; y <= h; y++) {
+    let id = STONE;
+    if (top === LAVA && y >= h - 2) id = LAVA;
+    else if ((top === ASH || top === BASALT) && y > h - 5) id = BASALT;
+    else if (y > h - 4) id = DIRT;
+    if (top === SAND && y > h - 2) id = SAND;
+    if (top === SNOW && y === h) id = SNOW;
+    else if (y === h) id = top === SNOW ? SNOW : top;
+    if (y < 2) id = STONE;
+    set(x, y, z, id);
+  }
+  for (let y = h + 1; y < DIMY; y++) set(x, y, z, AIR);
+  if (h < SEA) {
+    for (let y = h + 1; y <= SEA; y++) set(x, y, z, WATER);
+    set(x, h, z, SAND);
+  }
+}
+function box(x0,y0,z0,x1,y1,z1,id) {
+  if (x1 < x0) [x0, x1] = [x1, x0];
+  if (y1 < y0) [y0, y1] = [y1, y0];
+  if (z1 < z0) [z0, z1] = [z1, z0];
+  for (let y = y0; y <= y1; y++)
+    for (let z = z0; z <= z1; z++)
+      for (let x = x0; x <= x1; x++) set(x, y, z, id);
+}
+function stampRect(x0,z0,x1,z1) {
+  for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) stamp(x, z);
+}
+function levelCell(x, z, topY, mat, skirt, mark = true) {
+  if (x < 1 || z < 1 || x >= DIMX - 1 || z >= DIMZ - 1) return;
+  for (let y = topY + 1; y < DIMY; y++) {
+    const id = get(x, y, z);
+    if (id && id !== WATER) set(x, y, z, AIR);
+  }
+  for (let y = Math.max(0, topY - 8); y <= topY; y++) {
+    if (y < topY - 5 && isCube(get(x, y, z)) && get(x, y, z) !== WATER) continue;
+    if (get(x, y, z) === WATER && y < topY) { set(x, y, z, STONE); continue; }
+    if (y === topY) set(x, y, z, mat);
+    else if (!isCube(get(x, y, z)) || y > topY - 5) set(x, y, z, y > topY - 4 ? (skirt || mat) : STONE);
+  }
+  for (let y = 0; y < topY - 8; y++) if (!isCube(get(x, y, z))) set(x, y, z, STONE);
+  if (mark) stamp(x, z);
+}
+function levelRect(x0,z0,x1,z1,topY,mat,skirt) {
+  for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) levelCell(x, z, topY, mat, skirt);
+}
+function diskLevel(cx, cz, rx, rz, topY, mat, skirt, pred) {
+  for (let z = Math.floor(cz - rz - 1); z <= cz + rz + 1; z++) {
+    for (let x = Math.floor(cx - rx - 1); x <= cx + rx + 1; x++) {
+      const dx = (x - cx) / rx, dz = (z - cz) / rz;
+      if (dx * dx + dz * dz > 1) continue;
+      if (pred && !pred(x, z)) continue;
+      levelCell(x, z, topY, mat, skirt);
+    }
+  }
+}
+function carveSphere(cx, cy, cz, r, protect) {
+  const R = Math.ceil(r);
+  for (let z = cz - R; z <= cz + R; z++)
+    for (let y = cy - R; y <= cy + R; y++)
+      for (let x = cx - R; x <= cx + R; x++) {
+        const d = (x-cx)**2 + (y-cy)**2 + (z-cz)**2;
+        if (d > r * r) continue;
+        if (protect && protect(x, y, z)) continue;
+        const id = get(x, y, z);
+        if (id === LAVA || id === WATER) continue;
+        if (isCube(id)) set(x, y, z, AIR);
+      }
+}
+const lights = [];
+const flags = [];
+const smokes = [];
+let spawn = { x: 104, y: 42, z: 108, yaw: 0 };
+function addLight(x, y, z, rgb, intensity, range, pri) {
+  lights.push({ x, y, z, rgb, intensity, range, pri });
+}
+function placeTorch(x, y, z, pri = 2) {
+  if (!get(x, y, z)) set(x, y, z, TORCH);
+  addLight(x + 0.5, y + 0.7, z + 0.5, [1, 0.52, 0.18], 1.55, 12, pri);
+}
+function windowsOn(x0,y0,z0,x1,y1,z1) {
+  const rows = [];
+  for (let y = y0 + 2; y <= y1 - 1; y += 4) rows.push(y);
+  const wallish = (id) => id === PLASTER || id === SBRICK || id === COBBLE || id === BRICK || id === STONE || id === SAND || id === MARBLE;
+  for (const y of rows) {
+    for (let x = x0 + 2; x <= x1 - 2; x += 3) {
+      if (wallish(get(x, y, z0)) && wallish(get(x, y + 1, z0))) { set(x, y, z0, WINDOW); set(x, y + 1, z0, WINDOW); }
+      if (wallish(get(x, y, z1)) && wallish(get(x, y + 1, z1))) { set(x, y, z1, WINDOW); set(x, y + 1, z1, WINDOW); }
+    }
+    for (let z = z0 + 2; z <= z1 - 2; z += 3) {
+      if (wallish(get(x0, y, z)) && wallish(get(x0, y + 1, z))) { set(x0, y, z, WINDOW); set(x0, y + 1, z, WINDOW); }
+      if (wallish(get(x1, y, z)) && wallish(get(x1, y + 1, z))) { set(x1, y, z, WINDOW); set(x1, y + 1, z, WINDOW); }
+    }
+  }
+}
+function timberFrame(x0,y0,z0,x1,y1,z1) {
+  for (let y = y0; y <= y1; y++) {
+    set(x0,y,z0,TIMBER); set(x1,y,z0,TIMBER); set(x0,y,z1,TIMBER); set(x1,y,z1,TIMBER);
+  }
+  for (let x = x0; x <= x1; x += 3) for (let y = y0; y <= y1; y++) { set(x,y,z0,TIMBER); set(x,y,z1,TIMBER); }
+  for (let z = z0; z <= z1; z += 3) for (let y = y0; y <= y1; y++) { set(x0,y,z,TIMBER); set(x1,y,z,TIMBER); }
+  for (let x = x0; x <= x1; x++) { set(x,y0,z0,TIMBER); set(x,y1,z0,TIMBER); set(x,y0,z1,TIMBER); set(x,y1,z1,TIMBER); }
+  for (let z = z0; z <= z1; z++) { set(x0,y0,z,TIMBER); set(x0,y1,z,TIMBER); set(x1,y0,z,TIMBER); set(x1,y1,z,TIMBER); }
+}
+function hollow(x0,y0,z0,x1,y1,z1,wall,floor) {
+  box(x0, y0, z0, x1, y0, z1, floor);
+  for (let y = y0 + 1; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) { set(x, y, z0, wall); set(x, y, z1, wall); }
+    for (let z = z0; z <= z1; z++) { set(x0, y, z, wall); set(x1, y, z, wall); }
+    for (let z = z0 + 1; z < z1; z++) for (let x = x0 + 1; x < x1; x++) set(x, y, z, AIR);
+  }
+}
+function gable(x0,y,z0,x1,z1,id,axis) {
+  if (axis === "x") {
+    const steps = Math.max(1, Math.floor((z1 - z0) / 2));
+    for (let s = 0; s <= steps; s++) {
+      box(x0 - 1, y + s, z0 + s, x1 + 1, y + s, z1 - s, id);
+      if (s < steps && z0 + s + 1 <= z1 - s - 1) box(x0, y + s, z0 + s + 1, x1, y + s, z1 - s - 1, AIR);
+    }
+  } else {
+    const steps = Math.max(1, Math.floor((x1 - x0) / 2));
+    for (let s = 0; s <= steps; s++) {
+      box(x0 + s, y + s, z0 - 1, x1 - s, y + s, z1 + 1, id);
+      if (s < steps && x0 + s + 1 <= x1 - s - 1) box(x0 + s + 1, y + s, z0, x1 - s - 1, y + s, z1, AIR);
+    }
+  }
+}
+function pyramid(x0,y,z0,x1,z1,id) {
+  let s = 0;
+  while (x0 + s <= x1 - s && z0 + s <= z1 - s && s < 12) {
+    box(x0 + s, y + s, z0 + s, x1 - s, y + s, z1 - s, id);
+    if (x0 + s < x1 - s && z0 + s < z1 - s) box(x0 + s + 1, y + s, z0 + s + 1, x1 - s - 1, y + s, z1 - s - 1, AIR);
+    s++;
+  }
+}
+function doorSouth(x, y, z, w = 2, h = 3) {
+  for (let i = 0; i < w; i++) for (let k = 0; k < h; k++) set(x + i, y + k, z, AIR);
+}
+function doorNorth(x, y, z, w = 2, h = 3) { doorSouth(x, y, z, w, h); }
+function doorWest(x, y, z, w = 2, h = 3) {
+  for (let i = 0; i < w; i++) for (let k = 0; k < h; k++) set(x, y + k, z + i, AIR);
+}
+function doorEast(x, y, z, w = 2, h = 3) { doorWest(x, y, z, w, h); }
+function crenelate(x0,y,z0,x1,z1,id) {
+  for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+    const edge = x === x0 || x === x1 || z === z0 || z === z1;
+    if (!edge) continue;
+    if (((x + z) & 1) === 0) set(x, y, z, id);
+  }
+}
+function tower(x0, z0, size, baseY, topY) {
+  const x1 = x0 + size - 1, z1 = z0 + size - 1;
+  levelRect(x0, z0, x1, z1, baseY, SBRICK, SBRICK);
+  hollow(x0, baseY, z0, x1, topY, z1, SBRICK, PLANK);
+  for (let y = baseY + 5; y < topY - 1; y += 5) {
+    box(x0 + 1, y, z0 + 1, x1 - 1, y, z1 - 1, PLANK);
+    set(x0 + 1, y, z0 + 1, AIR);
+    set(x0 + 2, y, z0 + 1, AIR);
+  }
+  windowsOn(x0, baseY, z0, x1, topY, z1);
+  crenelate(x0, topY + 1, z0, x1, z1, SBRICK);
+  set(x0 + (size >> 1), topY + 2, z0 + (size >> 1), TIMBER);
+  set(x0 + (size >> 1), topY + 3, z0 + (size >> 1), TIMBER);
+  flags.push({
+    x: x0 + (size >> 1) + 0.5, y: topY + 3.1, z: z0 + (size >> 1) + 0.5,
+    dx: 1, dz: 0.15, color: [0.72, 0.16, 0.18],
+  });
+  placeTorch(x0 - 1, baseY + 3, z0 + 2, 3);
+  placeTorch(x1 + 1, baseY + 3, z1 - 2, 3);
+  stampRect(x0 - 1, z0 - 1, x1 + 1, z1 + 1);
+}
+function buildHouse(x, y, z, w, d, floors, style, door) {
+  const x1 = x + w - 1, z1 = z + d - 1;
+  const wallTop = y + floors * 4;
+  let wall = PLASTER, roof = THATCH, floor = PLANK, frame = false;
+  if (style === "stone") { wall = COBBLE; roof = SLATE; }
+  else if (style === "merchant") { wall = BRICK; roof = TILE; floor = PLANK; }
+  else if (style === "tavern") { wall = PLASTER; roof = TILE; frame = true; }
+  else if (style === "smith") { wall = COBBLE; roof = SLATE; }
+  else if (style === "chapel") { wall = MARBLE; roof = SLATE; floor = SBRICK; }
+  else frame = true;
+  levelRect(x, z, x1, z1, y, floor === PLANK ? PATH : SBRICK, STONE);
+  hollow(x, y, z, x1, wallTop, z1, wall, floor);
+  if (frame) timberFrame(x, y + 1, z, x1, wallTop, z1);
+  if (floors > 1) {
+    const fy = y + 4;
+    box(x + 1, fy, z + 1, x1 - 1, fy, z1 - 1, PLANK);
+    set(x + 1, fy, z + 1, AIR); set(x + 2, fy, z + 1, AIR); set(x + 1, fy, z + 2, AIR);
+    set(x + 1, y + 1, z + 1, PLANK);
+    set(x + 1, y + 2, z + 2, PLANK);
+    set(x + 2, y + 3, z + 2, PLANK);
+    set(x + 2, y + 4, z + 3, PLANK);
+  }
+  windowsOn(x, y, z, x1, wallTop, z1);
+  const dw = style === "tavern" || style === "chapel" ? 3 : 2;
+  const dh = 3;
+  if (door === "n") doorNorth((x + x1) / 2 - 1 | 0, y + 1, z, dw, dh);
+  else if (door === "w") doorWest(x, y + 1, (z + z1) / 2 - 1 | 0, dw, dh);
+  else if (door === "e") doorEast(x1, y + 1, (z + z1) / 2 - 1 | 0, dw, dh);
+  else doorSouth((x + x1) / 2 - 1 | 0, y + 1, z1, dw, dh);
+  if (style === "smith") {
+    for (let xx = x + 1; xx < x1; xx++) for (let yy = y + 1; yy <= y + 3; yy++) set(xx, yy, z1, AIR);
+    set(x + 2, y + 1, z + 2, IRON);
+    set(x + 3, y + 1, z + 2, EMBER);
+    set(x + 3, y + 2, z + 2, EMBER);
+    addLight(x + 3.5, y + 2.2, z + 2.5, [1, 0.45, 0.12], 1.8, 14, 6);
+    box(x1 - 1, wallTop, z + 1, x1 - 1, wallTop + 4, z + 2, BRICK);
+    set(x1 - 1, wallTop + 4, z + 1, EMBER);
+    smokes.push({ x: x1 - 0.5, y: wallTop + 5, z: z + 1.5, kind: "smith" });
+  }
+  box(x + 1, wallTop, z + 1, x1 - 1, wallTop, z1 - 1, PLANK);
+  const axis = w >= d ? "z" : "x";
+  gable(x, wallTop + 1, z, x1, z1, roof, axis === "z" ? "z" : "x");
+  if (style !== "smith") {
+    box(x1 - 1, y + 1, z + 1, x1 - 1, wallTop + 3, z + 1, BRICK);
+    smokes.push({ x: x1 - 0.5, y: wallTop + 4.2, z: z + 1.5, kind: "chimney" });
+  }
+  if (style === "tavern") {
+    set((x + x1) / 2 | 0, y + 4, z1 + 1, WOOLR);
+    set(((x + x1) / 2 | 0), y + 5, z1 + 1, WOOLY);
+    set(((x + x1) / 2 | 0) - 1, y + 4, z1 + 1, TIMBER);
+    placeTorch(x - 1, y + 2, z + 2, 4);
+    placeTorch(x1 + 1, y + 2, z1 - 2, 4);
+    box(x - 1, y, z1 - 1, x - 1, y, z1, WOOD);
+    box(x1 + 1, y, z + 1, x1 + 2, y + 1, z + 2, WOOD);
+  }
+  if (style === "chapel") {
+    const sx = (x + x1) >> 1;
+    hollow(sx - 2, wallTop, z, sx + 2, wallTop + 8, z + 4, MARBLE, MARBLE);
+    pyramid(sx - 2, wallTop + 9, z, sx + 2, z + 4, SLATE);
+    set(sx, wallTop + 14, z + 2, GOLD);
+    set(sx, wallTop + 15, z + 2, GOLD);
+    set(sx - 1, wallTop + 14, z + 2, GOLD);
+    set(sx + 1, wallTop + 14, z + 2, GOLD);
+    placeTorch(x + 1, y + 2, z1 + 1, 5);
+    flags.push({ x: sx + 0.5, y: wallTop + 12, z: z + 2.5, dx: 0.2, dz: 1, color: [0.22, 0.32, 0.62] });
+  }
+  placeTorch((x + x1) >> 1, y + 2, door === "n" ? z - 1 : z1 + 1, 2);
+  stampRect(x - 1, z - 1, x1 + 1, z1 + 1);
+}
+const reject = { bounds: 0, taken: 0, river: 0, volc: 0, high: 0, low: 0, water: 0, ok: 0 };
+function plotFree(x, z, w, d) {
+  if (x < 4 || z < 4 || x + w >= DIMX - 4 || z + d >= DIMZ - 4) { reject.bounds++; return false; }
+  for (let zz = z; zz < z + d; zz++) for (let xx = x; xx < x + w; xx++) {
+    if (TAKEN[xx + zz * DIMX]) { reject.taken++; return false; }
+    if (riverDist(xx, zz) < riverHalf(zz) + 2) { reject.river++; return false; }
+    const vd = Math.hypot(xx - VOLC.x, zz - VOLC.z);
+    if (vd < 28) { reject.volc++; return false; }
+    const gy = groundY(xx, zz);
+    if (gy > 42) { reject.high++; return false; }
+    if (gy < SEA - 1) { reject.low++; return false; }
+    if (get(xx, gy + 1, zz) === WATER || get(xx, gy, zz) === WATER) { reject.water++; return false; }
+  }
+  reject.ok++;
+  return true;
+}
+let houseCount = 0;
+function tryHouse(x, z, w, d, floors, style, door) {
+  x |= 0; z |= 0;
+  if (!plotFree(x, z, w, d)) return false;
+  let sum = 0, n = 0;
+  for (let zz = z; zz < z + d; zz++) for (let xx = x; xx < x + w; xx++) { sum += groundY(xx, zz); n++; }
+  let y = Math.round(sum / n);
+  y = Math.max(SEA + 1, Math.min(30, y));
+  buildHouse(x, y, z, w, d, floors, style, door);
+  houseCount++;
+  return true;
+}
+function hedge(x0,z0,x1,z1,y) {
+  for (let x = x0; x <= x1; x++) { set(x, y, z0, LEAF); set(x, y, z1, LEAF); set(x, y + 1, z0, LEAF); }
+  for (let z = z0; z <= z1; z++) { set(x0, y, z, LEAF); set(x1, y, z, LEAF); }
+}
+function buildWorld(status) {
+  status("Raising hills and the river", 8);
+  for (let z = 0; z < DIMZ; z++) for (let x = 0; x < DIMX; x++) fillColumn(x, z, heightAt(x, z));
+  status("Cutting caves", 18);
+  for (let i = 0; i < 7; i++) {
+    let x = 30 + (rnd() * 150) | 0;
+    let z = 8 + (rnd() * 36) | 0;
+    let y = 28 + (rnd() * 18) | 0;
+    for (let s = 0; s < 26; s++) {
+      carveSphere(x | 0, y | 0, z | 0, 2.2 + rnd(), (px, py, pz) => {
+        const m = ((px - 104) / 48) ** 2 + ((pz - 80) / 40) ** 2;
+        return m < 1.2 || py < 12;
+      });
+      x += Math.sin(i * 2 + s * 0.45) * 1.4;
+      z += 0.85;
+      y += Math.sin(s * 0.3) * 0.4;
+    }
+  }
+  carveSphere(70, 34, 22, 3.2);
+  for (let i = 0; i < 10; i++) carveSphere(70 - i, 34, 22 + i, 2.1);
+  placeTorch(72, 35, 24, 3);
+  placeTorch(64, 34, 30, 2);
+  status("Terracing Highcairn", 30);
+  const CX = 104, CZ = 80, YARD = 40;
+  diskLevel(CX, CZ, 50, 42, 29, GRASS, DIRT, (x, z) => {
+    const dx = (x - CX) / 50, dz = (z - CZ) / 42;
+    const m = dx * dx + dz * dz;
+    return m > 0.72;
+  });
+  diskLevel(CX, CZ, 34, 28, 35, PATH, SBRICK, (x, z) => {
+    const dx = (x - CX) / 34, dz = (z - CZ) / 28;
+    return dx * dx + dz * dz > 0.42;
+  });
+  diskLevel(CX, CZ, 24, 20, YARD, GRASS, SBRICK);
+  for (let z = CZ - 34; z <= CZ + 36; z++) for (let x = CX - 40; x <= CX + 40; x++) {
+    const dx = (x - CX) / 36, dz = (z - CZ) / 30;
+    const m = dx * dx + dz * dz;
+    const bridge = Math.abs(x - CX) < 7 && z >= CZ;
+    if (m > 0.58 && m < 0.82 && !bridge) {
+      for (let y = 30; y <= 36; y++) if (get(x, y, z) !== LAVA) set(x, y, z, y <= 26 ? SBRICK : WATER);
+      for (let y = 18; y <= 22; y++) set(x, y, z, SAND);
+      set(x, 22, z, SBRICK);
+      for (let y = 23; y <= 27; y++) set(x, y, z, WATER);
+      stamp(x, z);
+    }
+  }
+  for (let i = 0; i <= 24; i++) {
+    const z = 125 - i;
+    const y = Math.round(26 + (YARD - 26) * (i / 24));
+    for (let dx = -4; dx <= 4; dx++) levelCell(CX + dx, z, y, PATH, SBRICK);
+  }
+  const x0 = 86, x1 = 124, z0 = 62, z1 = 100;
+  const gy0 = YARD;
+  box(x0, gy0 + 1, z0, x1, gy0 + 12, z0 + 1, SBRICK);
+  box(x0, gy0 + 1, z0, x0 + 1, gy0 + 12, z1, SBRICK);
+  box(x1 - 1, gy0 + 1, z0, x1, gy0 + 12, z1, SBRICK);
+  box(x0, gy0 + 1, z1 - 1, 99, gy0 + 12, z1, SBRICK);
+  box(109, gy0 + 1, z1 - 1, x1, gy0 + 12, z1, SBRICK);
+  for (let y = gy0 + 7; y <= gy0 + 12; y++) for (let x = 100; x <= 108; x++) set(x, y, z1, SBRICK);
+  for (let x = 101; x <= 107; x += 2) for (let y = gy0 + 8; y <= gy0 + 11; y++) set(x, y, z1 - 1, IRON);
+  crenelate(x0, gy0 + 13, z0, x1, z1, SBRICK);
+  for (let x = x0 + 3; x < x1; x += 6) placeTorch(x, gy0 + 6, z0 - 1, 3);
+  for (let z = z0 + 4; z < z1; z += 7) { placeTorch(x0 - 1, gy0 + 6, z, 3); placeTorch(x1 + 1, gy0 + 6, z, 3); }
+  placeTorch(98, gy0 + 5, z1 + 1, 4);
+  placeTorch(110, gy0 + 5, z1 + 1, 4);
+  tower(80, 56, 8, YARD - 4, YARD + 26);
+  tower(118, 56, 8, YARD - 4, YARD + 26);
+  tower(80, 94, 8, YARD - 4, YARD + 22);
+  tower(118, 94, 8, YARD - 4, YARD + 22);
+  flags[flags.length - 4].color = [0.75, 0.62, 0.22];
+  tower(91, 101, 7, YARD, YARD + 18);
+  tower(110, 101, 7, YARD, YARD + 18);
+  flags[flags.length - 1].color = [0.18, 0.28, 0.62];
+  hollow(94, YARD, 64, 116, YARD + 22, 84, MARBLE, MARBLE);
+  windowsOn(94, YARD, 64, 116, YARD + 22, 84);
+  doorSouth(102, YARD + 1, 84, 4, 5);
+  box(95, YARD + 22, 65, 115, YARD + 22, 83, PLANK);
+  gable(94, YARD + 23, 64, 116, 84, SLATE, "z");
+  for (let x = 94; x <= 116; x++) { set(x, YARD + 22, 64, GOLD); set(x, YARD + 22, 84, GOLD); }
+  for (let z = 64; z <= 84; z++) { set(94, YARD + 22, z, GOLD); set(116, YARD + 22, z, GOLD); }
+  box(112, YARD + 23, 66, 114, YARD + 34, 70, SBRICK);
+  crenelate(112, YARD + 35, 66, 114, 70, SBRICK);
+  set(113, YARD + 36, 68, TIMBER);
+  flags.push({ x: 113.5, y: YARD + 36.2, z: 68.5, dx: 1, dz: 0, color: [0.62, 0.1, 0.14] });
+  placeTorch(100, YARD + 3, 82, 4);
+  placeTorch(108, YARD + 3, 70, 3);
+  addLight(104, YARD + 8, 74, [1, 0.75, 0.4], 0.9, 16, 4);
+  hedge(90, 86, 120, 98, YARD + 1);
+  for (let x = 94; x <= 116; x += 2) {
+    set(x, YARD + 1, 90, x % 4 === 0 ? FLOWER : FLOWERY);
+    set(x, YARD + 1, 94, FLOWERP);
+  }
+  for (let z = 88; z <= 96; z += 2) set(104, YARD + 1, z, LEAF);
+  for (let x = 102; x <= 106; x++) for (let z = 90; z <= 94; z++) set(x, YARD, z, PATH);
+  box(103, YARD + 1, 91, 105, YARD + 1, 93, SBRICK);
+  set(104, YARD + 1, 92, WATER);
+  set(104, YARD + 2, 92, MARBLE);
+  hollow(126, YARD, 68, 142, YARD + 10, 90, MARBLE, SBRICK);
+  levelRect(126, 68, 142, 90, YARD, SBRICK, SBRICK);
+  hollow(126, YARD, 68, 142, YARD + 10, 90, MARBLE, SBRICK);
+  windowsOn(126, YARD, 68, 142, YARD + 9, 90);
+  doorWest(126, YARD + 1, 78, 2, 3);
+  gable(126, YARD + 11, 68, 142, 90, TILE, "x");
+  hollow(132, YARD + 10, 70, 136, YARD + 20, 76, MARBLE, MARBLE);
+  pyramid(132, YARD + 21, 70, 136, 76, SLATE);
+  set(134, YARD + 26, 73, GOLD);
+  set(134, YARD + 27, 73, GOLD);
+  set(133, YARD + 26, 73, GOLD);
+  set(135, YARD + 26, 73, GOLD);
+  flags.push({ x: 134.5, y: YARD + 24, z: 73.5, dx: 0, dz: 1, color: [0.25, 0.34, 0.7] });
+  for (let x = 90; x <= 120; x++) { set(x, YARD, 96, PATH); set(x, YARD, 97, PATH); }
+  spawn = { x: 104.5, y: YARD + 1.05, z: 106, yaw: Math.PI };
+  status("Paving Millbridge", 46);
+  for (let z = 120; z <= 202; z++) for (let x = 146; x <= 222; x++) {
+    if (riverDist(x, z) < riverHalf(z) + 2.2) continue;
+    if (Math.hypot(x - VOLC.x, z - VOLC.z) < 36) continue;
+    const gy = groundY(x, z);
+    if (get(x, gy + 1, z) === WATER) continue;
+    if (gy > 31 || gy < SEA) levelCell(x, z, 27, GRASS, DIRT, false);
+  }
+  const road = [[104,108],[120,112],[140,114],[158,116],[172,124],[180,136],[184,150],[176,162]];
+  for (let s = 0; s < road.length - 1; s++) {
+    const a = road[s], b = road[s+1];
+    const steps = Math.hypot(b[0]-a[0], b[1]-a[1]) | 0;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const x = Math.round(a[0] + (b[0]-a[0]) * t);
+      const z = Math.round(a[1] + (b[1]-a[1]) * t);
+      for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+        if (dx*dx+dz*dz > 6) continue;
+        const xx = x + dx, zz = z + dz;
+        if (TAKEN[xx + zz * DIMX] && !(zz > 100 && zz < 112)) continue;
+        const gy = groundY(xx, zz);
+        if (get(xx, gy, zz) === LAVA) continue;
+        if (gy < 18) continue;
+        const id = get(xx, gy, zz);
+        if (id === GRASS || id === SAND || id === DIRT || id === PATH || id === SNOW || id === ASH) {
+          set(xx, gy, zz, (dx * dx + dz * dz <= 2) ? COBBLE : PATH);
+        }
+        if (dx === 0 && dz === 0) stamp(xx, zz);
+      }
+    }
+  }
+  buildBridge();
+  const plots = [
+    [168,126,8,7,2,"merchant","s"],
+    [180,124,7,6,1,"timber","s"],
+    [190,126,6,6,1,"stone","s"],
+    [200,124,7,7,1,"timber","s"],
+    [156,140,11,9,2,"tavern","e"],
+    [156,154,7,6,1,"timber","e"],
+    [154,164,6,7,1,"stone","e"],
+    [158,176,7,6,1,"timber","n"],
+    [170,176,8,6,2,"merchant","n"],
+    [182,178,7,6,1,"stone","n"],
+    [194,176,6,6,1,"timber","n"],
+    [206,168,7,7,1,"stone","w"],
+    [206,154,6,6,1,"timber","w"],
+    [206,140,7,6,2,"merchant","w"],
+    [194,138,6,6,1,"timber","s"],
+    [172,140,6,6,1,"stone","n"],
+    [186,166,6,5,1,"timber","s"],
+    [148,128,6,6,1,"stone","e"],
+    [146,176,6,6,1,"timber","e"],
+    [176,188,7,6,1,"stone","n"],
+    [190,188,6,6,1,"timber","n"],
+    [160,188,6,5,1,"timber","n"],
+    [210,180,6,6,1,"stone","w"],
+  ];
+  for (const p of plots) tryHouse(p[0], p[1], p[2], p[3], p[4], p[5], p[6]);
+  tryHouse(168, 154, 9, 12, 1, "chapel", "w");
+  tryHouse(184, 150, 8, 7, 1, "smith", "s");
+  const styles = ["timber", "stone", "merchant", "timber", "stone"];
+  let si = 0;
+  for (let z = 128; z <= 196 && houseCount < 34; z += 11) {
+    for (let x = 150; x <= 214 && houseCount < 34; x += 11) {
+      const st = styles[si++ % styles.length];
+      const floors = (si % 5 === 0) ? 2 : 1;
+      tryHouse(x, z, 6 + (si % 3 === 0 ? 1 : 0), 6, floors, st, z < 160 ? "s" : "n");
+    }
+  }
+  status("Market, mill, and fields", 62);
+  arcStreet(186, 158, 24, 18, 1);
+  buildMarket();
+  buildFarms();
+  buildMill();
+  buildDocks();
+  buildProps();
+  lanternsAlongRoad();
+  status("Old stones, pines, and the burning mountain", 74);
+  buildRuins();
+  buildWatchtowers();
+  dressVolcano();
+  waterfalls();
+  scatterNature();
+  lights.sort((a, b) => b.pri - a.pri);
+  if (lights.length > 32) lights.length = 32;
+}
+function arcStreet(cx, cz, rx, rz, width) {
+  for (let a = 0; a < 72; a++) {
+    const t = a / 72 * Math.PI * 2;
+    const x = Math.round(cx + Math.cos(t) * rx);
+    const z = Math.round(cz + Math.sin(t) * rz);
+    for (let dz = -width; dz <= width; dz++) for (let dx = -width; dx <= width; dx++) {
+      if (dx * dx + dz * dz > width * width + 1) continue;
+      const xx = x + dx, zz = z + dz;
+      if (xx < 2 || zz < 2 || xx >= DIMX - 2 || zz >= DIMZ - 2) continue;
+      if (TAKEN[xx + zz * DIMX]) continue;
+      if (riverDist(xx, zz) < riverHalf(zz) + 1.5) continue;
+      const gy = groundY(xx, zz);
+      const id = get(xx, gy, zz);
+      if (id === GRASS || id === PATH || id === DIRT || id === SAND) set(xx, gy, zz, (dx === 0 && dz === 0) ? COBBLE : PATH);
+    }
+  }
+}
+function lanternsAlongRoad() {
+  const road = [[108,110],[128,114],[150,118],[168,132],[180,148],[176,164]];
+  for (let s = 0; s < road.length - 1; s++) {
+    const a = road[s], b = road[s + 1];
+    const steps = Math.hypot(b[0] - a[0], b[1] - a[1]) | 0;
+    for (let i = 0; i <= steps; i += 9) {
+      const t = i / Math.max(1, steps);
+      const x = Math.round(a[0] + (b[0] - a[0]) * t) + 3;
+      const z = Math.round(a[1] + (b[1] - a[1]) * t);
+      const gy = groundY(x, z);
+      if (gy < SEA || gy > 42) continue;
+      const id = get(x, gy, z);
+      if (id !== PATH && id !== COBBLE && id !== GRASS) continue;
+      if (get(x, gy + 1, z)) continue;
+      set(x, gy + 1, z, TIMBER);
+      set(x, gy + 2, z, TIMBER);
+      set(x, gy + 3, z, IRON);
+      placeTorch(x, gy + 4, z, 1);
+    }
+  }
+}
+function buildBridge() {
+  const z = 116, x0 = 156, x1 = 178, deck = 28;
+  for (let x = x0; x <= x1; x++) {
+    for (let zz = z - 2; zz <= z + 2; zz++) {
+      const edge = zz === z - 2 || zz === z + 2;
+      const pier = ((x - x0) % 5 === 0) && (edge || zz === z);
+      for (let y = 16; y <= deck; y++) {
+        const overWater = get(x, SEA, zz) === WATER || get(x, SEA - 1, zz) === WATER;
+        if (y === deck) set(x, y, zz, SBRICK);
+        else if (pier || (edge && y >= deck - 1)) set(x, y, zz, SBRICK);
+        else if (overWater && y < deck - 1 && y > SEA) set(x, y, zz, AIR);
+        else if (!overWater && y < deck && !isCube(get(x, y, zz))) set(x, y, zz, SBRICK);
+      }
+      if (edge) { set(x, deck + 1, zz, SBRICK); if ((x & 1) === 0) set(x, deck + 2, zz, SBRICK); }
+      stamp(x, zz);
+    }
+  }
+  for (let x = x0; x <= x1; x += 6) placeTorch(x, deck + 2, z - 3, 3);
+}
+function buildMarket() {
+  const x0 = 176, z0 = 148, x1 = 198, z1 = 168;
+  if (!plotFree(x0, z0, x1 - x0, z1 - z0) && TAKEN[180 + 160 * DIMX]) return;
+  let y = 26;
+  const gy = groundY(186, 158);
+  if (gy > SEA && gy < 34) y = gy;
+  for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+    if (riverDist(x, z) < riverHalf(z) + 2) continue;
+    levelCell(x, z, y, (x + z) & 2 ? COBBLE : PATH, STONE);
+  }
+  const stalls = [[178,150,WOOLR],[186,150,WOOLB],[194,150,WOOLY],[178,164,WOOLG],[194,164,WOOLR],[186,166,WOOLB]];
+  for (const s of stalls) {
+    const x = s[0], z = s[1];
+    set(x, y + 1, z, TIMBER); set(x + 3, y + 1, z, TIMBER); set(x, y + 1, z + 2, TIMBER); set(x + 3, y + 1, z + 2, TIMBER);
+    set(x, y + 2, z, TIMBER); set(x + 3, y + 2, z, TIMBER); set(x, y + 2, z + 2, TIMBER); set(x + 3, y + 2, z + 2, TIMBER);
+    box(x, y + 3, z, x + 3, y + 3, z + 2, s[2]);
+    set(x + 1, y + 1, z + 1, PLANK); set(x + 2, y + 1, z + 1, WOOD);
+    placeTorch(x + 1, y + 2, z - 1, 2);
+  }
+  box(186, y + 1, 157, 190, y + 1, 161, SBRICK);
+  set(188, y + 1, 159, WATER);
+  set(188, y + 2, 159, MARBLE);
+  for (let i = 0; i < 6; i++) {
+    set(180 + i, y + 1, 155, WOOD);
+    set(192, y + 1, 152 + (i % 4), WOOD);
+  }
+  set(182, y + 1, 162, HAY); set(183, y + 1, 162, HAY); set(183, y + 2, 162, HAY);
+  addLight(188, y + 4, 158, [1, 0.7, 0.35], 1.1, 14, 3);
+  stampRect(x0, z0, x1, z1);
+}
+function buildFarms() {
+  const plots = [[64,168,86,188],[64,192,88,214],[90,176,112,198]];
+  for (const p of plots) {
+    const [x0,z0,x1,z1] = p;
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+      if (TAKEN[x + z * DIMX]) continue;
+      if (riverDist(x, z) < riverHalf(z) + 3) continue;
+      const gy = groundY(x, z);
+      if (gy < SEA || gy > 32) continue;
+      const edge = x === x0 || x === x1 || z === z0 || z === z1;
+      if (edge) {
+        if (((x + z) & 1) === 0) { set(x, gy + 1, z, TIMBER); set(x, gy + 2, z, TIMBER); }
+        else set(x, gy + 1, z, PLANK);
+      } else if (((x * 3 + z) % 7) !== 0) {
+        set(x, gy, z, FARM);
+        if (((x + z * 2) % 3) !== 0) set(x, gy + 1, z, WHEAT);
+      }
+      stamp(x, z);
+    }
+    const hx = (x0 + x1) >> 1, hz = z0 + 2, gy = groundY(hx, hz);
+    box(hx, gy + 1, hz, hx + 1, gy + 2, hz + 1, HAY);
+  }
+}
+function buildMill() {
+  const x = 146, z = 128;
+  if (riverDist(x, z) < 2) return;
+  const y = Math.max(SEA + 1, Math.min(28, groundY(x, z)));
+  if (!plotFree(x, z, 8, 7)) {
+    if (TAKEN[x + 2 + (z + 2) * DIMX]) return;
+  }
+  levelRect(x, z, x + 7, z + 6, y, PLANK, STONE);
+  hollow(x, y, z, x + 7, y + 7, z + 6, TIMBER, PLANK);
+  timberFrame(x, y + 1, z, x + 7, y + 6, z + 6);
+  for (let yy = y + 1; yy <= y + 4; yy++) for (let xx = x + 1; xx <= x + 6; xx++) set(xx, yy, z, AIR);
+  windowsOn(x, y, z, x + 7, y + 6, z + 6);
+  gable(x, y + 8, z, x + 7, z + 6, THATCH, "z");
+  const wx = x - 1, wz = z + 3, wy = y + 3;
+  for (let a = 0; a < 12; a++) {
+    const ang = a / 12 * Math.PI * 2;
+    const dx = Math.round(Math.cos(ang) * 3);
+    const dy = Math.round(Math.sin(ang) * 3);
+    set(wx, wy + dy, wz + dx, WOOD);
+    set(wx, wy + Math.round(Math.sin(ang) * 1.5), wz + Math.round(Math.cos(ang) * 1.5), WOOD);
+  }
+  set(wx, wy, wz, IRON);
+  smokes.push({ x: x + 6.5, y: y + 12, z: z + 1.5, kind: "chimney" });
+  placeTorch(x + 3, y + 2, z - 1, 3);
+  stampRect(x - 2, z - 1, x + 8, z + 7);
+}
+function buildDocks() {
+  const spots = [[140,150],[138,162],[128,172]];
+  for (const s of spots) {
+    const x = s[0], z = s[1];
+    if (riverDist(x, z) > riverHalf(z) + 8) continue;
+    for (let i = 0; i < 8; i++) {
+      const xx = x + i;
+      const gy = groundY(xx, z);
+      for (let zz = z - 1; zz <= z + 1; zz++) {
+        set(xx, SEA + 1, zz, PLANK);
+        if (i % 3 === 0 && zz !== z) set(xx, SEA - 1, zz, TIMBER), set(xx, SEA, zz, TIMBER);
+        stamp(xx, zz);
+      }
+    }
+    boat(x + 2, z + 3);
+    set(x + 5, SEA + 2, z, WOOD);
+    set(x + 6, SEA + 2, z, WOOD);
+    set(x + 6, SEA + 3, z, WOOD);
+    set(x + 4, SEA + 2, z + 1, PLANK);
+    placeTorch(x + 1, SEA + 2, z, 2);
+  }
+}
+function boat(x, z) {
+  const y = SEA + 1;
+  set(x, y, z, WOOD); set(x + 1, y, z, WOOD); set(x + 2, y, z, WOOD); set(x + 3, y, z, PLANK);
+  set(x, y, z + 1, PLANK); set(x + 1, y, z + 1, PLANK); set(x + 2, y, z + 1, PLANK); set(x + 3, y, z + 1, WOOD);
+  set(x, y + 1, z, WOOD); set(x, y + 1, z + 1, WOOD);
+  set(x + 3, y + 1, z, WOOD); set(x + 3, y + 1, z + 1, WOOD);
+  set(x + 1, y + 1, z, PLANK);
+}
+function buildProps() {
+  const wells = [[170,142],[200,160]];
+  for (const w of wells) {
+    const x = w[0], z = w[1], y = groundY(x, z);
+    if (y < SEA || TAKEN[x + z * DIMX] && get(x, y, z) !== PATH && get(x, y, z) !== GRASS && get(x, y, z) !== COBBLE) continue;
+    for (let a = 0; a < 8; a++) {
+      const ang = a / 8 * Math.PI * 2;
+      set(x + Math.round(Math.cos(ang) * 1.2), y + 1, z + Math.round(Math.sin(ang) * 1.2), SBRICK);
+    }
+    set(x, y + 1, z, WATER);
+    set(x - 1, y + 1, z, TIMBER); set(x + 1, y + 1, z, TIMBER);
+    set(x - 1, y + 2, z, TIMBER); set(x + 1, y + 2, z, TIMBER);
+    set(x, y + 3, z, THATCH); set(x - 1, y + 3, z, THATCH); set(x + 1, y + 3, z, THATCH);
+    stampRect(x - 2, z - 2, x + 2, z + 2);
+  }
+  cart(162, 146); cart(190, 144); cart(174, 172);
+}
+function cart(x, z) {
+  const y = groundY(x, z);
+  if (y < SEA || y > 34) return;
+  set(x, y + 1, z, PLANK); set(x + 1, y + 1, z, PLANK); set(x + 2, y + 1, z, PLANK);
+  set(x, y + 2, z, WOOD); set(x + 2, y + 2, z, WOOD);
+  set(x, y, z - 1, TIMBER); set(x + 2, y, z - 1, TIMBER);
+  set(x, y, z + 1, TIMBER); set(x + 2, y, z + 1, TIMBER);
+  set(x + 1, y + 2, z, HAY);
+}
+function buildRuins() {
+  const spots = [[36,108],[48,96],[28,124]];
+  for (const s of spots) {
+    const x = s[0], z = s[1];
+    const y = groundY(x, z);
+    if (y < 20 || y > 48) continue;
+    const h = 4 + (rnd() * 5) | 0;
+    for (let i = 0; i < 7; i++) {
+      const xx = x + i;
+      if (rnd() > 0.25) box(xx, y + 1, z, xx, y + h - ((i * 3) % 3), z, rnd() > 0.5 ? MOSS : SBRICK);
+      if (i === 3) { set(xx, y + h, z, AIR); set(xx, y + h - 1, z, AIR); }
+    }
+    for (let i = 0; i < 5; i++) set(x + 2, y + 1 + i, z + i, i % 2 ? MOSS : SBRICK);
+    set(x + 3, y + 1, z + 2, MARBLE);
+    set(x + 4, y + 1, z + 2, GOLD);
+    placeTorch(x + 1, y + 2, z + 1, 2);
+    for (let zz = z - 1; zz <= z + 6; zz++) for (let xx = x - 1; xx <= x + 8; xx++) stamp(xx, zz);
+  }
+  let x = 78, z = 150;
+  for (let i = 0; i < 70; i++) {
+    x += Math.sin(i * 0.18) * 0.7 - 0.55;
+    z += Math.cos(i * 0.11) * 0.35 - 0.15;
+    const ix = x | 0, iz = z | 0;
+    for (let dx = -1; dx <= 1; dx++) {
+      const gy = groundY(ix + dx, iz);
+      const id = get(ix + dx, gy, iz);
+      if (id === GRASS || id === SAND || id === DIRT || id === PATH) set(ix + dx, gy, iz, GRAVEL);
+    }
+  }
+}
+function buildWatchtowers() {
+  const list = [[52,30],[118,108],[96,150],[214,150],[40,78]];
+  list.forEach((p, n) => {
+    const x = p[0], z = p[1];
+    const gy = groundY(x, z);
+    if (gy < 18 || gy > 70) return;
+    const top = gy + 10 + (n === 0 ? 4 : 0);
+    tower(x, z, 6, gy, top);
+    if (n === 0) flags[flags.length - 1].color = [0.85, 0.88, 0.9];
+  });
+}
+function dressVolcano() {
+  const cx = VOLC.x, cz = VOLC.z;
+  for (let z = cz - 48; z <= cz + 40; z++) for (let x = cx - 48; x <= cx + 20; x++) {
+    const vd = Math.hypot(x - cx, z - cz);
+    if (vd < 9) {
+      for (let y = 46; y <= 50; y++) set(x, y, z, LAVA);
+      for (let y = 51; y < DIMY; y++) if (get(x, y, z) && get(x, y, z) !== LAVA) set(x, y, z, AIR);
+      stamp(x, z);
+    } else if (vd < 38) {
+      const gy = groundY(x, z);
+      if (gy > 28 && get(x, gy, z) !== LAVA && get(x, gy, z) !== WATER) {
+        set(x, gy, z, vd < 20 ? BASALT : ASH);
+      }
+    }
+  }
+  addLight(cx, 52, cz, [1, 0.32, 0.06], 2.8, 34, 12);
+  let x = cx - 10, z = cz - 6, y = 50;
+  for (let i = 0; i < 22; i++) {
+    x -= 1.1; z -= 0.72; y = Math.max(32, y - 0.85);
+    const ix = x | 0, iz = z | 0, iy = y | 0;
+    for (let dx = 0; dx <= 1; dx++) for (let dz = 0; dz <= 1; dz++) {
+      for (let k = iy; k < iy + 5; k++) if (get(ix+dx, k, iz+dz) !== LAVA) set(ix+dx, k, iz+dz, AIR);
+      set(ix + dx, iy, iz + dz, LAVA);
+      if (get(ix+dx, iy - 1, iz+dz) === AIR) set(ix+dx, iy - 1, iz+dz, BASALT);
+    }
+    if (i === 6 || i === 14) addLight(ix, iy + 1.5, iz, [1, 0.28, 0.05], 1.7, 16, 9);
+  }
+  for (let i = 0; i < 18; i++) {
+    const ang = rnd() * Math.PI * 2;
+    const rad = 12 + rnd() * 16;
+    const px = (cx + Math.cos(ang) * rad) | 0;
+    const pz = (cz + Math.sin(ang) * rad) | 0;
+    const gy = groundY(px, pz);
+    const h = 4 + (rnd() * 10) | 0;
+    for (let k = 1; k <= h; k++) set(px, gy + k, pz, BASALT);
+    if (rnd() > 0.4) set(px + 1, gy + (h * 0.6 | 0), pz, BASALT);
+    stamp(px, pz);
+  }
+  for (let a = 0; a < 14; a++) {
+    const ang = a / 14 * Math.PI * 2;
+    const px = (cx + Math.cos(ang) * 15) | 0;
+    const pz = (cz + Math.sin(ang) * 15) | 0;
+    const gy = groundY(px, pz);
+    const hh = 3 + ((a * 3) % 5);
+    if (a % 4 === 2) continue;
+    for (let k = 1; k <= hh; k++) set(px, gy + k, pz, a % 3 ? SBRICK : MOSS);
+    if (a % 5 === 0) set(px, gy + 1, pz, GOLD);
+  }
+  addLight(cx + 6, 56, cz - 4, [1, 0.4, 0.1], 1.4, 12, 7);
+  smokes.push({ x: cx, y: 58, z: cz, kind: "volcano" });
+  smokes.push({ x: cx + 4, y: 56, z: cz - 3, kind: "volcano" });
+  smokes.push({ x: cx - 3, y: 57, z: cz + 2, kind: "volcano" });
+}
+function waterfalls() {
+  let x = 206, z = 30, y = 52;
+  for (let dx = -4; dx <= 4; dx++) for (let dz = -3; dz <= 3; dz++) {
+    if (dx*dx + dz*dz > 18) continue;
+    for (let k = 48; k <= 54; k++) set(x + dx, k, z + dz, k < 51 ? WATER : AIR);
+    set(x + dx, 47, z + dz, STONE);
+  }
+  for (let i = 0; i < 16; i++) {
+    z += 2; x += (i < 8 ? -1 : 0);
+    y = Math.max(SEA, 52 - i * 2);
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -1; dz <= 1; dz++) {
+      for (let k = y + 1; k < y + 8; k++) {
+        const id = get(x+dx, k, z+dz);
+        if (id && id !== WATER && id !== LEAF && id !== PINE) set(x+dx, k, z+dz, AIR);
+      }
+      set(x+dx, y, z+dz, WATER);
+      if (!isCube(get(x+dx, y - 1, z+dz))) set(x+dx, y - 1, z+dz, STONE);
+    }
+  }
+  for (let dx = -1; dx <= 1; dx++) for (let dz = 0; dz <= 2; dz++) set(x + dx, SEA + 1, z + dz, FOAM);
+  x = 34; z = 78; y = 40;
+  for (let i = 0; i < 8; i++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let k = y + 1; k < y + 5; k++) if (isCube(get(x+dx, k, z))) set(x+dx, k, z, AIR);
+      set(x + dx, y, z, WATER);
+    }
+    z += 1; y = Math.max(SEA + 2, y - 2);
+  }
+}
+function treeOak(x, y, z, leaf) {
+  const h = 4 + (rnd() * 3) | 0;
+  for (let i = 1; i <= h; i++) if (!isCube(get(x, y + i, z))) set(x, y + i, z, WOOD);
+  const top = y + h;
+  const r = 2 + ((x + z) & 1);
+  for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) for (let dy = -1; dy <= 2; dy++) {
+    if (dx * dx + dz * dz + dy * dy > r * r + 1) continue;
+    if (dx === 0 && dz === 0 && dy <= 0) continue;
+    const yy = top + dy;
+    if (!get(x + dx, yy, z + dz)) set(x + dx, yy, z + dz, leaf);
+  }
+  if (get(x + 1, y, z) === GRASS && rnd() > 0.4) set(x + 1, y, z, MOSS);
+  if (get(x - 1, y, z + 1) === GRASS && rnd() > 0.55) set(x - 1, y, z + 1, MOSS);
+}
+function treePine(x, y, z) {
+  const h = 8 + (rnd() * 4) | 0;
+  for (let i = 1; i <= h; i++) if (!get(x, y + i, z)) set(x, y + i, z, WOOD);
+  for (let i = 2; i <= h + 1; i++) {
+    const r = Math.max(0, ((h + 1 - i) / 2) | 0);
+    for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.abs(dx) + Math.abs(dz) > r + (r > 0 ? 0 : 0)) continue;
+      if (!get(x + dx, y + i, z + dz)) set(x + dx, y + i, z + dz, PINE);
+    }
+  }
+}
+function treeDead(x, y, z) {
+  const h = 5 + (rnd() * 3) | 0;
+  for (let i = 1; i <= h; i++) set(x, y + i, z, DEAD);
+  set(x + 1, y + h - 1, z, DEAD); set(x + 2, y + h - 1, z, DEAD);
+  set(x - 1, y + h - 2, z + 1, DEAD);
+  set(x, y + h, z - 1, DEAD);
+}
+function scatterNature() {
+  for (let z = 2; z < DIMZ - 2; z += 2) {
+    for (let x = 2; x < DIMX - 2; x += 2) {
+      if (TAKEN[x + z * DIMX]) continue;
+      const gy = groundY(x, z);
+      const top = get(x, gy, z);
+      if (top === WATER || top === LAVA || top === PATH || top === FARM) continue;
+      if (get(x, gy + 1, z) === WATER) {
+        if (top === SAND && rnd() > 0.22) set(x, gy + 1, z, REED);
+        continue;
+      }
+      const slope = Math.abs(groundY(x + 2, z) - gy) + Math.abs(groundY(x, z + 2) - gy);
+      if (top === ASH || top === BASALT) {
+        if (rnd() > 0.82 && slope < 4) treeDead(x, gy, z);
+        continue;
+      }
+      if (top === SNOW) {
+        if (z < 40 && rnd() > 0.78 && slope < 3 && gy < 62) treePine(x, gy, z);
+        continue;
+      }
+      if (top !== GRASS && top !== MOSS && top !== DIRT) continue;
+      if (slope > 3) continue;
+      const autumn = x > 150 && x < 188 && z > 50 && z < 100;
+      const pineZone = z < 52 && gy > 30;
+      const roll = rnd();
+      if (pineZone && roll > 0.42) treePine(x, gy, z);
+      else if (autumn && roll > 0.4) treeOak(x, gy, z, AUTUMN);
+      else if (!pineZone && !autumn && roll > 0.55) treeOak(x, gy, z, LEAF);
+      else if (roll > 0.86 && z > 70) {
+        const f = roll > 0.95 ? FLOWERP : roll > 0.9 ? FLOWERY : FLOWER;
+        set(x, gy + 1, z, f);
+      }
+    }
+  }
+  grove(46, 78, 16, "oak");
+  grove(62, 36, 14, "pine");
+  grove(198, 78, 12, "autumn");
+  grove(42, 150, 12, "oak");
+  grove(118, 132, 8, "oak");
+  meadowFlowers();
+}
+function grove(cx, cz, r, kind) {
+  for (let z = cz - r; z <= cz + r; z += 2) {
+    for (let x = cx - r; x <= cx + r; x += 2) {
+      if ((x - cx) * (x - cx) + (z - cz) * (z - cz) > r * r) continue;
+      if (x < 2 || z < 2 || x >= DIMX - 2 || z >= DIMZ - 2) continue;
+      if (TAKEN[x + z * DIMX]) continue;
+      if (rnd() > 0.55) continue;
+      const gy = groundY(x, z);
+      const top = get(x, gy, z);
+      if (top !== GRASS && top !== DIRT && top !== MOSS) continue;
+      if (get(x, gy + 1, z)) continue;
+      if (kind === "pine") treePine(x, gy, z);
+      else if (kind === "autumn") treeOak(x, gy, z, AUTUMN);
+      else treeOak(x, gy, z, LEAF);
+    }
+  }
+}
+function meadowFlowers() {
+  for (let i = 0; i < 70; i++) {
+    const x = (60 + rnd() * 90) | 0, z = (100 + rnd() * 80) | 0;
+    if (TAKEN[x + z * DIMX]) continue;
+    const gy = groundY(x, z);
+    if (get(x, gy, z) === GRASS && !get(x, gy + 1, z)) set(x, gy + 1, z, rnd() > 0.5 ? FLOWER : FLOWERY);
+  }
+}
+
+const yieldFrame = () => new Promise((r) => requestAnimationFrame(r));
+const statusEl = document.getElementById("status");
+const barEl = document.getElementById("bar");
+const failEl = document.getElementById("fail");
+const bootEl = document.getElementById("boot");
+function setStatus(text, pct) {
+  statusEl.textContent = text;
+  if (pct != null) barEl.style.width = pct + "%";
+}
+function showFail(err) {
+  const msg = (err && err.message) ? err.message : String(err);
+  failEl.style.display = "block";
+  failEl.textContent = msg.includes("no-adapter") || msg.includes("adapter")
+    ? "This realm is drawn with WebGPU. This browser didn’t expose a GPU adapter — try a current desktop build of Chrome or Edge."
+    : msg;
+  statusEl.textContent = "The vale could not be raised";
+  bootEl.classList.remove("hide");
+}
+
+let gpu = null;
+let sceneFormat = "rgba8unorm";
+const chunks = [];
+let waterBuf = null, waterIdx = null, waterCount = 0;
+let plantBuf = null, plantIdx = null, plantCount = 0;
+let quadCount = 0;
+const SHADOW = 2048;
+
+function meshAll() {
+  const plantF = [], plantI = [];
+  const waterF = [], waterI = [];
+  function emit(F, I, p0, p1, p2, p3, n, col, emitK, ao0, ao1, ao2, ao3, w0, w1, w2, w3) {
+    const base = F.length / 12;
+    const push = (p, ao, w) => F.push(p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2], emitK, ao, w);
+    push(p0, ao0, w0); push(p1, ao1, w1); push(p2, ao2, w2); push(p3, ao3, w3);
+    I.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  function aoAt(vx, vy, vz, nx, ny, nz, ox, oy, oz, px, py, pz) {
+    let bx = vx, by = vy, bz = vz;
+    if (nx < 0) bx = vx - 1;
+    if (ny < 0) by = vy - 1;
+    if (nz < 0) bz = vz - 1;
+    const occ = (x, y, z) => isCube(get(x, y, z));
+    const s1 = occ(bx + ox, by + oy, bz + oz) ? 1 : 0;
+    const s2 = occ(bx + px, by + py, bz + pz) ? 1 : 0;
+    const c = occ(bx + ox + px, by + oy + py, bz + oz + pz) ? 1 : 0;
+    if (s1 && s2) return 0;
+    return 3 - (s1 + s2 + c);
+  }
+  const AO = [0.46, 0.66, 0.84, 1];
+  function quadAO(plane, n, du, dv) {
+    const verts = [
+      plane,
+      [plane[0] + du[0], plane[1] + du[1], plane[2] + du[2]],
+      [plane[0] + du[0] + dv[0], plane[1] + du[1] + dv[1], plane[2] + du[2] + dv[2]],
+      [plane[0] + dv[0], plane[1] + dv[1], plane[2] + dv[2]],
+    ];
+    const outs = [
+      [-Math.sign(du[0] || dv[0] || 0), 0, 0],
+    ];
+    const ux = du[0] !== 0 ? 0 : du[1] !== 0 ? 1 : 2;
+    const vx = dv[0] !== 0 ? 0 : dv[1] !== 0 ? 1 : 2;
+    function outward(corner) {
+      const su = corner === 0 || corner === 3 ? -1 : 1;
+      const sv = corner === 0 || corner === 1 ? -1 : 1;
+      const o = [0, 0, 0];
+      o[ux] = su;
+      const p = [0, 0, 0];
+      p[vx] = sv;
+      return [o, p];
+    }
+    return verts.map((vert, i) => {
+      const [o, p] = outward(i);
+      const a = aoAt(vert[0], vert[1], vert[2], n[0], n[1], n[2], o[0], o[1], o[2], p[0], p[1], p[2]);
+      return AO[a];
+    });
+  }
+  function colorFor(id, ny) {
+    if (ny > 0 && HAS_TOP[id]) return [TOPC[id*3], TOPC[id*3+1], TOPC[id*3+2]];
+    return [COL[id*3], COL[id*3+1], COL[id*3+2]];
+  }
+  function shade(n) {
+    if (n[1] < 0) return 0.78;
+    if (n[1] > 0) return 1;
+    if (n[0] !== 0) return 0.9;
+    return 0.95;
+  }
+  function sample(x, y, z) {
+    if (x < 0 || y < 0 || z < 0 || x >= DIMX || y >= DIMY || z >= DIMZ) return { id: 0, oob: true };
+    return { id: V[idx(x, y, z)], oob: false };
+  }
+  function buildMaskMesh(origin, size, liquid, F, I) {
+    const dims = size;
+    const mask = new Int32Array(Math.max(dims[0] * dims[1], dims[1] * dims[2], dims[0] * dims[2]));
+    const x = [0, 0, 0];
+    const q = [0, 0, 0];
+    for (let d = 0; d < 3; d++) {
+      const u = (d + 1) % 3;
+      const v = (d + 2) % 3;
+      q[0] = q[1] = q[2] = 0; q[d] = 1;
+      for (x[d] = -1; x[d] < dims[d];) {
+        let n = 0;
+        for (x[v] = 0; x[v] < dims[v]; x[v]++) {
+          for (x[u] = 0; x[u] < dims[u]; x[u]++, n++) {
+            const ax = origin[0] + x[0], ay = origin[1] + x[1], az = origin[2] + x[2];
+            const A = sample(ax, ay, az);
+            const B = sample(ax + q[0], ay + q[1], az + q[2]);
+            let m = 0;
+            if (!A.oob && !B.oob) {
+              if (!liquid) {
+                const as = isCube(A.id), bs = isCube(B.id);
+                if (as && !bs) m = A.id;
+                else if (bs && !as) m = -B.id;
+              } else {
+                const aW = A.id === WATER, bW = B.id === WATER;
+                if (aW && !bW && !isCube(B.id)) m = 1;
+                else if (bW && !aW && !isCube(A.id)) m = -1;
+              }
+            }
+            mask[n] = m;
+          }
+        }
+        x[d]++;
+        n = 0;
+        for (let j = 0; j < dims[v]; j++) {
+          for (let i = 0; i < dims[u];) {
+            const c = mask[n];
+            if (!c) { i++; n++; continue; }
+            let w = 1;
+            const limitU = (d !== 1 && u === 1) ? 1 : 48;
+            while (i + w < dims[u] && w < limitU && mask[n + w] === c) w++;
+            let h = 1, done = false;
+            const limitV = (d !== 1 && v === 1) ? 1 : 48;
+            while (j + h < dims[v] && h < limitV) {
+              for (let k = 0; k < w; k++) if (mask[n + k + h * dims[u]] !== c) { done = true; break; }
+              if (done) break;
+              h++;
+            }
+            x[u] = i; x[v] = j;
+            const duv = [0, 0, 0]; duv[u] = w;
+            const dvv = [0, 0, 0]; dvv[v] = h;
+            const base = [origin[0] + x[0], origin[1] + x[1], origin[2] + x[2]];
+            const p0 = base;
+            const p1 = [base[0] + duv[0], base[1] + duv[1], base[2] + duv[2]];
+            const p2 = [p1[0] + dvv[0], p1[1] + dvv[1], p1[2] + dvv[2]];
+            const p3 = [base[0] + dvv[0], base[1] + dvv[1], base[2] + dvv[2]];
+            const positive = c > 0;
+            const nrm = [0, 0, 0];
+            nrm[d] = positive ? 1 : -1;
+            const id = liquid ? WATER : Math.abs(c);
+            const col = colorFor(id, nrm[1]);
+            const s = shade(nrm);
+            col[0] *= s; col[1] *= s; col[2] *= s;
+            const emitK = liquid ? 0 : EMIT[id];
+            let aos;
+            if (liquid) {
+              const cx = (p0[0] + p2[0]) * 0.5 | 0;
+              const cy = (p0[1] + p2[1]) * 0.5 | 0;
+              const cz = (p0[2] + p2[2]) * 0.5 | 0;
+              let depth = 1;
+              for (let k = 1; k < 8; k++) if (get(cx, cy - k, cz) === WATER) depth++; else break;
+              aos = [depth, depth, depth, depth];
+            } else aos = quadAO(p0, nrm, duv, dvv);
+            if (positive) emit(F, I, p0, p1, p2, p3, nrm, col, emitK, aos[0], aos[1], aos[2], aos[3], 0, 0, 0, 0);
+            else emit(F, I, p0, p3, p2, p1, nrm, col, emitK, aos[0], aos[3], aos[2], aos[1], 0, 0, 0, 0);
+            for (let lh = 0; lh < h; lh++) for (let k = 0; k < w; k++) mask[n + k + lh * dims[u]] = 0;
+            i += w; n += w;
+          }
+        }
+      }
+    }
+  }
+  function addCross(F, I, x, y, z, h, col, emitK) {
+    const y1 = y + h;
+    emit(F, I, [x, y, z], [x + 1, y, z + 1], [x + 1, y1, z + 1], [x, y1, z], [0, 1, 0], col, emitK, 1, 1, 1, 1, 0, 0, 0, 0);
+    emit(F, I, [x + 1, y, z], [x, y, z + 1], [x, y1, z + 1], [x + 1, y1, z], [0, 1, 0], col, emitK, 1, 1, 1, 1, 0, 0, 0, 0);
+  }
+  function addCube(F, I, x0,y0,z0,x1,y1,z1, col, emitK) {
+    const faces = [
+      [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],[0,0,1]],
+      [[x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0],[0,0,-1]],
+      [[x1,y0,z1],[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[1,0,0]],
+      [[x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0],[-1,0,0]],
+      [[x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0],[0,1,0]],
+      [[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1],[0,-1,0]],
+    ];
+    for (const f of faces) emit(F, I, f[0], f[1], f[2], f[3], f[4], col, emitK, 1, 1, 1, 1, 0, 0, 0, 0);
+  }
+  for (let cz = 0; cz < DIMZ; cz += 16) {
+    for (let cx = 0; cx < DIMX; cx += 16) {
+      const F = [], I = [];
+      buildMaskMesh([cx, 0, cz], [16, DIMY, 16], false, F, I);
+      buildMaskMesh([cx, 0, cz], [16, DIMY, 16], true, waterF, waterI);
+      if (I.length) {
+        chunks.push({
+          f: new Float32Array(F),
+          i: new Uint32Array(I),
+          aabb: [cx, 0, cz, cx + 16, DIMY, cz + 16],
+        });
+        quadCount += I.length / 6;
+      }
+    }
+  }
+  for (let z = 0; z < DIMZ; z++) for (let x = 0; x < DIMX; x++) {
+    for (let y = 0; y < DIMY; y++) {
+      const id = get(x, y, z);
+      if (!PLANT[id]) continue;
+      const col = [COL[id*3], COL[id*3+1], COL[id*3+2]];
+      if (id === TORCH) {
+        const s = 0.12, cx = x + 0.5, cz = z + 0.5;
+        addCube(plantF, plantI, cx - s, y, cz - s, cx + s, y + 0.62, cz + s, [0.28, 0.18, 0.1], 0);
+        addCube(plantF, plantI, cx - 0.1, y + 0.62, cz - 0.1, cx + 0.1, y + 0.95, cz + 0.1, [1, 0.55, 0.18], 2);
+      } else {
+        let h = 1;
+        if (id === WHEAT) h = 0.72;
+        else if (id === REED) h = 1.35;
+        else h = 0.58;
+        addCross(plantF, plantI, x, y, z, h, col, 0);
+      }
+    }
+  }
+  for (const f of flags) {
+    const segs = 8;
+    const len = 3.4, hgt = 2.05;
+    const nx = -f.dz, nz = f.dx;
+    const nl = Math.hypot(nx, nz) || 1;
+    const n = [nx / nl, 0, nz / nl];
+    for (let s = 0; s < segs; s++) {
+      const t0 = s / segs, t1 = (s + 1) / segs;
+      const p = (t, v) => [f.x + f.dx * len * t, f.y - v * hgt, f.z + f.dz * len * t];
+      emit(plantF, plantI, p(t0, 0), p(t1, 0), p(t1, 1), p(t0, 1), n, f.color, 0, 1, 1, 1, 1, t0, t1, t1, t0);
+    }
+    quadCount += segs;
+  }
+  quadCount += waterI.length / 6 + plantI.length / 6;
+  return {
+    waterF: new Float32Array(waterF), waterI: new Uint32Array(waterI),
+    plantF: new Float32Array(plantF), plantI: new Uint32Array(plantI),
+  };
+}
+
+function uploadMesh(device, f32, i32) {
+  if (!i32.length) return null;
+  const vb = device.createBuffer({ size: Math.max(16, f32.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(vb, 0, f32);
+  const ib = device.createBuffer({ size: Math.max(4, i32.byteLength), usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(ib, 0, i32);
+  return { vb, ib, count: i32.length };
+}
+
+const WGSL = /* wgsl */ `
+struct Frame {
+  viewProj: mat4x4<f32>,
+  lightVP: mat4x4<f32>,
+  cam: vec4<f32>,
+  right: vec4<f32>,
+  up: vec4<f32>,
+  forward: vec4<f32>,
+  sunDir: vec4<f32>,
+  sunColor: vec4<f32>,
+  zenith: vec4<f32>,
+  horizon: vec4<f32>,
+  fog: vec4<f32>,
+  params: vec4<f32>,
+  params2: vec4<f32>,
+};
+struct Lights { data: array<vec4<f32>, 64> };
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(1) @binding(0) var<uniform> lights: Lights;
+@group(2) @binding(0) var shadowTex: texture_depth_2d;
+@group(2) @binding(1) var shadowSamp: sampler_comparison;
+@group(3) @binding(0) var srcTex: texture_2d<f32>;
+@group(3) @binding(1) var srcSamp: sampler;
+@group(3) @binding(2) var bloomTex: texture_2d<f32>;
+@group(3) @binding(3) var bloomSamp: sampler;
+
+struct VSIn {
+  @location(0) pos: vec3<f32>,
+  @location(1) nrm: vec3<f32>,
+  @location(2) col: vec4<f32>,
+  @location(3) misc: vec2<f32>,
+};
+struct VSOut {
+  @builtin(position) clip: vec4<f32>,
+  @location(0) world: vec3<f32>,
+  @location(1) nrm: vec3<f32>,
+  @location(2) col: vec4<f32>,
+  @location(3) misc: vec2<f32>,
+  @location(4) shadow: vec3<f32>,
+};
+
+fn hash13(p: vec3<f32>) -> f32 {
+  let q = fract(p * 0.1031);
+  let t = q + dot(q, q.yzx + 33.33);
+  return fract((t.x + t.y) * t.z);
+}
+fn hash21(p: vec2<f32>) -> f32 {
+  return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
+}
+fn vnoise(p: vec2<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+             mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+fn fbm(p: vec2<f32>) -> f32 {
+  var v = 0.0; var a = 0.5; var q = p;
+  for (var i = 0; i < 5; i++) {
+    v += a * vnoise(q);
+    q = q * 2.02 + vec2<f32>(1.7, 9.2);
+    a *= 0.5;
+  }
+  return v;
+}
+fn shadePoint(world: vec3<f32>, nrm: vec3<f32>) -> vec3<f32> {
+  var lit = vec3<f32>(0.0);
+  for (var i = 0u; i < 32u; i++) {
+    let lp = lights.data[i * 2u];
+    let lc = lights.data[i * 2u + 1u];
+    if (lc.a <= 0.01) { continue; }
+    let dvec = lp.xyz - world;
+    let dist2 = dot(dvec, dvec);
+    let range = max(lp.w, 0.001);
+    if (dist2 > range * range) { continue; }
+    let dist = sqrt(dist2);
+    let diff = max(dot(nrm, dvec / max(dist, 0.001)), 0.0);
+    let att = clamp(1.0 - dist / range, 0.0, 1.0);
+    lit += lc.rgb * lc.a * diff * att * att;
+  }
+  return lit;
+}
+fn shadowVis(shadow: vec3<f32>, nrm: vec3<f32>) -> f32 {
+  let uv = vec2<f32>(shadow.x * 0.5 + 0.5, -shadow.y * 0.5 + 0.5);
+  let inside = uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0 && shadow.z > 0.0 && shadow.z < 1.0;
+  let bias = max(0.0022 * (1.0 - max(dot(nrm, frame.sunDir.xyz), 0.0)), 0.0008);
+  let texel = 1.0 / ${SHADOW}.0;
+  let base = clamp(uv, vec2<f32>(0.002), vec2<f32>(0.998));
+  var vis = 0.0;
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) {
+      vis += textureSampleCompare(shadowTex, shadowSamp, base + vec2<f32>(f32(x), f32(y)) * texel, shadow.z - bias);
+    }
+  }
+  return select(1.0, vis / 9.0, inside);
+}
+fn applyFog(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+  let dist = length(world - frame.cam.xyz);
+  let valley = 1.0 + 0.45 * exp(-max(world.y - 24.0, 0.0) * 0.09);
+  let fogF = 1.0 - exp(-dist * frame.fog.a * valley);
+  return mix(color, frame.fog.rgb, clamp(fogF, 0.0, 1.0));
+}
+
+@vertex fn vsTerrain(i: VSIn) -> VSOut {
+  var p = i.pos;
+  let wave = i.misc.y;
+  if (wave > 0.01) {
+    let t = frame.params.x;
+    let amp = wave * (0.18 + 0.08 * sin(t * 2.1));
+    let ph = t * 3.4 + p.y * 1.3 + p.x * 0.4 + p.z * 0.25;
+    p.x += sin(ph) * amp;
+    p.z += cos(ph * 0.9) * amp * 0.45;
+    p.y -= wave * wave * 0.22;
+  }
+  var o: VSOut;
+  o.clip = frame.viewProj * vec4<f32>(p, 1.0);
+  o.world = p;
+  o.nrm = i.nrm;
+  o.col = i.col;
+  o.misc = i.misc;
+  let lp = frame.lightVP * vec4<f32>(p, 1.0);
+  o.shadow = lp.xyz / max(lp.w, 0.0001);
+  return o;
+}
+@vertex fn vsShadow(i: VSIn) -> @builtin(position) vec4<f32> {
+  return frame.lightVP * vec4<f32>(i.pos, 1.0);
+}
+@fragment fn fsTerrain(i: VSOut) -> @location(0) vec4<f32> {
+  let nrm = normalize(i.nrm);
+  let cell = floor(i.world + nrm * 0.18);
+  let h = hash13(cell);
+  var albedo = i.col.rgb * (0.90 + 0.18 * h);
+  albedo *= vec3<f32>(1.0, 0.96 + 0.08 * hash13(cell.yzx), 0.94 + 0.12 * hash13(cell.zxy));
+  albedo *= i.misc.x;
+  let sunAmt = max(dot(nrm, frame.sunDir.xyz), 0.0);
+  let sh = shadowVis(i.shadow, nrm);
+  let hemi = mix(frame.horizon.rgb * 0.28, frame.zenith.rgb * 0.62, nrm.y * 0.5 + 0.5);
+  var color = albedo * (hemi + frame.sunColor.rgb * frame.sunColor.a * sunAmt * (0.28 + 0.72 * sh));
+  color += shadePoint(i.world, nrm);
+  let kind = i.col.a;
+  if (kind > 2.5) {
+    let p = 0.8 + 0.2 * sin(frame.params.x * 2.2 + cell.x * 0.8 + cell.z);
+    color += i.col.rgb * 3.6 * p;
+  } else if (kind > 1.5) {
+    let p = 0.7 + 0.3 * sin(frame.params.x * 11.0 + hash13(cell) * 6.283);
+    color += i.col.rgb * 2.8 * p;
+  } else if (kind > 0.5) {
+    color += i.col.rgb * (0.85 + frame.params.z);
+  }
+  return vec4<f32>(applyFog(color, i.world), 1.0);
+}
+
+@vertex fn vsWater(i: VSIn) -> VSOut {
+  var p = i.pos;
+  let t = frame.params.x;
+  p.y += sin(p.x * 0.45 + t * 1.6) * 0.065 + sin(p.z * 0.36 - t * 1.25) * 0.05;
+  p.x += sin(p.z * 0.2 + t * 0.8) * 0.03;
+  var o: VSOut;
+  o.clip = frame.viewProj * vec4<f32>(p, 1.0);
+  o.world = p;
+  o.nrm = i.nrm;
+  o.col = i.col;
+  o.misc = i.misc;
+  let lp = frame.lightVP * vec4<f32>(p, 1.0);
+  o.shadow = lp.xyz / max(lp.w, 0.0001);
+  return o;
+}
+@fragment fn fsWater(i: VSOut) -> @location(0) vec4<f32> {
+  var nrm = normalize(cross(dpdx(i.world), dpdy(i.world)));
+  if (nrm.y < 0.0) { nrm = -nrm; }
+  let view = normalize(frame.cam.xyz - i.world);
+  let refl = reflect(-view, nrm);
+  let sky = mix(frame.horizon.rgb, frame.zenith.rgb, clamp(refl.y, 0.0, 1.0));
+  let sunSpec = pow(max(dot(refl, frame.sunDir.xyz), 0.0), 160.0);
+  let shore = smoothstep(3.4, 0.3, i.misc.x);
+  let deep = vec3<f32>(0.04, 0.18, 0.24);
+  let shallow = vec3<f32>(0.20, 0.52, 0.48);
+  var water = mix(deep, shallow, shore);
+  let fres = 0.05 + 0.95 * pow(1.0 - max(dot(nrm, view), 0.0), 4.0);
+  var color = mix(water, sky, fres * 0.82);
+  color += frame.sunColor.rgb * sunSpec * frame.sunColor.a * 1.5;
+  let foam = sin(i.world.x * 0.85 + frame.params.x * 2.0) * sin(i.world.z * 0.75 - frame.params.x * 1.5);
+  color = mix(color, vec3<f32>(0.86, 0.92, 0.9), shore * clamp(foam, 0.0, 1.0) * 0.55);
+  color += shadePoint(i.world, nrm) * 0.45;
+  let alpha = mix(0.86, 0.62, shore);
+  return vec4<f32>(applyFog(color, i.world), alpha);
+}
+
+struct SkyOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
+@vertex fn vsSky(@builtin(vertex_index) idx: u32) -> SkyOut {
+  var clip = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+  var o: SkyOut;
+  o.pos = vec4<f32>(clip[idx], 0.999, 1.0);
+  o.uv = clip[idx];
+  return o;
+}
+@fragment fn fsSky(i: SkyOut) -> @location(0) vec4<f32> {
+  let ndc = i.uv;
+  let aspect = frame.params2.w;
+  let tanHalf = frame.params2.z;
+  let dir = normalize(frame.forward.xyz + frame.right.xyz * ndc.x * aspect * tanHalf + frame.up.xyz * ndc.y * tanHalf);
+  let hgt = clamp(dir.y * 0.85 + 0.08, 0.0, 1.0);
+  var sky = mix(frame.horizon.rgb, frame.zenith.rgb, pow(hgt, 0.85));
+  let sunD = max(dot(dir, frame.sunDir.xyz), 0.0);
+  sky += frame.sunColor.rgb * pow(sunD, 96.0) * frame.sunColor.a * 1.6;
+  sky += frame.sunColor.rgb * pow(sunD, 6.0) * 0.28 * frame.sunColor.a;
+  let disc = smoothstep(0.9994, 0.99985, sunD);
+  sky += frame.sunColor.rgb * disc * 6.0;
+  if (dir.y > 0.05) {
+    let hit = frame.cam.xz + dir.xz * (170.0 / dir.y);
+    let n = fbm(hit * 0.0035 + vec2<f32>(frame.params.x * 0.012, frame.params.x * 0.004));
+    let cloud = smoothstep(0.52, 0.78, n) * smoothstep(0.05, 0.25, dir.y);
+    let lit = 0.55 + 0.45 * pow(sunD, 2.0);
+    let cc = mix(vec3<f32>(0.55, 0.58, 0.66), vec3<f32>(1.0, 0.97, 0.93), lit);
+    sky = mix(sky, cc * (0.35 + frame.sunColor.a), cloud * 0.9);
+  }
+  let night = frame.params2.y;
+  if (night > 0.35 && dir.y > 0.0) {
+    let cell = floor(dir * 220.0);
+    let hs = hash21(cell.xy + cell.zx * 1.7);
+    let star = smoothstep(0.992, 1.0, hs) * night * smoothstep(0.0, 0.2, dir.y);
+    sky += vec3<f32>(0.85, 0.9, 1.0) * star * 2.2;
+  }
+  return vec4<f32>(sky, 1.0);
+}
+
+@vertex fn vsFull(@builtin(vertex_index) idx: u32) -> SkyOut {
+  var clip = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+  var uv = array<vec2<f32>, 3>(vec2<f32>(0.0, 1.0), vec2<f32>(2.0, 1.0), vec2<f32>(0.0, -1.0));
+  var o: SkyOut;
+  o.pos = vec4<f32>(clip[idx], 0.0, 1.0);
+  o.uv = uv[idx];
+  return o;
+}
+@fragment fn fsExtract(i: SkyOut) -> @location(0) vec4<f32> {
+  let c = textureSample(srcTex, srcSamp, i.uv).rgb;
+  let b = max(c - vec3<f32>(0.82), vec3<f32>(0.0));
+  return vec4<f32>(b * frame.params2.x, 1.0);
+}
+@fragment fn fsBlurH(i: SkyOut) -> @location(0) vec4<f32> {
+  let dim = vec2<f32>(textureDimensions(srcTex));
+  let t = vec2<f32>(1.0, 0.0) / dim;
+  var c = textureSample(srcTex, srcSamp, i.uv).rgb * 0.227027;
+  c += textureSample(srcTex, srcSamp, i.uv + t * 1.3846).rgb * 0.316216;
+  c += textureSample(srcTex, srcSamp, i.uv - t * 1.3846).rgb * 0.316216;
+  c += textureSample(srcTex, srcSamp, i.uv + t * 3.2308).rgb * 0.070270;
+  c += textureSample(srcTex, srcSamp, i.uv - t * 3.2308).rgb * 0.070270;
+  return vec4<f32>(c, 1.0);
+}
+@fragment fn fsBlurV(i: SkyOut) -> @location(0) vec4<f32> {
+  let dim = vec2<f32>(textureDimensions(srcTex));
+  let t = vec2<f32>(0.0, 1.0) / dim;
+  var c = textureSample(srcTex, srcSamp, i.uv).rgb * 0.227027;
+  c += textureSample(srcTex, srcSamp, i.uv + t * 1.3846).rgb * 0.316216;
+  c += textureSample(srcTex, srcSamp, i.uv - t * 1.3846).rgb * 0.316216;
+  c += textureSample(srcTex, srcSamp, i.uv + t * 3.2308).rgb * 0.070270;
+  c += textureSample(srcTex, srcSamp, i.uv - t * 3.2308).rgb * 0.070270;
+  return vec4<f32>(c, 1.0);
+}
+fn aces(x: vec3<f32>) -> vec3<f32> {
+  let a = 2.51; let b = 0.03; let c = 2.43; let d = 0.59; let e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+@fragment fn fsPresent(i: SkyOut) -> @location(0) vec4<f32> {
+  var c = textureSample(srcTex, srcSamp, i.uv).rgb;
+  let b = textureSample(bloomTex, bloomSamp, i.uv).rgb;
+  c += b;
+  c *= frame.params.y;
+  if (frame.cam.w > 0.5) {
+    c = aces(max(c, vec3<f32>(0.0)));
+  } else {
+    c = pow(max(c, vec3<f32>(0.0)), vec3<f32>(0.88));
+  }
+  let vig = length(i.uv - vec2<f32>(0.5));
+  c *= 1.0 - smoothstep(0.42, 1.15, vig) * frame.params.w;
+  if (frame.params2.x > 1.5) {
+    let band = smoothstep(0.0, 0.08, i.uv.y) * smoothstep(1.0, 0.92, i.uv.y);
+    c *= band;
+  }
+  return vec4<f32>(c, 1.0);
+}
+@fragment fn fsSmoke(i: VSOut) -> @location(0) vec4<f32> {
+  return vec4<f32>(i.col.rgb, i.col.a * i.misc.x);
+}
+`;
+
+function mul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    let s = 0;
+    for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+    o[c * 4 + r] = s;
+  }
+  return o;
+}
+function perspective(fovy, aspect, near, far) {
+  const f = 1 / Math.tan(fovy / 2);
+  const nf = 1 / (near - far);
+  const m = new Float32Array(16);
+  m[0] = f / aspect; m[5] = f; m[10] = far * nf; m[11] = -1; m[14] = near * far * nf;
+  return m;
+}
+function ortho(l, r, b, t, near, far) {
+  const m = new Float32Array(16);
+  m[0] = 2 / (r - l); m[5] = 2 / (t - b); m[10] = 1 / (near - far);
+  m[12] = (l + r) / (l - r); m[13] = (b + t) / (b - t); m[14] = near / (near - far); m[15] = 1;
+  return m;
+}
+const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+const add = (a, b) => [a[0]+b[0], a[1]+b[1], a[2]+b[2]];
+const scale = (a, s) => [a[0]*s, a[1]*s, a[2]*s];
+function cross(a, b) { return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
+function normalize(a) { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; }
+function basisView(eye, forward) {
+  let right = cross(forward, [0, 1, 0]);
+  if (Math.hypot(right[0], right[1], right[2]) < 1e-4) right = [1, 0, 0];
+  right = normalize(right);
+  const up = normalize(cross(right, forward));
+  const f = forward, s = right, u = up;
+  const view = new Float32Array([
+    s[0], u[0], -f[0], 0,
+    s[1], u[1], -f[1], 0,
+    s[2], u[2], -f[2], 0,
+    -dot(s, eye), -dot(u, eye), dot(f, eye), 1,
+  ]);
+  return { view, right: s, up: u, forward: f };
+}
+function lerp(a, b, t) { return a + (b - a) * t; }
+function lerp3(a, b, t) { return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]; }
+
+const PRE = {
+  dawn: { sun: [-0.92, 0.28, 0.18], sunC: [1, 0.62, 0.38], inten: 1.25, ambZ: [0.32, 0.42, 0.66], ambH: [0.95, 0.55, 0.38], fog: [0.86, 0.58, 0.46], dens: 0.010, exp: 1.05, night: 0.18, lamp: 1.15 },
+  day: { sun: [0.42, 0.84, 0.28], sunC: [1, 0.96, 0.88], inten: 1.45, ambZ: [0.31, 0.52, 0.86], ambH: [0.70, 0.82, 0.90], fog: [0.64, 0.78, 0.86], dens: 0.0038, exp: 1.0, night: 0.0, lamp: 0.55 },
+  dusk: { sun: [0.72, 0.38, -0.22], sunC: [1, 0.55, 0.32], inten: 1.35, ambZ: [0.22, 0.24, 0.42], ambH: [0.92, 0.52, 0.38], fog: [0.72, 0.48, 0.42], dens: 0.0052, exp: 1.05, night: 0.15, lamp: 1.35 },
+  night: { sun: [-0.25, 0.72, 0.22], sunC: [0.62, 0.72, 1], inten: 0.34, ambZ: [0.02, 0.03, 0.07], ambH: [0.06, 0.08, 0.14], fog: [0.04, 0.05, 0.09], dens: 0.012, exp: 1.28, night: 1, lamp: 2.5 },
+};
+let timeKey = "dusk";
+let fromP = PRE.dusk, toP = PRE.dusk, blendT = 1, autoTime = false, autoAcc = 0;
+let blending = false;
+let blendStamp = 0;
+function curP() {
+  if (blending) {
+    blendT = Math.min(1, (performance.now() - blendStamp) / 900);
+    if (blendT >= 1) blending = false;
+  }
+  const t = blendT * blendT * (3 - 2 * blendT);
+  const a = fromP, b = toP;
+  return {
+    sun: normalize(lerp3(a.sun, b.sun, t)),
+    sunC: lerp3(a.sunC, b.sunC, t),
+    inten: lerp(a.inten, b.inten, t),
+    ambZ: lerp3(a.ambZ, b.ambZ, t),
+    ambH: lerp3(a.ambH, b.ambH, t),
+    fog: lerp3(a.fog, b.fog, t),
+    dens: lerp(a.dens, b.dens, t),
+    exp: lerp(a.exp, b.exp, t),
+    night: lerp(a.night, b.night, t),
+    lamp: lerp(a.lamp, b.lamp, t),
+  };
+}
+function gotoTime(k) {
+  fromP = curP(); toP = PRE[k]; blendT = 0; blending = true; blendStamp = performance.now(); timeKey = k;
+  document.querySelectorAll("[data-time]").forEach((b) => b.classList.toggle("on", b.dataset.time === k));
+}
+
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let mode = "orbit";
+let orbit = { theta: 0.62, phi: 0.48, radius: 132, target: [124, 42, 108] };
+let autoOrbit = !reduced;
+let eye = [0, 80, 0];
+let yaw = 0.4, pitch = -0.35;
+let vel = [0, 0, 0];
+let flySpeed = 36;
+let bloomOn = true;
+let shotMode = false;
+let grounded = false;
+const keys = new Set();
+let stick = { x: 0, y: 0, active: false };
+let lookTouch = null;
+const canvas = document.getElementById("c");
+
+function forwardFlat() { return [-Math.sin(yaw), 0, -Math.cos(yaw)]; }
+function forwardFly() {
+  const cp = Math.cos(pitch);
+  return [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
+}
+function rightVec() { return [Math.cos(yaw), 0, -Math.sin(yaw)]; }
+
+function enterFlyFromCamera() {
+  const f = normalize(sub(orbitTargetEye().target, orbitTargetEye().eye));
+  yaw = Math.atan2(-f[0], -f[2]);
+  pitch = Math.asin(Math.max(-1, Math.min(1, f[1])));
+  eye = orbitTargetEye().eye.slice();
+  mode = "fly";
+  vel = [0, 0, 0];
+  syncModeButtons();
+}
+function orbitTargetEye() {
+  const horiz = Math.cos(orbit.phi) * orbit.radius;
+  const elev = Math.sin(orbit.phi) * orbit.radius;
+  const e = [
+    orbit.target[0] + Math.sin(orbit.theta) * horiz,
+    orbit.target[1] + elev,
+    orbit.target[2] + Math.cos(orbit.theta) * horiz,
+  ];
+  return { eye: e, target: orbit.target };
+}
+function setMode(m) {
+  if (m === "fly") {
+    if (mode === "orbit") enterFlyFromCamera();
+    else mode = "fly";
+  } else if (m === "walk") {
+    if (mode === "orbit") {
+      eye = [spawn.x, spawn.y, spawn.z];
+      yaw = spawn.yaw; pitch = 0;
+    } else {
+      const gy = groundY(eye[0] | 0, eye[2] | 0);
+      const water = get(eye[0] | 0, gy + 1, eye[2] | 0) === WATER;
+      if (!water && gy > 0 && eye[1] < gy + 40) eye[1] = gy + 1.05;
+      else { eye = [spawn.x, spawn.y, spawn.z]; yaw = spawn.yaw; }
+      pitch = Math.max(-0.4, Math.min(0.4, pitch));
+    }
+    vel = [0, 0, 0];
+    mode = "walk";
+  } else {
+    const f = mode === "orbit" ? forwardFly() : forwardFly();
+    orbit.target = add(eye, scale(mode === "walk" ? [f[0], 0, f[2]] : f, 24));
+    orbit.radius = 70;
+    mode = "orbit";
+  }
+  syncModeButtons();
+  const hint = document.getElementById("hint");
+  if (m === "orbit") hint.textContent = "Drag to swing the aerial view. Scroll closes in. Fly or walk when you want the streets.";
+  else if (m === "fly") hint.textContent = "WASD flies. Mouse looks. Space rises, Shift sinks. Shift is not sprint here — you are already quick.";
+  else hint.textContent = "WASD walks. Mouse looks. Space jumps, Shift hurries. Step up onto paths. Esc releases the mouse.";
+}
+function syncModeButtons() {
+  document.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
+  document.body.classList.toggle("look", mode !== "orbit");
+}
+
+function overlaps(px, py, pz) {
+  const r = 0.29;
+  const x0 = Math.floor(px - r), x1 = Math.floor(px + r);
+  const y0 = Math.floor(py + 0.05), y1 = Math.floor(py + 1.68);
+  const z0 = Math.floor(pz - r), z1 = Math.floor(pz + r);
+  for (let y = y0; y <= y1; y++)
+    for (let z = z0; z <= z1; z++)
+      for (let x = x0; x <= x1; x++)
+        if (isCube(get(x, y, z))) return true;
+  return false;
+}
+function moveWalk(dt) {
+  const fwd = forwardFlat();
+  const right = rightVec();
+  let ix = (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0);
+  let iz = (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0) - (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0);
+  ix += stick.x; iz += stick.y;
+  const inWater = get(eye[0] | 0, (eye[1] + 0.3) | 0, eye[2] | 0) === WATER || get(eye[0] | 0, (eye[1] + 1.2) | 0, eye[2] | 0) === WATER;
+  const sprint = keys.has("ShiftLeft") || keys.has("ShiftRight");
+  const speed = (inWater ? 3.1 : sprint ? 8.4 : 5.1);
+  const wish = [fwd[0] * iz + right[0] * ix, 0, fwd[2] * iz + right[2] * ix];
+  const wl = Math.hypot(wish[0], wish[2]);
+  if (wl > 0) { wish[0] /= wl; wish[2] /= wl; }
+  const accel = inWater ? 8 : 40;
+  vel[0] = lerp(vel[0], wish[0] * speed, 1 - Math.exp(-accel * dt));
+  vel[2] = lerp(vel[2], wish[2] * speed, 1 - Math.exp(-accel * dt));
+  if (inWater) {
+    vel[1] -= 6 * dt;
+    vel[1] *= Math.exp(-1.8 * dt);
+    if (keys.has("Space")) vel[1] += 14 * dt;
+    if (sprint) vel[1] -= 10 * dt;
+  } else {
+    vel[1] -= 30 * dt;
+    if (grounded && keys.has("Space")) { vel[1] = 8.6; grounded = false; }
+  }
+  const steps = Math.max(1, Math.ceil(Math.max(Math.abs(vel[0]), Math.abs(vel[1]), Math.abs(vel[2])) * dt / 0.3));
+  const sdt = dt / steps;
+  grounded = false;
+  for (let s = 0; s < steps; s++) {
+    const tryAxis = (axis) => {
+      const delta = vel[axis] * sdt;
+      const n = eye.slice();
+      n[axis] += delta;
+      if (!overlaps(n[0], n[1], n[2])) { eye[axis] = n[axis]; return true; }
+      if (axis !== 1 && !inWater) {
+        const up = eye.slice();
+        up[axis] += delta;
+        up[1] += 1.02;
+        if (!overlaps(up[0], up[1], up[2]) && overlaps(eye[0], eye[1] - 0.2, eye[2])) {
+          eye[0] = up[0]; eye[1] = up[1]; eye[2] = up[2];
+          return true;
+        }
+      }
+      if (axis === 1 && delta < 0) grounded = true;
+      vel[axis] = 0;
+      return false;
+    };
+    tryAxis(0); tryAxis(2); tryAxis(1);
+  }
+  eye[0] = Math.max(2, Math.min(DIMX - 3, eye[0]));
+  eye[2] = Math.max(2, Math.min(DIMZ - 3, eye[2]));
+  eye[1] = Math.max(2, Math.min(DIMY - 3, eye[1]));
+}
+function moveFly(dt) {
+  const f = forwardFly();
+  const r = rightVec();
+  let ix = (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0);
+  let iz = (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0) - (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0);
+  ix += stick.x;
+  iz += stick.y;
+  let iy = (keys.has("Space") ? 1 : 0) - ((keys.has("ShiftLeft") || keys.has("ShiftRight")) ? 1 : 0);
+  const wish = normalize([
+    f[0] * iz + r[0] * ix,
+    f[1] * iz + iy,
+    f[2] * iz + r[2] * ix,
+  ]);
+  const moving = Math.abs(ix) + Math.abs(iz) + Math.abs(iy) > 0.05;
+  const target = moving ? scale(wish, flySpeed) : [0, 0, 0];
+  vel[0] = lerp(vel[0], target[0], 1 - Math.exp(-4 * dt));
+  vel[1] = lerp(vel[1], target[1], 1 - Math.exp(-4 * dt));
+  vel[2] = lerp(vel[2], target[2], 1 - Math.exp(-4 * dt));
+  eye[0] += vel[0] * dt; eye[1] += vel[1] * dt; eye[2] += vel[2] * dt;
+  eye[0] = Math.max(1, Math.min(DIMX - 2, eye[0]));
+  eye[1] = Math.max(2, Math.min(140, eye[1]));
+  eye[2] = Math.max(1, Math.min(DIMZ - 2, eye[2]));
+}
+
+const birds = Array.from({ length: 16 }, (_, i) => ({
+  cx: 90 + (i % 4) * 28,
+  cz: 70 + ((i / 4) | 0) * 32,
+  rad: 10 + (i % 5) * 3,
+  y: 52 + (i % 4) * 2,
+  ang: i,
+  sp: 0.35 + (i % 5) * 0.05,
+}));
+const motes = [];
+function initMotes() {
+  for (let i = 0; i < 48; i++) motes.push(spawnMote(i < 28 ? "volcano" : "chimney", true));
+}
+function spawnMote(kind, randLife) {
+  let src = smokes.find((s) => s.kind === (kind === "volcano" ? "volcano" : "chimney")) || smokes[0] || { x: VOLC.x, y: 60, z: VOLC.z, kind: "volcano" };
+  if (kind !== "volcano") {
+    const list = smokes.filter((s) => s.kind !== "volcano");
+    if (list.length) src = list[(rnd() * list.length) | 0];
+  } else {
+    const list = smokes.filter((s) => s.kind === "volcano");
+    if (list.length) src = list[(rnd() * list.length) | 0];
+  }
+  return {
+    x: src.x + (rnd() - 0.5) * 2,
+    y: src.y + rnd(),
+    z: src.z + (rnd() - 0.5) * 2,
+    life: randLife ? rnd() * 4 : 0,
+    max: kind === "volcano" ? 5 + rnd() * 3 : 3 + rnd() * 2,
+    kind,
+    seed: rnd() * 10,
+    size: kind === "volcano" ? 1.6 + rnd() * 2.2 : 0.45 + rnd() * 0.4,
+  };
+}
+function updateMotes(dt) {
+  for (const p of motes) {
+    p.life += dt;
+    p.y += dt * (p.kind === "volcano" ? 2.4 : 1.3);
+    p.x += Math.sin(p.life * 0.8 + p.seed) * dt * 0.8;
+    p.z += Math.cos(p.life * 0.6 + p.seed) * dt * 0.6;
+    if (p.life > p.max) Object.assign(p, spawnMote(p.kind, false));
+  }
+}
+
+let frameUB, lightUB, bindScene, bindSky, bindShadow, bindExtract, bindBlurA, bindBlurB, bindPresent;
+let pipeTerrain, pipePlant, pipeWater, pipeShadow, pipeSky, pipeSmoke, pipeExtract, pipeBlurH, pipeBlurV, pipePresent;
+let colorTex, msaaTex, depthTex, shadowDepth, bloomA, bloomB, birdBuf, smokeBuf;
+let viewW = 1, viewH = 1;
+const frameData = new Float32Array(76);
+const lightData = new Float32Array(64 * 4);
+
+function writeFrame(p, viewProj, lightVP, cam, right, up, forward, tanHalf, aspect) {
+  frameData.set(viewProj, 0);
+  frameData.set(lightVP, 16);
+  frameData.set([cam[0], cam[1], cam[2], sceneFormat === "rgba16float" ? 1 : 0], 32);
+  frameData.set([right[0], right[1], right[2], 0], 36);
+  frameData.set([up[0], up[1], up[2], 0], 40);
+  frameData.set([forward[0], forward[1], forward[2], 0], 44);
+  frameData.set([p.sun[0], p.sun[1], p.sun[2], 0], 48);
+  frameData.set([p.sunC[0], p.sunC[1], p.sunC[2], p.inten], 52);
+  frameData.set([p.ambZ[0], p.ambZ[1], p.ambZ[2], 1], 56);
+  frameData.set([p.ambH[0], p.ambH[1], p.ambH[2], 1], 60);
+  frameData.set([p.fog[0], p.fog[1], p.fog[2], p.dens], 64);
+  const vignette = shotMode ? 0.72 : 0.42;
+  frameData.set([performance.now() / 1000, p.exp, p.lamp, vignette], 68);
+  frameData.set([bloomOn ? 1 : 0, p.night, tanHalf, aspect], 72);
+}
+function writeLights(time) {
+  lightData.fill(0);
+  for (let i = 0; i < lights.length && i < 32; i++) {
+    const L = lights[i];
+    const flick = L.pri >= 8 ? 0.9 + 0.1 * Math.sin(time * 2 + i) : 0.82 + 0.18 * Math.sin(time * 9 + i * 1.7);
+    lightData[i * 8 + 0] = L.x;
+    lightData[i * 8 + 1] = L.y;
+    lightData[i * 8 + 2] = L.z;
+    lightData[i * 8 + 3] = L.range;
+    lightData[i * 8 + 4] = L.rgb[0];
+    lightData[i * 8 + 5] = L.rgb[1];
+    lightData[i * 8 + 6] = L.rgb[2];
+    lightData[i * 8 + 7] = L.intensity * flick;
+  }
+}
+
+function destroyTex() {
+  for (const t of [colorTex, msaaTex, depthTex, bloomA, bloomB]) t?.destroy?.();
+  colorTex = msaaTex = depthTex = bloomA = bloomB = null;
+}
+function ensureTargets(device, format) {
+  const w = canvas.width, h = canvas.height;
+  if (colorTex && viewW === w && viewH === h) return;
+  viewW = w; viewH = h;
+  destroyTex();
+  const sampleCount = 4;
+  msaaTex = device.createTexture({ size: [w, h], sampleCount, format: sceneFormat, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+  colorTex = device.createTexture({ size: [w, h], format: sceneFormat, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
+  depthTex = device.createTexture({ size: [w, h], sampleCount, format: "depth24plus", usage: GPUTextureUsage.RENDER_ATTACHMENT });
+  const bw = Math.max(2, w >> 2), bh = Math.max(2, h >> 2);
+  bloomA = device.createTexture({ size: [bw, bh], format: sceneFormat, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+  bloomB = device.createTexture({ size: [bw, bh], format: sceneFormat, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+  const lin = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
+  const srcOnly = (tex) => device.createBindGroup({ layout: gpu.layoutSrc, entries: [
+    { binding: 0, resource: tex.createView() }, { binding: 1, resource: lin },
+  ]});
+  bindExtract = srcOnly(colorTex);
+  bindBlurA = srcOnly(bloomA);
+  bindBlurB = srcOnly(bloomB);
+  bindPresent = device.createBindGroup({ layout: gpu.layout3, entries: [
+    { binding: 0, resource: colorTex.createView() }, { binding: 1, resource: lin },
+    { binding: 2, resource: bloomA.createView() }, { binding: 3, resource: lin },
+  ]});
+}
+
+const gpuLog = [];
+async function initGPU() {
+  if (!navigator.gpu) throw new Error("no-adapter");
+  let adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+  if (!adapter) adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) adapter = await navigator.gpu.requestAdapter({ powerPreference: "low-power" });
+  if (!adapter) throw new Error("no-adapter");
+  const feats = [...adapter.features];
+  const req = [];
+  const q = new URLSearchParams(location.search);
+  if (q.get("ldr") === "1") sceneFormat = "rgba8unorm";
+  else if (adapter.features.has("float16-renderable") && adapter.features.has("float16-filterable")) {
+    req.push("float16-renderable", "float16-filterable");
+    if (adapter.features.has("float16-blendable")) req.push("float16-blendable");
+    sceneFormat = "rgba16float";
+  }
+  const device = await adapter.requestDevice({ requiredFeatures: req });
+  device.addEventListener?.("uncapturederror", (e) => {
+    const msg = String(e.error?.message || e.error || e);
+    gpuLog.push(msg);
+    if (gpuLog.length < 4) console.error(msg);
+  });
+  device.lost.then((info) => { gpuLog.push("LOST " + info.reason + " f" + frameSerial + " " + info.message); window.__gpuLog = gpuLog; });
+  window.__gpuLog = gpuLog;
+  window.__gpuFeats = feats;
+  const context = canvas.getContext("webgpu");
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  context.configure({ device, format, alphaMode: "opaque" });
+  const module = device.createShaderModule({ code: WGSL });
+  const info = await module.getCompilationInfo();
+  const errs = info.messages.filter((m) => m.type === "error");
+  if (errs.length) throw new Error(errs.map((m) => m.message).join("\n"));
+  const vbuf = { arrayStride: 48, attributes: [
+    { shaderLocation: 0, offset: 0, format: "float32x3" },
+    { shaderLocation: 1, offset: 12, format: "float32x3" },
+    { shaderLocation: 2, offset: 24, format: "float32x4" },
+    { shaderLocation: 3, offset: 40, format: "float32x2" },
+  ]};
+  frameUB = device.createBuffer({ size: 76 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  lightUB = device.createBuffer({ size: lightData.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  shadowDepth = device.createTexture({
+    size: [SHADOW, SHADOW], format: "depth32float",
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const cmp = device.createSampler({ compare: "less-equal", magFilter: "nearest", minFilter: "nearest" });
+  const layout0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } }] });
+  const layout1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } }] });
+  const layout2 = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } },
+    { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "comparison" } },
+  ]});
+  const layout3 = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+    { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
+    { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+    { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
+  ]});
+  const layoutSrc = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+    { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
+  ]});
+  const emptyLayout = device.createBindGroupLayout({ entries: [] });
+  const sceneLayout = device.createPipelineLayout({ bindGroupLayouts: [layout0, layout1, layout2] });
+  const skyLayout = device.createPipelineLayout({ bindGroupLayouts: [layout0] });
+  const blurLayout = device.createPipelineLayout({ bindGroupLayouts: [layout0, emptyLayout, emptyLayout, layoutSrc] });
+  const postLayout = device.createPipelineLayout({ bindGroupLayouts: [layout0, emptyLayout, emptyLayout, layout3] });
+  bindSky = device.createBindGroup({ layout: layout0, entries: [{ binding: 0, resource: { buffer: frameUB } }] });
+  bindShadow = bindSky;
+  const sceneBG0 = bindSky;
+  const sceneBG1 = device.createBindGroup({ layout: layout1, entries: [{ binding: 0, resource: { buffer: lightUB } }] });
+  const sceneBG2 = device.createBindGroup({ layout: layout2, entries: [
+    { binding: 0, resource: shadowDepth.createView() },
+    { binding: 1, resource: cmp },
+  ]});
+  bindScene = [sceneBG0, sceneBG1, sceneBG2];
+  const emptyBG = device.createBindGroup({ layout: emptyLayout, entries: [] });
+  gpu = { device, context, format, emptyBG, layoutSrc, layout3 };
+  const depthOn = { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" };
+  const targetsHDR = [{ format: sceneFormat }];
+  pipeTerrain = device.createRenderPipeline({
+    layout: sceneLayout,
+    vertex: { module, entryPoint: "vsTerrain", buffers: [vbuf] },
+    fragment: { module, entryPoint: "fsTerrain", targets: targetsHDR },
+    primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
+    depthStencil: depthOn, multisample: { count: 4 },
+  });
+  pipePlant = device.createRenderPipeline({
+    layout: sceneLayout,
+    vertex: { module, entryPoint: "vsTerrain", buffers: [vbuf] },
+    fragment: { module, entryPoint: "fsTerrain", targets: targetsHDR },
+    primitive: { topology: "triangle-list", cullMode: "none", frontFace: "ccw" },
+    depthStencil: depthOn, multisample: { count: 4 },
+  });
+  pipeWater = device.createRenderPipeline({
+    layout: sceneLayout,
+    vertex: { module, entryPoint: "vsWater", buffers: [vbuf] },
+    fragment: { module, entryPoint: "fsWater", targets: [{
+      format: sceneFormat,
+      blend: { color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } },
+    }] },
+    primitive: { topology: "triangle-list", cullMode: "none" },
+    depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
+    multisample: { count: 4 },
+  });
+  pipeSmoke = device.createRenderPipeline({
+    layout: sceneLayout,
+    vertex: { module, entryPoint: "vsTerrain", buffers: [vbuf] },
+    fragment: { module, entryPoint: "fsSmoke", targets: [{
+      format: sceneFormat,
+      blend: { color: { srcFactor: "src-alpha", dstFactor: "one" }, alpha: { srcFactor: "one", dstFactor: "one" } },
+    }] },
+    primitive: { topology: "triangle-list", cullMode: "none" },
+    depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "less" },
+    multisample: { count: 4 },
+  });
+  pipeShadow = device.createRenderPipeline({
+    layout: skyLayout,
+    vertex: { module, entryPoint: "vsShadow", buffers: [vbuf] },
+    primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
+    depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less", depthBias: 2, depthBiasSlopeScale: 2 },
+  });
+  pipeSky = device.createRenderPipeline({
+    layout: skyLayout,
+    vertex: { module, entryPoint: "vsSky" },
+    fragment: { module, entryPoint: "fsSky", targets: targetsHDR },
+    primitive: { topology: "triangle-list" },
+    depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "always" },
+    multisample: { count: 4 },
+  });
+  const postPrim = { topology: "triangle-list" };
+  pipeExtract = device.createRenderPipeline({
+    layout: blurLayout, vertex: { module, entryPoint: "vsFull" },
+    fragment: { module, entryPoint: "fsExtract", targets: [{ format: sceneFormat }] }, primitive: postPrim,
+  });
+  pipeBlurH = device.createRenderPipeline({
+    layout: blurLayout, vertex: { module, entryPoint: "vsFull" },
+    fragment: { module, entryPoint: "fsBlurH", targets: [{ format: sceneFormat }] }, primitive: postPrim,
+  });
+  pipeBlurV = device.createRenderPipeline({
+    layout: blurLayout, vertex: { module, entryPoint: "vsFull" },
+    fragment: { module, entryPoint: "fsBlurV", targets: [{ format: sceneFormat }] }, primitive: postPrim,
+  });
+  pipePresent = device.createRenderPipeline({
+    layout: postLayout, vertex: { module, entryPoint: "vsFull" },
+    fragment: { module, entryPoint: "fsPresent", targets: [{ format }] }, primitive: postPrim,
+  });
+  birdBuf = device.createBuffer({ size: 16 * 8 * 48, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+  smokeBuf = device.createBuffer({ size: 64 * 6 * 48, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+}
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const w = Math.max(1, canvas.clientWidth | 0);
+  const h = Math.max(1, canvas.clientHeight | 0);
+  const W = Math.max(1, Math.floor(w * dpr));
+  const H = Math.max(1, Math.floor(h * dpr));
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+}
+
+function drawIndexed(pass, mesh, pipe) {
+  if (!mesh || !mesh.count) return;
+  pass.setPipeline(pipe);
+  pass.setVertexBuffer(0, mesh.vb);
+  pass.setIndexBuffer(mesh.ib, "uint32");
+  pass.drawIndexed(mesh.count);
+}
+
+let birdCount = 0, smokeCount = 0;
+function updateDynamics(device, dt, camRight, camUp) {
+  const t = performance.now() / 1000;
+  const fv = new Float32Array(16 * 6 * 12);
+  let n = 0;
+  const pushB = (p, col) => {
+    const o = n * 12;
+    fv[o] = p[0]; fv[o+1] = p[1]; fv[o+2] = p[2];
+    fv[o+3] = 0; fv[o+4] = 1; fv[o+5] = 0;
+    fv[o+6] = col[0]; fv[o+7] = col[1]; fv[o+8] = col[2]; fv[o+9] = 0;
+    fv[o+10] = 1; fv[o+11] = 0;
+    n++;
+  };
+  for (const b of birds) {
+    b.ang += dt * b.sp * (reduced ? 0 : 1);
+    const x = b.cx + Math.cos(b.ang) * b.rad;
+    const z = b.cz + Math.sin(b.ang) * b.rad * 0.8;
+    const y = b.y + Math.sin(t * 1.4 + b.ang) * 0.6;
+    const fwd = [-Math.sin(b.ang), 0, Math.cos(b.ang)];
+    const side = [fwd[2], 0, -fwd[0]];
+    const flap = Math.sin(t * 8 + b.ang) * 0.7;
+    const pos = [x, y, z];
+    const nose = add(pos, scale(fwd, 1.15));
+    const wl = add(add(pos, scale(side, 1.7)), [0, flap, 0]);
+    const wr = add(add(pos, scale(side, -1.7)), [0, flap, 0]);
+    const col = [0.08, 0.07, 0.09];
+    pushB(nose, col); pushB(wl, col); pushB(pos, col);
+    pushB(nose, col); pushB(pos, col); pushB(wr, col);
+  }
+  birdCount = n;
+  device.queue.writeBuffer(birdBuf, 0, fv.subarray(0, n * 12));
+
+  const sv = new Float32Array(motes.length * 6 * 12);
+  let sn = 0;
+  const pushS = (p, col, alpha, fade) => {
+    const o = sn * 12;
+    sv[o] = p[0]; sv[o+1] = p[1]; sv[o+2] = p[2];
+    sv[o+6] = col[0]; sv[o+7] = col[1]; sv[o+8] = col[2]; sv[o+9] = alpha;
+    sv[o+10] = fade;
+    sn++;
+  };
+  for (const p of motes) {
+    const fade = Math.sin(Math.min(1, p.life / p.max) * Math.PI);
+    const s = p.size * (0.6 + p.life / p.max);
+    const r = scale(camRight, s), u = scale(camUp, s);
+    const c = p.kind === "volcano" ? [0.35, 0.28, 0.26] : [0.55, 0.5, 0.46];
+    const a = (p.kind === "volcano" ? 0.18 : 0.22) * fade;
+    const center = [p.x, p.y, p.z];
+    const p0 = sub(sub(center, r), u);
+    const p1 = add(sub(center, u), r);
+    const p2 = add(add(center, u), r);
+    const p3 = sub(add(center, u), r);
+    pushS(p0, c, a, 1); pushS(p1, c, a, 1); pushS(p2, c, a, 1);
+    pushS(p0, c, a, 1); pushS(p2, c, a, 1); pushS(p3, c, a, 1);
+  }
+  smokeCount = sn;
+  device.queue.writeBuffer(smokeBuf, 0, sv.subarray(0, sn * 12));
+}
+
+function placeName(x, z) {
+  const vd = Math.hypot(x - VOLC.x, z - VOLC.z);
+  if (vd < 42) return "Cinderreach, the burning crown";
+  if (Math.hypot(x - 104, z - 80) < 42) return "Highcairn, seat of the vale";
+  if (x > 145 && x < 220 && z > 120 && z < 200) return "Millbridge village";
+  if (z < 48 && x < 180) return "Whitecrown ridges";
+  if (x < 60 && z > 80 && z < 150) return "Harrowwood ruins";
+  if (x < 120 && z > 160) return "The barley leas";
+  if (z > 210) return "The south marsh";
+  return "The roads between";
+}
+
+let frameSerial = 0;
+let holdFrames = false;
+let frameBusy = false;
+let last = performance.now();
+let fpsAcc = 0, fpsN = 0;
+function frame(now) {
+  frameSerial++;
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (!gpu) { requestAnimationFrame(frame); return; }
+  const drawMode = new URLSearchParams(location.search).get("draw") || "full";
+  if (drawMode === "bare" || drawMode === "off") {
+    if (!holdFrames && !frameBusy) {
+    frameBusy = true;
+    const { device, context } = gpu;
+    try {
+      resize();
+      if (drawMode === "off") {
+        const tex = device.createTexture({ size: [64, 64], format: "rgba8unorm", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+        const encoder = device.createCommandEncoder();
+        const pp = encoder.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: "clear", storeOp: "store", clearValue: { r: 0.1, g: 0.8, b: 0.2, a: 1 } }] });
+        pp.end();
+        const bpr = 256;
+        const buf = device.createBuffer({ size: bpr * 64, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        encoder.copyTextureToBuffer({ texture: tex }, { buffer: buf, bytesPerRow: bpr, rowsPerImage: 64 }, { width: 64, height: 64 });
+        device.queue.submit([encoder.finish()]);
+        buf.mapAsync(GPUMapMode.READ).then(() => {
+          const s = new Uint8Array(buf.getMappedRange());
+          gpuLog.push("off-px " + s[0] + "," + s[1] + "," + s[2] + "," + s[3]);
+          buf.unmap();
+        }).catch((e) => gpuLog.push("off-map " + e.message));
+      } else {
+        const canvasView = context.getCurrentTexture().createView();
+        const encoder = device.createCommandEncoder();
+        const pp = encoder.beginRenderPass({ colorAttachments: [{ view: canvasView, loadOp: "clear", storeOp: "store", clearValue: { r: 0.1, g: 0.7, b: 0.3, a: 1 } }] });
+        pp.end();
+        device.queue.submit([encoder.finish()]);
+        gpuLog.push("bare-submit " + canvas.width + "x" + canvas.height);
+      }
+    } catch (e) {
+      gpuLog.push("bare-throw " + (e && e.message));
+    }
+    frameBusy = false;
+    }
+    requestAnimationFrame(frame);
+    return;
+  }
+  if (autoTime) {
+    autoAcc += dt;
+    if (autoAcc > 24) {
+      autoAcc = 0;
+      const order = ["dawn", "day", "dusk", "night"];
+      gotoTime(order[(order.indexOf(timeKey) + 1) % 4]);
+    }
+  }
+  if (mode === "orbit") {
+    if (autoOrbit && !pointerDrag) orbit.theta += dt * 0.04;
+    const o = orbitTargetEye();
+    eye = o.eye;
+    const f = normalize(sub(o.target, o.eye));
+    yaw = Math.atan2(-f[0], -f[2]);
+    pitch = Math.asin(Math.max(-1, Math.min(1, f[1])));
+  } else if (mode === "fly") {
+    if ((keys.has("KeyW") || keys.has("KeyA") || keys.has("KeyS") || keys.has("KeyD")) && mode !== "fly") {}
+    moveFly(dt);
+  } else moveWalk(dt);
+  document.getElementById("loc").textContent = (mode === "orbit" && orbit.radius > 100)
+    ? "The aerial approach"
+    : placeName(mode === "orbit" ? orbit.target[0] : eye[0], mode === "orbit" ? orbit.target[2] : eye[2]);
+  if (holdFrames || frameBusy) { requestAnimationFrame(frame); return; }
+  frameBusy = true;
+  const { device, context } = gpu;
+  resize();
+  ensureTargets(device, gpu.format);
+  const p = curP();
+  const aspect = canvas.width / canvas.height;
+  const fov = (shotMode ? 50 : 66) * Math.PI / 180;
+  const proj = perspective(fov, aspect, 0.12, 900);
+  let lookAt = mode === "orbit" ? orbit.target : add(eye, forwardFly());
+  if (mode !== "orbit") lookAt = add(eye, forwardFly());
+  const b = basisView(eye, normalize(sub(lookAt, eye)));
+  const viewProj = mul(proj, b.view);
+  const center = [128, 40, 128];
+  const dist = 240;
+  const sunEye = [center[0] + p.sun[0] * dist, center[1] + p.sun[1] * dist, center[2] + p.sun[2] * dist];
+  const lb = basisView(sunEye, normalize(sub(center, sunEye)));
+  const lightProj = ortho(-230, 230, -230, 230, 10, 560);
+  const lightVP = mul(lightProj, lb.view);
+  writeFrame(p, viewProj, lightVP, eye, b.right, b.up, b.forward, Math.tan(fov / 2), aspect);
+  writeLights(now / 1000);
+  device.queue.writeBuffer(frameUB, 0, frameData);
+  device.queue.writeBuffer(lightUB, 0, lightData);
+  window.__frameSerial = frameSerial;
+  updateMotes(dt);
+  updateDynamics(device, dt, b.right, b.up);
+  const encoder = device.createCommandEncoder();
+  if (drawMode === "red") {
+    const canvasView = context.getCurrentTexture().createView();
+    const pp = encoder.beginRenderPass({ colorAttachments: [{ view: canvasView, loadOp: "clear", storeOp: "store", clearValue: { r: 0.85, g: 0.25, b: 0.12, a: 1 } }] });
+    pp.end();
+    device.queue.submit([encoder.finish()]);
+    frameBusy = false;
+    requestAnimationFrame(frame);
+    return;
+  }
+  if (drawMode === "full" || drawMode === "terrain") {
+    const sp = encoder.beginRenderPass({
+      colorAttachments: [],
+      depthStencilAttachment: { view: shadowDepth.createView(), depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "store" },
+    });
+    sp.setPipeline(pipeShadow);
+    sp.setBindGroup(0, bindShadow);
+    for (const ch of chunks) {
+      sp.setVertexBuffer(0, ch.gpu.vb);
+      sp.setIndexBuffer(ch.gpu.ib, "uint32");
+      sp.drawIndexed(ch.gpu.count);
+    }
+    sp.end();
+  }
+  const rp = encoder.beginRenderPass({
+    colorAttachments: [{
+      view: msaaTex.createView(),
+      resolveTarget: colorTex.createView(),
+      clearValue: { r: p.ambH[0], g: p.ambH[1], b: p.ambH[2], a: 1 },
+      loadOp: "clear", storeOp: "discard",
+    }],
+    depthStencilAttachment: { view: depthTex.createView(), depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" },
+  });
+  rp.setPipeline(pipeSky);
+  rp.setBindGroup(0, bindSky);
+  rp.draw(3);
+  if (drawMode !== "sky") {
+    rp.setPipeline(pipeTerrain);
+    rp.setBindGroup(0, bindScene[0]); rp.setBindGroup(1, bindScene[1]); rp.setBindGroup(2, bindScene[2]);
+    for (const ch of chunks) {
+      rp.setVertexBuffer(0, ch.gpu.vb);
+      rp.setIndexBuffer(ch.gpu.ib, "uint32");
+      rp.drawIndexed(ch.gpu.count);
+    }
+    if (drawMode === "full") {
+      if (plantBuf) {
+        rp.setPipeline(pipePlant);
+        rp.setVertexBuffer(0, plantBuf.vb);
+        rp.setIndexBuffer(plantBuf.ib, "uint32");
+        rp.drawIndexed(plantBuf.count);
+      }
+      if (birdCount) {
+        rp.setPipeline(pipePlant);
+        rp.setVertexBuffer(0, birdBuf);
+        rp.draw(birdCount);
+      }
+      if (waterBuf) {
+        rp.setPipeline(pipeWater);
+        rp.setVertexBuffer(0, waterBuf.vb);
+        rp.setIndexBuffer(waterBuf.ib, "uint32");
+        rp.drawIndexed(waterBuf.count);
+      }
+      if (smokeCount) {
+        rp.setPipeline(pipeSmoke);
+        rp.setVertexBuffer(0, smokeBuf);
+        rp.draw(smokeCount);
+      }
+    }
+  }
+  rp.end();
+  if (drawMode !== "nobloom") {
+    const ep = encoder.beginRenderPass({ colorAttachments: [{ view: bloomA.createView(), loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+    ep.setPipeline(pipeExtract); ep.setBindGroup(0, bindSky); ep.setBindGroup(1, gpu.emptyBG); ep.setBindGroup(2, gpu.emptyBG); ep.setBindGroup(3, bindExtract); ep.draw(3); ep.end();
+    const bp1 = encoder.beginRenderPass({ colorAttachments: [{ view: bloomB.createView(), loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+    bp1.setPipeline(pipeBlurH); bp1.setBindGroup(0, bindSky); bp1.setBindGroup(1, gpu.emptyBG); bp1.setBindGroup(2, gpu.emptyBG); bp1.setBindGroup(3, bindBlurA); bp1.draw(3); bp1.end();
+    const bp2 = encoder.beginRenderPass({ colorAttachments: [{ view: bloomA.createView(), loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+    bp2.setPipeline(pipeBlurV); bp2.setBindGroup(0, bindSky); bp2.setBindGroup(1, gpu.emptyBG); bp2.setBindGroup(2, gpu.emptyBG); bp2.setBindGroup(3, bindBlurB); bp2.draw(3); bp2.end();
+  }
+  const canvasView = (!new URLSearchParams(location.search).has("nopresent")) ? context.getCurrentTexture().createView() : null;
+  if (canvasView) {
+    const pp = encoder.beginRenderPass({ colorAttachments: [{ view: canvasView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+    pp.setPipeline(pipePresent); pp.setBindGroup(0, bindSky); pp.setBindGroup(1, gpu.emptyBG); pp.setBindGroup(2, gpu.emptyBG); pp.setBindGroup(3, bindPresent); pp.draw(3); pp.end();
+  }
+  device.queue.submit([encoder.finish()]);
+  device.queue.onSubmittedWorkDone().then(() => { frameBusy = false; }).catch(() => { frameBusy = false; });
+  fpsAcc += dt; fpsN++;
+  if (fpsAcc > 0.4) {
+    document.getElementById("fps").textContent = Math.round(fpsN / fpsAcc) + " fps · " + (quadCount / 1000 | 0) + "k quads · " + houseCount + " houses";
+    fpsAcc = 0; fpsN = 0;
+  }
+  requestAnimationFrame(frame);
+}
+
+let pointerDrag = false;
+canvas.addEventListener("pointerdown", (e) => {
+  if (e.target !== canvas && e.button !== 0) return;
+  if (mode === "orbit") { pointerDrag = true; canvas.setPointerCapture(e.pointerId); autoOrbit = false; }
+  else canvas.requestPointerLock();
+});
+canvas.addEventListener("pointerup", () => { pointerDrag = false; });
+canvas.addEventListener("pointermove", (e) => {
+  if (mode === "orbit" && pointerDrag) {
+    orbit.theta -= e.movementX * 0.005;
+    orbit.phi = Math.max(0.18, Math.min(1.25, orbit.phi + e.movementY * 0.003));
+  }
+});
+document.addEventListener("mousemove", (e) => {
+  if (document.pointerLockElement !== canvas) return;
+  yaw -= e.movementX * 0.0022;
+  pitch -= e.movementY * 0.0022;
+  pitch = Math.max(-1.45, Math.min(1.45, pitch));
+});
+document.addEventListener("wheel", (e) => {
+  if (mode === "orbit") orbit.radius = Math.max(18, Math.min(280, orbit.radius * Math.exp(e.deltaY * 0.001)));
+  else flySpeed = Math.max(8, Math.min(90, flySpeed * Math.exp(-e.deltaY * 0.0008)));
+  e.preventDefault();
+}, { passive: false });
+document.addEventListener("keydown", (e) => {
+  if (e.repeat) return;
+  keys.add(e.code);
+  if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
+  if (mode === "orbit" && ["KeyW", "KeyA", "KeyS", "KeyD"].includes(e.code)) setMode("fly");
+  if (e.code === "KeyF") setMode("fly");
+  if (e.code === "KeyG") setMode("walk");
+  if (e.code === "KeyO") setMode("orbit");
+  if (e.code === "KeyC") toggleShot();
+  if (e.code === "KeyB") toggleBloom();
+  if (e.code === "Digit1") gotoTime("dawn");
+  if (e.code === "Digit2") gotoTime("day");
+  if (e.code === "Digit3") gotoTime("dusk");
+  if (e.code === "Digit4") gotoTime("night");
+});
+document.addEventListener("keyup", (e) => keys.delete(e.code));
+window.addEventListener("blur", () => keys.clear());
+document.addEventListener("visibilitychange", () => { if (document.hidden) keys.clear(); });
+
+function toggleShot() {
+  shotMode = !shotMode;
+  document.body.classList.toggle("shot", shotMode);
+  document.getElementById("shot").classList.toggle("on", shotMode);
+}
+function toggleBloom() {
+  bloomOn = !bloomOn;
+  document.getElementById("bloom").classList.toggle("on", bloomOn);
+}
+document.querySelectorAll("[data-time]").forEach((b) => b.addEventListener("click", () => { autoTime = false; document.getElementById("auto").classList.remove("on"); gotoTime(b.dataset.time); }));
+document.getElementById("auto").addEventListener("click", () => {
+  autoTime = !autoTime;
+  document.getElementById("auto").classList.toggle("on", autoTime);
+});
+document.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+document.getElementById("bloom").addEventListener("click", toggleBloom);
+document.getElementById("shot").addEventListener("click", toggleShot);
+canvas.addEventListener("click", () => { if (mode !== "orbit" && document.pointerLockElement !== canvas) canvas.requestPointerLock(); });
+
+const stickEl = document.getElementById("stick");
+const knob = document.getElementById("knob");
+stickEl.addEventListener("pointerdown", (e) => { stick.active = true; stickEl.setPointerCapture(e.pointerId); });
+stickEl.addEventListener("pointermove", (e) => {
+  if (!stick.active) return;
+  const r = stickEl.getBoundingClientRect();
+  let x = (e.clientX - r.left - r.width / 2) / (r.width / 2);
+  let y = (e.clientY - r.top - r.height / 2) / (r.height / 2);
+  const l = Math.hypot(x, y) || 1;
+  if (l > 1) { x /= l; y /= l; }
+  stick.x = x; stick.y = -y;
+  knob.style.transform = "translate(" + (x * 36) + "px," + (y * 36) + "px)";
+});
+function stickEnd() { stick.active = false; stick.x = 0; stick.y = 0; knob.style.transform = ""; }
+stickEl.addEventListener("pointerup", stickEnd);
+stickEl.addEventListener("pointercancel", stickEnd);
+const lookpad = document.getElementById("lookpad");
+lookpad.addEventListener("pointerdown", (e) => { lookTouch = { id: e.pointerId, x: e.clientX, y: e.clientY }; if (mode === "orbit") setMode("fly"); });
+lookpad.addEventListener("pointermove", (e) => {
+  if (!lookTouch || e.pointerId !== lookTouch.id) return;
+  const dx = e.clientX - lookTouch.x, dy = e.clientY - lookTouch.y;
+  lookTouch.x = e.clientX; lookTouch.y = e.clientY;
+  yaw -= dx * 0.005; pitch -= dy * 0.004;
+  pitch = Math.max(-1.45, Math.min(1.45, pitch));
+});
+lookpad.addEventListener("pointerup", () => { lookTouch = null; });
+document.getElementById("btn-jump").addEventListener("pointerdown", (e) => { e.preventDefault(); keys.add("Space"); });
+document.getElementById("btn-jump").addEventListener("pointerup", () => keys.delete("Space"));
+document.getElementById("btn-drop").addEventListener("pointerdown", (e) => { e.preventDefault(); keys.add("ShiftLeft"); });
+document.getElementById("btn-drop").addEventListener("pointerup", () => keys.delete("ShiftLeft"));
+
+window.__realm = {
+  get ready() { return !!gpu && chunks.length > 0; },
+  setTime: gotoTime,
+  setMode,
+  setBloom(v) { bloomOn = !!v; document.getElementById("bloom").classList.toggle("on", bloomOn); },
+  shot(v) { shotMode = !!v; document.body.classList.toggle("shot", shotMode); },
+  camera() { return { x: eye[0], y: eye[1], z: eye[2], yaw, pitch, mode }; },
+  teleport(x, y, z, yw, pi) {
+    mode = "fly"; eye = [x, y, z]; yaw = yw ?? yaw; pitch = pi ?? pitch; vel = [0, 0, 0]; syncModeButtons();
+  },
+  lookDown() {
+    mode = "orbit"; autoOrbit = false; orbit.theta = 0.15; orbit.phi = 1.2; orbit.radius = 230; orbit.target = [140, 10, 140]; syncModeButtons();
+  },
+  frameOrbit(theta, phi, radius, target) {
+    mode = "orbit"; autoOrbit = false;
+    orbit.theta = theta; orbit.phi = phi; orbit.radius = radius;
+    if (target) orbit.target = target;
+    syncModeButtons();
+  },
+  stats() { return { quads: quadCount, chunks: chunks.length, houses: houseCount, reject, format: sceneFormat, log: gpuLog.slice(0, 6), feats: window.__gpuFeats || [] }; },
+  async probe() {
+    await new Promise((r) => requestAnimationFrame(r));
+    await new Promise((r) => requestAnimationFrame(r));
+    const draw = new URLSearchParams(location.search).get("draw") || "full";
+    if (draw === "red" || draw === "bare" || draw === "off") {
+      await new Promise((r) => setTimeout(r, 250));
+      return { draw, format: sceneFormat, log: gpuLog.slice(0, 12), canvas: [canvas.width, canvas.height], frames: frameSerial };
+    }
+    const dev = gpu.device;
+    const w = colorTex.width, h = colorTex.height;
+    const bpp = sceneFormat === "rgba16float" ? 8 : 4;
+    const bpr = Math.ceil((w * bpp) / 256) * 256;
+    const rows = 4;
+    const buf = dev.createBuffer({ size: bpr * rows, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = dev.createCommandEncoder();
+    enc.copyTextureToBuffer({ texture: colorTex }, { buffer: buf, bytesPerRow: bpr, rowsPerImage: rows }, { width: w, height: rows });
+    dev.queue.submit([enc.finish()]);
+    await buf.mapAsync(GPUMapMode.READ);
+    const src = new Uint8Array(buf.getMappedRange());
+    let r = 0, g = 0, b = 0, n = 0, nz = 0;
+    const decode = sceneFormat === "rgba16float"
+      ? (si) => {
+          const u = src[si] | (src[si + 1] << 8);
+          const s = (u & 0x8000) ? -1 : 1;
+          const e = (u >> 10) & 31;
+          const f = u & 1023;
+          if (!e) return s * Math.pow(2, -14) * (f / 1024);
+          if (e === 31) return s * 100;
+          return s * Math.pow(2, e - 15) * (1 + f / 1024);
+        }
+      : (si) => src[si] / 255;
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < w; x += 16) {
+        const si = y * bpr + x * bpp;
+        const rr = decode(si), gg = decode(si + (bpp === 8 ? 2 : 1)), bb = decode(si + (bpp === 8 ? 4 : 2));
+        r += rr; g += gg; b += bb; n++;
+        if (Math.abs(rr) + Math.abs(gg) + Math.abs(bb) > 0.02) nz++;
+      }
+    }
+    buf.unmap(); buf.destroy();
+    return {
+      format: sceneFormat, w, h,
+      avg: [+(r / n).toFixed(3), +(g / n).toFixed(3), +(b / n).toFixed(3)], nz, n,
+      log: gpuLog.slice(0, 8),
+      canvas: [canvas.width, canvas.height, canvas.clientWidth, canvas.clientHeight],
+    };
+  },
+  async grab() {
+    if (!colorTex || !gpu) return "";
+    holdFrames = true;
+    for (let i = 0; i < 80 && frameBusy; i++) await new Promise((r) => setTimeout(r, 40));
+    const dev = gpu.device;
+    const w = colorTex.width, h = colorTex.height;
+    const bpp = sceneFormat === "rgba16float" ? 8 : 4;
+    const dw = 480, dh = Math.max(1, Math.round(480 * h / w));
+    const c2 = document.createElement("canvas");
+    c2.width = dw; c2.height = dh;
+    const ctx = c2.getContext("2d");
+    const img = ctx.createImageData(dw, dh);
+    const f16b = (src, si) => {
+      const u = src[si] | (src[si + 1] << 8);
+      const e = (u >> 10) & 31, f = u & 1023;
+      let v = e === 0 ? 0 : e === 31 ? 1 : Math.pow(2, e - 15) * (1 + f / 1024);
+      if (u & 0x8000) v = -v;
+      return Math.max(0, Math.min(255, (v * 255) | 0));
+    };
+    const strip = 16;
+    try {
+      for (let y0 = 0; y0 < h; y0 += strip) {
+        const rows = Math.min(strip, h - y0);
+        const bpr = Math.ceil((w * bpp) / 256) * 256;
+        const buf = dev.createBuffer({ size: bpr * rows, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        const enc = dev.createCommandEncoder();
+        enc.copyTextureToBuffer(
+          { texture: colorTex, origin: { y: y0 } },
+          { buffer: buf, bytesPerRow: bpr, rowsPerImage: rows },
+          { width: w, height: rows },
+        );
+        dev.queue.submit([enc.finish()]);
+        await buf.mapAsync(GPUMapMode.READ);
+        const src = new Uint8Array(buf.getMappedRange());
+        const yA = Math.floor(y0 * dh / h);
+        const yB = Math.max(yA + 1, Math.floor((y0 + rows) * dh / h));
+        for (let y = yA; y < yB && y < dh; y++) {
+          let sy = Math.floor(y * h / dh) - y0;
+          if (sy < 0) sy = 0;
+          if (sy >= rows) sy = rows - 1;
+          for (let x = 0; x < dw; x++) {
+            const sx = Math.min(w - 1, (x * w / dw) | 0);
+            const si = sy * bpr + sx * bpp;
+            const di = (y * dw + x) * 4;
+            if (bpp === 8) {
+              img.data[di] = f16b(src, si);
+              img.data[di + 1] = f16b(src, si + 2);
+              img.data[di + 2] = f16b(src, si + 4);
+            } else {
+              img.data[di] = src[si];
+              img.data[di + 1] = src[si + 1];
+              img.data[di + 2] = src[si + 2];
+            }
+            img.data[di + 3] = 255;
+          }
+        }
+        buf.unmap();
+        buf.destroy();
+      }
+    } finally {
+      holdFrames = false;
+    }
+    ctx.putImageData(img, 0, 0);
+    return c2.toDataURL("image/jpeg", 0.82);
+  },
+  sample(x, z) {
+    const g = groundY(x, z);
+    return { g, id: get(x, g, z), up: get(x, g + 1, z), taken: TAKEN[x + z * DIMX] || 0, rd: +riverDist(x, z).toFixed(1) };
+  },
+};
+window.__controlsTest = {
+  getYaw: () => yaw,
+  getSpeed: () => Math.hypot(vel[0], vel[2]),
+  setKeys(codes) {
+    keys.clear();
+    for (const c of codes || []) keys.add(c);
+    if (codes && codes.length && mode === "orbit") setMode("fly");
+  },
+  setPose(p) {
+    if (p.mode) mode = p.mode;
+    if (p.yaw != null) yaw = p.yaw;
+    if (p.pitch != null) pitch = p.pitch;
+    if (p.x != null) eye = [p.x, p.y, p.z];
+    vel = [0, 0, 0];
+    syncModeButtons();
+  },
+};
+
+async function boot() {
+  setStatus("Asking for the GPU", 4);
+  await initGPU();
+  setStatus("Raising the vale", 10);
+  await yieldFrame();
+  buildWorld(setStatus);
+  setStatus("Fitting " + houseCount + " roofs and the keep", 86);
+  await yieldFrame();
+  const built = meshAll();
+  setStatus("Handing the land to the GPU", 94);
+  const device = gpu.device;
+  const lite = new URLSearchParams(location.search).has("lite");
+  if (!lite) {
+    for (const ch of chunks) ch.gpu = uploadMesh(device, ch.f, ch.i);
+    waterBuf = uploadMesh(device, built.waterF, built.waterI);
+    plantBuf = uploadMesh(device, built.plantF, built.plantI);
+  }
+  initMotes();
+  const o = orbitTargetEye();
+  eye = o.eye.slice();
+  setStatus("Eldermere is open", 100);
+  await yieldFrame();
+  bootEl.classList.add("hide");
+  requestAnimationFrame(frame);
+}
+boot().catch(showFail);
+})();
+</script>
+</body>
+</html>

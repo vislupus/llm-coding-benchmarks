@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Osogovo | Terrain Diorama</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+      color: #e7f0ed;
+      background: #101b20;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0;
+      height: 100vh;
+      height: 100dvh;
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr) auto;
+    }
+    header, footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px 20px;
+      padding: 12px clamp(12px, 3vw, 36px);
+      background: #112027;
+    }
+    header { border-bottom: 1px solid #34474b; }
+    footer {
+      border-top: 1px solid #34474b;
+      color: #b5c7c5;
+      font-size: 12px;
+      padding-block: 8px;
+    }
+    h1 { margin: 0; font-size: 21px; letter-spacing: .025em; }
+    .eyebrow {
+      color: #b9d6be;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .2em;
+      text-transform: uppercase;
+    }
+    nav, .actions { display: flex; flex-wrap: wrap; gap: 7px; }
+    button {
+      font: inherit;
+      color: #e7f0ed;
+      background: #203239;
+      border: 1px solid #465b60;
+      border-radius: 6px;
+      padding: 6px 11px;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { background: #31494c; }
+    button:disabled { opacity: .4; cursor: default; }
+    main {
+      position: relative;
+      min-height: 0;
+      background: radial-gradient(ellipse at 50% 55%, #354d50, #1b3036 52%, #0d191f);
+    }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
+    #picker {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 16px;
+      overflow: auto;
+      background: #0b151bbf;
+    }
+    form {
+      width: min(450px, 100%);
+      padding: 24px;
+      background: #17292f;
+      border: 1px solid #486065;
+      border-radius: 12px;
+      box-shadow: 0 16px 60px #0005;
+    }
+    h2 { margin: 0; font-size: 20px; }
+    form p { color: #bfcecb; }
+    label { display: block; margin: 16px 0; font-weight: 600; }
+    label small { display: block; color: #b2c4c2; font-weight: 400; }
+    input[type=file] { display: block; width: 100%; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div><div class="eyebrow">Relief atlas</div><h1>Osogovo</h1></div>
+    <nav aria-label="Scene controls">
+      <button id="fit" disabled>Fit view</button>
+      <button id="choose" disabled>Choose images…</button>
+      <button id="pack" disabled title="Download a copy with both images embedded">Save packed HTML</button>
+    </nav>
+  </header>
+
+  <main>
+    <canvas id="view" tabindex="0" aria-label="Orbitable 3D terrain model of Osogovo"></canvas>
+    <section id="picker" hidden>
+      <form id="fileForm">
+        <h2>Load the terrain images</h2>
+        <p id="reason"></p>
+        <label>Height map <small>Osogovo Height Map (Merged).png</small>
+          <input id="heightFile" type="file" accept="image/png,image/*" required>
+        </label>
+        <label>Surface map <small>Osogovo_map.jpg</small>
+          <input id="mapFile" type="file" accept="image/jpeg,image/*" required>
+        </label>
+        <div class="actions">
+          <button id="build" type="submit">Build terrain</button>
+          <button id="cancel" type="button" hidden>Cancel</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <footer>
+    <span id="status" role="status">Loading terrain images…</span>
+    <span>Drag to orbit · Scroll or pinch to zoom · Orbit underneath to see the base</span>
+  </footer>
+
+  <!-- "Save packed HTML" puts the two original images here as data URLs. -->
+  <script id="embedded" type="application/json">null</script>
+  <script src="https://cdn.babylonjs.com/babylon.js"></script>
+  <script>
+  (() => {
+    "use strict";
+    const $ = id => document.getElementById(id);
+    const B = window.BABYLON;
+    const canvas = $("view");
+    const names = ["Osogovo Height Map (Merged).png", "Osogovo_map.jpg"];
+    const template = document.documentElement.cloneNode(true);
+    template.querySelector("#embedded").textContent = "null";
+
+    if (!B) {
+      $("status").textContent = "Babylon.js could not load. Check the network connection to the CDN.";
+      return;
+    }
+
+    let engine;
+    try {
+      engine = new B.Engine(canvas, true, { alpha: true, stencil: true });
+      engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 2));
+    } catch (error) {
+      $("status").textContent = "Could not start WebGL: " + error.message;
+      return;
+    }
+
+    let active = null, imageURLs = null, busy = false;
+    const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+
+    function material(scene, name, color = "#ffffff") {
+      const m = new B.StandardMaterial(name, scene);
+      m.diffuseColor = B.Color3.FromHexString(color);
+      m.specularColor = B.Color3.Black();
+      return m;
+    }
+
+    function paintedTexture(scene, name, width, height, paint) {
+      const tex = new B.DynamicTexture(name, { width, height }, scene, true,
+                                       B.Texture.TRILINEAR_SAMPLINGMODE);
+      const size = tex.getSize();
+      paint(tex.getContext(), size.width, size.height);
+      tex.wrapU = tex.wrapV = B.Texture.CLAMP_ADDRESSMODE;
+      tex.update(true); // Canvas top is sampled at texture coordinate v = 1.
+      return tex;
+    }
+
+    function geometry(scene, name, positions, indices, uvs, mat) {
+      const data = new B.VertexData();
+      data.positions = positions;
+      data.indices = indices;
+      data.uvs = uvs;
+      data.normals = new Float32Array(positions.length);
+      B.VertexData.ComputeNormals(positions, indices, data.normals);
+      const mesh = new B.Mesh(name, scene);
+      data.applyToMesh(mesh);
+      mesh.material = mat;
+      mesh.isPickable = false;
+      return mesh;
+    }
+
+    function makeTerrain(scene, dem, map) {
+      const longest = Math.max(dem.naturalWidth, dem.naturalHeight);
+      const W = 160 * dem.naturalWidth / longest;
+      const D = 160 * dem.naturalHeight / longest;
+      const short = Math.min(W, D);
+
+      // Display proportions, not claimed elevations in metres.
+      const relief = short * 0.18;
+      const base = -short * 0.065;
+      const resolution = Math.min(longest - 1, engine.getCaps().uintIndices ? 360 : 248);
+      const nx = Math.max(8, Math.round(resolution * W / 160));
+      const nz = Math.max(8, Math.round(resolution * D / 160));
+      const stride = nx + 1, count = stride * (nz + 1);
+
+      const sample = document.createElement("canvas");
+      sample.width = stride;
+      sample.height = nz + 1;
+      const ctx = sample.getContext("2d", { willReadFrequently: true });
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(dem, 0, 0, sample.width, sample.height);
+      const rgba = ctx.getImageData(0, 0, sample.width, sample.height).data;
+      const elev = new Float32Array(count);
+      let lo = Infinity, hi = -Infinity;
+      for (let k = 0; k < count; k++) {
+        const i = 4 * k;
+        elev[k] = .2126 * rgba[i] + .7152 * rgba[i + 1] + .0722 * rgba[i + 2];
+        lo = Math.min(lo, elev[k]);
+        hi = Math.max(hi, elev[k]);
+      }
+
+      const p = new Float32Array(count * 3), uv = new Float32Array(count * 2);
+      for (let j = 0; j <= nz; j++) {
+        for (let i = 0; i <= nx; i++) {
+          const k = j * stride + i, u = i / nx, v = j / nz;
+          elev[k] = hi > lo ? (elev[k] - lo) * relief / (hi - lo) : 0;
+          p[3*k] = (u - .5) * W;
+          p[3*k + 1] = elev[k];
+          p[3*k + 2] = (.5 - v) * D; // Image top = north = +Z.
+          uv[2*k] = u;
+          uv[2*k + 1] = 1 - v;
+        }
+      }
+
+      const IndexArray = count > 65535 ? Uint32Array : Uint16Array;
+      const faces = new IndexArray(nx * nz * 6);
+      let f = 0;
+      for (let j = 0; j < nz; j++) {
+        for (let i = 0; i < nx; i++) {
+          const a = j * stride + i, b = a + 1, c = a + stride, d = c + 1;
+          faces[f++] = a; faces[f++] = d; faces[f++] = b;
+          faces[f++] = a; faces[f++] = c; faces[f++] = d;
+        }
+      }
+
+      const cap = Math.min(4096, engine.getCaps().maxTextureSize);
+      const scale = Math.min(1, cap / Math.max(map.naturalWidth, map.naturalHeight));
+      const topMat = material(scene, "Printed map");
+      topMat.diffuseTexture = paintedTexture(scene, "Osogovo diffuse",
+        Math.max(1, Math.round(map.naturalWidth * scale)),
+        Math.max(1, Math.round(map.naturalHeight * scale)),
+        (g, w, h) => { g.imageSmoothingQuality = "high"; g.drawImage(map, 0, 0, w, h); });
+      topMat.diffuseTexture.anisotropicFilteringLevel =
+        Math.min(8, engine.getCaps().maxAnisotropy || 1);
+
+      geometry(scene, "Terrain lid", p, faces, uv, topMat);
+      return { W, D, short, base, top: hi > lo ? relief : 0, nx, nz, stride, p, elev };
+    }
+
+    function makePedestal(scene, t) {
+      const { W, D, nx, nz, stride, p, base, top } = t;
+      const mat = material(scene, "Cut-earth sides");
+      mat.diffuseTexture = paintedTexture(scene, "Illustrative strata", 512, 256, (g, w, h) => {
+        const gradient = g.createLinearGradient(0, 0, 0, h);
+        gradient.addColorStop(0, "#968168");
+        gradient.addColorStop(.55, "#736557");
+        gradient.addColorStop(1, "#45413b");
+        g.fillStyle = gradient;
+        g.fillRect(0, 0, w, h);
+        for (let n = 1; n < 27; n++) {
+          g.strokeStyle = n % 3 ? "rgba(241,219,179,.16)" : "rgba(41,31,25,.28)";
+          g.lineWidth = n % 4 ? 1 : 2.5;
+          g.beginPath();
+          for (let x = 0; x <= w; x += 4) {
+            const a = 2 * Math.PI * x / w;
+            const y = n * h / 27 + 2 * Math.sin(a + n*.29) + Math.sin(2*a + n*.17);
+            if (x === 0) g.moveTo(x, y); else g.lineTo(x, y);
+          }
+          g.stroke();
+        }
+      });
+      mat.diffuseTexture.wrapU = B.Texture.WRAP_ADDRESSMODE;
+
+      const edge = (n, fn) => Array.from({ length: n + 1 }, (_, i) => fn(i));
+      // Clockwise perimeter, looking at the map from above.
+      const edges = [
+        edge(nx, i => i),
+        edge(nz, j => j * stride + nx),
+        edge(nx, i => nz * stride + nx - i),
+        edge(nz, j => (nz - j) * stride)
+      ];
+
+      const pts = [], uv = [], faces = [], ring = [];
+      let distance = 0;
+      for (const ids of edges) {
+        // Separate strips keep the four vertical corners sharp.
+        for (let i = 0; i < ids.length; i++) {
+          const k = 3 * ids[i], x = p[k], y = p[k + 1], z = p[k + 2];
+          if (i) {
+            const prev = 3 * ids[i - 1];
+            distance += Math.hypot(x - p[prev], z - p[prev + 2]);
+          }
+          const a = pts.length / 3, u = 8 * distance / (2 * (W + D));
+          pts.push(x, y, z, x, base, z);
+          uv.push(u, (y - base) / (top - base), u, 0);
+          if (i) faces.push(a-2, a, a+1, a-2, a+1, a-1);
+          if (i < ids.length - 1) ring.push(k);
+        }
+      }
+
+      // A downward-facing flat cap uses every bottom perimeter point.
+      const center = pts.length / 3;
+      pts.push(0, base, 0);
+      uv.push(0, 0);
+      for (const k of ring) { pts.push(p[k], base, p[k+2]); uv.push(0, 0); }
+      for (let i = 0; i < ring.length; i++) {
+        faces.push(center, center + 1 + i, center + 1 + (i + 1) % ring.length);
+      }
+      geometry(scene, "Four fitted walls and closed underside", pts, faces, uv, mat);
+    }
+
+    function findPeaks(t) {
+      const { nx, nz, stride, elev, p, short } = t;
+      const seen = new Uint8Array(elev.length), queue = new Int32Array(elev.length);
+      const maxima = [];
+
+      // Treat a connected equal-height plateau as ONE candidate. It is a
+      // summit only if none of its eight-connected neighbours is higher.
+      for (let seed = 0; seed < elev.length; seed++) {
+        if (seen[seed]) continue;
+        let head = 0, end = 1, sx = 0, sz = 0, isMax = true, onEdge = false;
+        const level = elev[seed];
+        queue[0] = seed;
+        seen[seed] = 1;
+        while (head < end) {
+          const k = queue[head++], x = k % stride, z = Math.floor(k / stride);
+          sx += x; sz += z;
+          if (x === 0 || x === nx || z === 0 || z === nz) onEdge = true;
+          for (let j = Math.max(0, z-1); j <= Math.min(nz, z+1); j++) {
+            for (let i = Math.max(0, x-1); i <= Math.min(nx, x+1); i++) {
+              const n = j * stride + i;
+              if (elev[n] > level) isMax = false;
+              if (!seen[n] && elev[n] === level) {
+                seen[n] = 1;
+                queue[end++] = n;
+              }
+            }
+          }
+        }
+        if (!isMax || onEdge) continue;
+        sx /= end; sz /= end;
+        let best = seed, bestD = Infinity;
+        for (let i = 0; i < end; i++) {
+          const k = queue[i];
+          const d = (k % stride - sx)**2 + (Math.floor(k / stride) - sz)**2;
+          if (d < bestD) { bestD = d; best = k; }
+        }
+        maxima.push(best);
+      }
+
+      const byHeight = (a, b) => elev[b] - elev[a] || a - b;
+      const chosen = [];
+      function take(list, spacing) {
+        for (const k of list) {
+          if (chosen.length === 3) break;
+          if (chosen.every(n => (p[3*k] - p[3*n])**2 +
+                                (p[3*k+2] - p[3*n+2])**2 > spacing**2)) chosen.push(k);
+        }
+      }
+      maxima.sort(byHeight);
+      take(maxima, short * .20);
+      take(maxima, short * .10);
+      take(maxima, 0);
+
+      // Also handle unusual input, e.g. a ramp with no interior summits.
+      if (chosen.length < 3) {
+        const interior = [];
+        for (let j = 1; j < nz; j++)
+          for (let i = 1; i < nx; i++) interior.push(j * stride + i);
+        interior.sort(byHeight);
+        take(interior, short * .20);
+        take(interior, 0);
+      }
+      return chosen.sort(byHeight);
+    }
+
+    function addMarkers(scene, camera, t) {
+      const colors = ["#ffbb65", "#7ee0ce", "#ff998d"];
+      const labelW = 100, labelH = 25; // CSS pixels, independent of zoom.
+      const markers = findPeaks(t).map((k, n) => {
+        const name = "Peak " + String(n + 1).padStart(2, "0");
+        const foot = B.Vector3.FromArray(t.p, 3*k);
+        const height = t.short * .024;
+        const tip = foot.add(new B.Vector3(0, height, 0));
+        const ink = material(scene, name + " pin material", colors[n]);
+        ink.emissiveColor = ink.diffuseColor.scale(.28);
+
+        const stem = B.MeshBuilder.CreateCylinder(name + " stem", {
+          height, diameter: t.short * .004, tessellation: 12
+        }, scene);
+        stem.position.copyFrom(foot);
+        stem.position.y += height / 2;
+        const ball = B.MeshBuilder.CreateSphere(name + " point", {
+          diameter: t.short * .016, segments: 16
+        }, scene);
+        ball.position.copyFrom(tip);
+        for (const m of [stem, ball]) {
+          m.material = ink; m.renderingGroupId = 1; m.isPickable = false;
+        }
+
+        const card = B.MeshBuilder.CreatePlane(name + " billboard", {
+          width: labelW, height: labelH
+        }, scene);
+        card.billboardMode = B.Mesh.BILLBOARDMODE_ALL;
+        card.renderingGroupId = 2;
+        card.isPickable = false;
+        const cardMat = material(scene, name + " label material");
+        cardMat.disableLighting = true;
+        cardMat.emissiveColor = B.Color3.White();
+        cardMat.backFaceCulling = false;
+        cardMat.diffuseTexture = paintedTexture(scene, name + " lettering", 512, 128, (g,w,h) => {
+          g.fillStyle = "#13252d"; g.fillRect(0, 0, w, h);
+          g.strokeStyle = "#829897"; g.lineWidth = 5; g.strokeRect(2.5, 2.5, w-5, h-5);
+          g.fillStyle = colors[n]; g.fillRect(0, 0, 13, h);
+          g.fillStyle = "#ffffff";
+          g.font = `600 ${h * .56}px system-ui, sans-serif`;
+          g.textAlign = "center"; g.textBaseline = "middle";
+          g.fillText(name, w * .52, h * .52);
+        });
+        card.material = cardMat;
+
+        const leader = B.MeshBuilder.CreateLines(name + " leader", {
+          points: [tip, tip.add(new B.Vector3(0, 1, 0))], updatable: true
+        }, scene);
+        leader.color = B.Color3.FromHexString(colors[n]);
+        leader.renderingGroupId = 1;
+        leader.isPickable = false;
+        return { tip, card, leader };
+      });
+
+      // Draw annotations over the relief, including those on the far ridge.
+      scene.setRenderingAutoClearDepthStencil(1, true, true, true);
+      scene.setRenderingAutoClearDepthStencil(2, true, true, true);
+      const identity = B.Matrix.Identity();
+
+      scene.onBeforeCameraRenderObservable.add(cam => {
+        if (cam !== camera) return;
+        const w = engine.getRenderWidth(), h = engine.getRenderHeight();
+        if (!w || !h || !canvas.clientHeight) return;
+        const view = cam.getViewMatrix(), proj = cam.getProjectionMatrix();
+        const transform = view.multiply(proj), viewport = cam.viewport.toGlobal(w, h);
+        const scale = h / canvas.clientHeight;
+        const W = labelW * scale, H = labelH * scale, gap = 4 * scale;
+        const placed = [];
+
+        for (const { tip, card, leader } of markers) {
+          const z = B.Vector3.TransformCoordinates(tip, view).z;
+          const s = B.Vector3.Project(tip, identity, transform, viewport);
+          const visible = z > cam.minZ && s.x >= 0 && s.x <= w && s.y >= 0 && s.y <= h;
+          card.isVisible = leader.isVisible = visible;
+          if (!visible) continue;
+
+          const x = clamp(s.x, W/2 + gap, w - W/2 - gap);
+          const offset = H/2 + 12*scale;
+          const preferred = s.y - offset < H/2 + gap ? s.y + offset : s.y - offset;
+          const options = [preferred];
+          for (const o of placed) options.push(o.y - H - gap, o.y + H + gap);
+          const ys = options.map(y => clamp(y, H/2 + gap, h - H/2 - gap))
+                            .sort((a,b) => Math.abs(a-preferred) - Math.abs(b-preferred));
+          const y = ys.find(v => placed.every(o =>
+            Math.abs(x-o.x) >= W+gap-.1 || Math.abs(v-o.y) >= H+gap-.1)) ?? ys[0];
+          placed.push({ x, y });
+
+          const world = (px, py) => B.Vector3.Unproject(
+            new B.Vector3(px, py, s.z), w, h, identity, view, proj);
+          card.position.copyFrom(world(x, y));
+          card.scaling.setAll(2 * z * Math.tan(cam.fov/2) * scale / h);
+          const end = world(clamp(s.x, x-W/2, x+W/2), clamp(s.y, y-H/2, y+H/2));
+          leader.updateVerticesData(B.VertexBuffer.PositionKind,
+            [tip.x, tip.y, tip.z, end.x, end.y, end.z], true);
+        }
+      });
+    }
+
+    function buildScene(scene, dem, map) {
+      scene.clearColor = new B.Color4(0, 0, 0, 0);
+      scene.skipPointerMovePicking = true;
+      const camera = new B.ArcRotateCamera("Orbit", -2, 1, 240, B.Vector3.Zero(), scene);
+      camera.lowerBetaLimit = .07;
+      camera.upperBetaLimit = Math.PI - .08;
+      camera.minZ = .1;
+      camera.wheelDeltaPercentage = .018;
+      camera.pinchDeltaPercentage = .012;
+      camera.panningSensibility = 0;
+
+      const sky = new B.HemisphericLight("Sky fill", B.Vector3.Up(), scene);
+      sky.intensity = .64;
+      sky.diffuse = new B.Color3(.93, .97, 1);
+      sky.groundColor = new B.Color3(.49, .53, .56);
+      const sun = new B.DirectionalLight("Northwest sunlight",
+        new B.Vector3(.85, -1, -.55).normalize(), scene);
+      sun.diffuse = new B.Color3(1, .96, .88);
+      sun.intensity = .7;
+
+      const t = makeTerrain(scene, dem, map);
+      makePedestal(scene, t);
+      addMarkers(scene, camera, t);
+
+      function fit() {
+        const r = Math.hypot(t.W/2, t.D/2, (t.top-t.base)/2 + .04*t.short);
+        const halfFov = Math.min(camera.fov/2,
+          Math.atan(Math.tan(camera.fov/2) * engine.getAspectRatio(camera)));
+        camera.setTarget(new B.Vector3(0, (t.base + t.top)/2, 0));
+        camera.alpha = -Math.PI * .65;
+        camera.beta = 1.02;
+        camera.radius = 1.04 * r / Math.sin(halfFov);
+        camera.lowerRadiusLimit = r * .42;
+        camera.upperRadiusLimit = camera.radius * 3;
+        camera.maxZ = camera.upperRadiusLimit + 3*r;
+        camera.inertialAlphaOffset = camera.inertialBetaOffset = camera.inertialRadiusOffset = 0;
+      }
+      fit();
+      return { scene, camera, fit, info: `${t.nx} × ${t.nz} terrain cells · 3 marked peaks` };
+    }
+
+    function readDataURL(blob) {
+      return new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = () => reject(r.error || new Error("Could not read the file."));
+        r.readAsDataURL(blob);
+      });
+    }
+    function decode(url) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("An image could not be decoded. Check both files."));
+        img.src = url;
+      });
+    }
+    function showPicker(message) {
+      $("reason").textContent = message;
+      $("picker").hidden = false;
+      $("cancel").hidden = !active;
+    }
+    function controls() {
+      $("choose").disabled = $("build").disabled = $("cancel").disabled = busy;
+      $("fit").disabled = $("pack").disabled = busy || !active;
+    }
+
+    async function load(supplyURLs) {
+      if (busy) return;
+      busy = true; controls();
+      let next = null;
+      try {
+        $("status").textContent = "Reading images…";
+        const urls = await supplyURLs();
+        const [dem, map] = await Promise.all(urls.map(decode));
+        $("status").textContent = "Building relief and finding summits…";
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        next = new B.Scene(engine);
+        const built = buildScene(next, dem, map);
+        if (active) active.scene.dispose();
+        active = built;
+        active.camera.attachControl(canvas, true);
+        imageURLs = urls;
+        $("picker").hidden = true;
+        $("status").textContent = active.info;
+        canvas.focus({ preventScroll: true });
+      } catch (error) {
+        if (next && next !== active?.scene) next.dispose();
+        showPicker(error.message || "Select the two terrain images below.");
+        $("status").textContent = active ? active.info : "Waiting for terrain images";
+      } finally {
+        busy = false; controls();
+      }
+    }
+
+    $("choose").onclick = () => showPicker("Choose the corresponding height map and surface map.");
+    $("cancel").onclick = () => { $("picker").hidden = true; };
+    $("fit").onclick = () => active?.fit();
+    $("fileForm").onsubmit = event => {
+      event.preventDefault();
+      load(() => Promise.all([
+        readDataURL($("heightFile").files[0]), readDataURL($("mapFile").files[0])
+      ]));
+    };
+    $("pack").onclick = () => {
+      if (!imageURLs) return;
+      const payload = template.querySelector("#embedded");
+      payload.textContent = JSON.stringify(imageURLs);
+      const blob = new Blob(["<!doctype html>\n", template.outerHTML],
+                            { type: "text/html;charset=utf-8" });
+      payload.textContent = "null";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "Osogovo-diorama-packed.html";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    };
+
+    engine.runRenderLoop(() => { if (active) active.scene.render(); });
+    window.addEventListener("resize", () => engine.resize());
+    if (window.ResizeObserver) new ResizeObserver(() => engine.resize()).observe(canvas);
+
+    load(async () => {
+      const embedded = JSON.parse($("embedded").textContent);
+      if (embedded) return embedded;
+      try {
+        return await Promise.all(names.map(async name => {
+          const res = await fetch(new URL(name, document.baseURI));
+          if (!res.ok) throw new Error(name);
+          return readDataURL(await res.blob());
+        }));
+      } catch {
+        throw new Error(location.protocol === "file:"
+          ? "The browser could not read the neighboring files automatically. Select them below, then use “Save packed HTML” to embed them for future opens."
+          : "The named images could not be loaded beside this page. Select both files below.");
+      }
+    });
+  })();
+  </script>
+</body>
+</html>

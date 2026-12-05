@@ -1,0 +1,1704 @@
+Save this as `nacre.html` and serve it from HTTPS or `localhost` in a WebXR-compatible browser. It uses only native WebXR, WebGL2, and browser APIs—there is no desktop or non-XR fallback.
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NACRE — Alien World WebXR Expedition</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#020309;color:#dff;font-family:system-ui,sans-serif}
+  canvas{position:fixed;inset:0;width:100%;height:100%}
+  #gate{position:fixed;inset:0;display:grid;place-items:center;padding:24px;box-sizing:border-box;
+    background:radial-gradient(circle at 50% 35%,#192541 0,#080a18 42%,#020309 100%)}
+  #card{width:min(680px,100%);padding:34px;border:1px solid #57e6e655;border-radius:18px;
+    background:#080d19dd;box-shadow:0 0 80px #24d9e622,inset 0 0 50px #8b4dff0c}
+  h1{margin:0;font-size:clamp(38px,8vw,76px);font-weight:250;letter-spacing:.25em;color:#bffff7;
+    text-shadow:0 0 25px #47ffe0}
+  h2{font-size:13px;letter-spacing:.32em;font-weight:500;color:#bf91ff;margin:8px 0 28px}
+  p{line-height:1.55;color:#b9c9d9}
+  #controls{display:grid;grid-template-columns:1fr 1fr;gap:8px 22px;margin:22px 0;font-size:14px;color:#9fb5c9}
+  #controls b{color:#80ffe1;font-weight:500}
+  button{border:1px solid #68ffe0;border-radius:8px;padding:14px 28px;background:#133c43;color:#dffff8;
+    font:600 15px system-ui;letter-spacing:.14em;cursor:pointer}
+  button:hover:not(:disabled){background:#1b5b60;box-shadow:0 0 24px #48ffe044}
+  button:disabled{opacity:.35;cursor:default}
+  #status{min-height:24px;font-size:13px;color:#d4aaff;margin-top:18px}
+  small{display:block;margin-top:20px;color:#64788e;line-height:1.5}
+  @media(max-width:520px){#controls{grid-template-columns:1fr}#card{padding:24px}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="gate">
+  <div id="card">
+    <h1>NACRE</h1>
+    <h2>AN EXOARCHAEOLOGICAL EXPEDITION</h2>
+    <p>
+      Explore a living alien world of luminous mires, glass deserts, fungal caverns,
+      impossible ruins, and migratory sky fauna. Scan its mysteries, handle its relics,
+      and awaken what sleeps beneath the Sepulcher.
+    </p>
+    <div id="controls">
+      <span><b>Left stick</b> — move</span>
+      <span><b>Right stick</b> — snap turn</span>
+      <span><b>Trigger</b> — scan / inspect</span>
+      <span><b>Squeeze</b> — grab / release</span>
+      <span><b>A / X</b> — suit lamp</span>
+      <span><b>B / Y</b> — field journal</span>
+      <span><b>Left stick click</b> — sprint</span>
+      <span><b>Release relics</b> — throw them</span>
+    </div>
+    <button id="enter" disabled>ENTER VR</button>
+    <div id="status">Checking immersive-vr support…</div>
+    <small>
+      Requires WebXR immersive-vr, local-floor tracking, and WebGL2.
+      No renderer or locomotion fallback is provided. Smooth locomotion may cause discomfort.
+    </small>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+/* ============================================================
+   NACRE: dependency-free WebXR / WebGL2 expedition
+   ============================================================ */
+
+const $ = id => document.getElementById(id);
+const canvas = $('c');
+const statusEl = $('status');
+const enterButton = $('enter');
+const gate = $('gate');
+
+const gl = canvas.getContext('webgl2', {
+  alpha: false,
+  antialias: true,
+  depth: true,
+  stencil: false,
+  xrCompatible: true,
+  powerPreference: 'high-performance'
+});
+
+if (!gl) {
+  statusEl.textContent = 'WebGL2 is required.';
+  throw new Error('WebGL2 unavailable');
+}
+
+const PI = Math.PI;
+const TAU = PI * 2;
+const clamp = (x,a,b) => Math.max(a,Math.min(b,x));
+const lerp = (a,b,t) => a+(b-a)*t;
+const smooth = (a,b,x) => {
+  const t=clamp((x-a)/(b-a),0,1);
+  return t*t*(3-2*t);
+};
+const add=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+const scaleV=(a,s)=>[a[0]*s,a[1]*s,a[2]*s];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=(a,b)=>[
+  a[1]*b[2]-a[2]*b[1],
+  a[2]*b[0]-a[0]*b[2],
+  a[0]*b[1]-a[1]*b[0]
+];
+const lengthV=a=>Math.hypot(a[0],a[1],a[2]);
+const norm=a=>{
+  const l=lengthV(a)||1;
+  return [a[0]/l,a[1]/l,a[2]/l];
+};
+const distXZ=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
+
+const M = {
+  identity:()=>new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
+  mul(a,b){
+    const o=new Float32Array(16);
+    for(let c=0;c<4;c++) for(let r=0;r<4;r++){
+      let v=0;
+      for(let k=0;k<4;k++) v+=a[k*4+r]*b[c*4+k];
+      o[c*4+r]=v;
+    }
+    return o;
+  },
+  t(x,y,z){return new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1]);},
+  s(x,y,z){return new Float32Array([x,0,0,0,0,y,0,0,0,0,z,0,0,0,0,1]);},
+  rx(a){
+    const c=Math.cos(a),s=Math.sin(a);
+    return new Float32Array([1,0,0,0,0,c,s,0,0,-s,c,0,0,0,0,1]);
+  },
+  ry(a){
+    const c=Math.cos(a),s=Math.sin(a);
+    return new Float32Array([c,0,-s,0,0,1,0,0,s,0,c,0,0,0,0,1]);
+  },
+  rz(a){
+    const c=Math.cos(a),s=Math.sin(a);
+    return new Float32Array([c,s,0,0,-s,c,0,0,0,0,1,0,0,0,0,1]);
+  },
+  point(m,p){
+    return [
+      m[0]*p[0]+m[4]*p[1]+m[8]*p[2]+m[12],
+      m[1]*p[0]+m[5]*p[1]+m[9]*p[2]+m[13],
+      m[2]*p[0]+m[6]*p[1]+m[10]*p[2]+m[14]
+    ];
+  },
+  dir(m,p){
+    return [
+      m[0]*p[0]+m[4]*p[1]+m[8]*p[2],
+      m[1]*p[0]+m[5]*p[1]+m[9]*p[2],
+      m[2]*p[0]+m[6]*p[1]+m[10]*p[2]
+    ];
+  }
+};
+
+function model(p,s,r=[0,0,0]){
+  if(typeof s==='number') s=[s,s,s];
+  let m=M.t(p[0],p[1],p[2]);
+  if(r[1]) m=M.mul(m,M.ry(r[1]));
+  if(r[0]) m=M.mul(m,M.rx(r[0]));
+  if(r[2]) m=M.mul(m,M.rz(r[2]));
+  return M.mul(m,M.s(s[0],s[1],s[2]));
+}
+
+function rotateXZ(x,z,a){
+  const c=Math.cos(a),s=Math.sin(a);
+  return [c*x+s*z,-s*x+c*z];
+}
+
+/* ------------------------- Shader utilities ------------------------- */
+
+function compile(type,source){
+  const shader=gl.createShader(type);
+  gl.shaderSource(shader,source);
+  gl.compileShader(shader);
+  if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS)){
+    throw new Error(gl.getShaderInfoLog(shader));
+  }
+  return shader;
+}
+
+const uniformNames=[
+  'uModel','uView','uProj','uTime','uCamera','uCenter','uTint','uEmissive',
+  'uFog','uFlash','uLamp','uWeather','uTex','uAlpha'
+];
+
+function makeProgram(vs,fs){
+  const p=gl.createProgram();
+  gl.attachShader(p,compile(gl.VERTEX_SHADER,vs));
+  gl.attachShader(p,compile(gl.FRAGMENT_SHADER,fs));
+  gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS)){
+    throw new Error(gl.getProgramInfoLog(p));
+  }
+  const u={};
+  for(const n of uniformNames) u[n]=gl.getUniformLocation(p,n);
+  return {p,u};
+}
+
+const worldFragment=`#version 300 es
+precision highp float;
+in vec3 vC;
+in vec3 vN;
+in vec3 vW;
+in float vGlow;
+uniform vec3 uCamera;
+uniform vec3 uFog;
+uniform float uTime;
+uniform float uFlash;
+uniform float uLamp;
+out vec4 outColor;
+void main(){
+  vec3 n=normalize(vN);
+  vec3 toEye=uCamera-vW;
+  float d=length(toEye);
+  vec3 eyeDir=toEye/max(d,.001);
+
+  float sun=max(dot(n,normalize(vec3(.35,.82,.27))),0.0);
+  float rim=max(dot(n,normalize(vec3(-.6,.25,-.5))),0.0);
+  float lamp=max(dot(n,eyeDir),0.0)*uLamp*16.0/(3.0+d*d);
+
+  vec3 c=vC*(.16+.58*sun+uFlash*.7);
+  c+=vC*rim*vec3(.16,.07,.24);
+  c+=vC*lamp*vec3(.30,.66,.82);
+
+  float pulse=.83+.17*sin(uTime*2.1+vW.x*.37+vW.z*.29);
+  c+=vC*vGlow*pulse*1.45;
+
+  float fog=1.0-exp(-d*.018);
+  c=mix(c,uFog+vec3(uFlash*.32),clamp(fog,0.0,.94));
+  c=c/(vec3(1.0)+c);
+  outColor=vec4(pow(c,vec3(.86)),1.0);
+}`;
+
+const worldVertex=`#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPosition;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec3 aColor;
+uniform mat4 uModel;
+uniform mat4 uView;
+uniform mat4 uProj;
+uniform vec3 uTint;
+uniform float uEmissive;
+out vec3 vC;
+out vec3 vN;
+out vec3 vW;
+out float vGlow;
+void main(){
+  vec4 w=uModel*vec4(aPosition,1.0);
+  vW=w.xyz;
+  vN=mat3(uModel)*aNormal;
+  vC=aColor*uTint;
+  vGlow=uEmissive;
+  gl_Position=uProj*uView*w;
+}`;
+
+const instanceVertex=`#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPosition;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec3 aColor;
+layout(location=3) in vec4 iPosYaw;
+layout(location=4) in vec4 iScaleGlow;
+layout(location=5) in vec4 iColor;
+uniform mat4 uView;
+uniform mat4 uProj;
+uniform float uTime;
+out vec3 vC;
+out vec3 vN;
+out vec3 vW;
+out float vGlow;
+vec3 ry(vec3 p,float a){
+  float c=cos(a),s=sin(a);
+  return vec3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);
+}
+void main(){
+  vec3 p=aPosition*iScaleGlow.xyz;
+  p.x+=sin(uTime*1.4+iPosYaw.x*.31+iPosYaw.z*.23)
+      *aPosition.y*aPosition.y*.12*iColor.a;
+  p=ry(p,iPosYaw.w)+iPosYaw.xyz;
+  vec3 n=ry(aNormal/max(iScaleGlow.xyz,vec3(.001)),iPosYaw.w);
+  vW=p;
+  vN=n;
+  vC=aColor*iColor.rgb;
+  vGlow=iScaleGlow.w;
+  gl_Position=uProj*uView*vec4(p,1.0);
+}`;
+
+const worldProgram=makeProgram(worldVertex,worldFragment);
+const instanceProgram=makeProgram(instanceVertex,worldFragment);
+
+const skyProgram=makeProgram(`#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPosition;
+uniform mat4 uModel;
+uniform mat4 uView;
+uniform mat4 uProj;
+out vec3 vDir;
+void main(){
+  vDir=aPosition;
+  gl_Position=uProj*uView*uModel*vec4(aPosition,1.0);
+}`, `#version 300 es
+precision highp float;
+in vec3 vDir;
+uniform float uTime;
+uniform float uFlash;
+out vec4 outColor;
+float hash(vec3 p){
+  return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);
+}
+void main(){
+  vec3 d=normalize(vDir);
+  float h=d.y*.5+.5;
+  vec3 c=mix(vec3(.055,.022,.09),vec3(.006,.025,.052),h);
+  c+=vec3(.02,.08,.085)*pow(1.0-abs(d.y),5.0);
+
+  float stars=step(.9965,hash(floor(d*470.0)));
+  stars*=.45+.55*sin(hash(floor(d*731.0))*40.0+uTime*.7);
+  c+=stars*vec3(.55,.85,1.0);
+
+  float moonA=smoothstep(.9986,.99925,dot(d,normalize(vec3(-.45,.42,-.72))));
+  float moonB=smoothstep(.99935,.99965,dot(d,normalize(vec3(.72,.24,.28))));
+  c+=moonA*vec3(.27,.48,.55)+moonB*vec3(.42,.16,.34);
+
+  float veil=sin(d.x*19.0+d.z*13.0+uTime*.018)*.5+.5;
+  c+=veil*vec3(.018,.003,.028)*(1.0-h);
+  outColor=vec4(c+vec3(uFlash*.45),1.0);
+}`);
+
+const weatherProgram=makeProgram(`#version 300 es
+precision highp float;
+layout(location=0) in vec4 aSeed;
+uniform mat4 uView;
+uniform mat4 uProj;
+uniform vec3 uCenter;
+uniform float uTime;
+uniform float uWeather;
+out float vWeather;
+out float vAlpha;
+void main(){
+  float rain=step(.5,uWeather);
+  float storm=step(1.5,uWeather);
+  float speed=mix(.16,mix(11.0,18.0,storm),rain);
+  vec3 q;
+  q.x=(fract(aSeed.x+uTime*mix(.002,.016,rain))-.5)*48.0;
+  q.z=(fract(aSeed.y+uTime*mix(.0013,.009,rain))-.5)*48.0;
+  q.y=(fract(aSeed.z-uTime*speed/28.0)-.18)*28.0;
+  q.x+=sin(uTime*.7+aSeed.z*30.0)*(1.0-rain)*1.7;
+  vec3 world=uCenter+q;
+  gl_Position=uProj*uView*vec4(world,1.0);
+  gl_PointSize=mix(3.0,10.0,rain)*(.65+aSeed.w*.8);
+  vWeather=uWeather;
+  vAlpha=mix(.6,.34,rain);
+}`, `#version 300 es
+precision highp float;
+in float vWeather;
+in float vAlpha;
+out vec4 outColor;
+void main(){
+  vec2 p=gl_PointCoord-.5;
+  float rain=step(.5,vWeather);
+  float roundShape=1.0-smoothstep(.18,.5,length(p));
+  float streak=(1.0-smoothstep(.025,.12,abs(p.x)))
+              *(1.0-smoothstep(.34,.5,abs(p.y)));
+  float a=mix(roundShape,streak,rain)*vAlpha;
+  if(a<.02) discard;
+  vec3 spore=mix(vec3(.32,1.0,.7),vec3(.8,.35,1.0),gl_PointCoord.x);
+  vec3 rainColor=mix(vec3(.28,.58,.72),vec3(.7,.48,1.0),step(1.5,vWeather));
+  outColor=vec4(mix(spore,rainColor,rain),a);
+}`);
+
+const hudProgram=makeProgram(`#version 300 es
+precision highp float;
+layout(location=0) in vec2 aPosition;
+layout(location=1) in vec2 aUV;
+uniform mat4 uProj;
+out vec2 vUV;
+void main(){
+  vec3 p=vec3(aPosition*vec2(.74,.37)+vec2(0.0,-.285),-1.18);
+  vUV=aUV;
+  gl_Position=uProj*vec4(p,1.0);
+}`, `#version 300 es
+precision highp float;
+in vec2 vUV;
+uniform sampler2D uTex;
+uniform float uAlpha;
+out vec4 outColor;
+void main(){
+  vec4 c=texture(uTex,vUV);
+  outColor=vec4(c.rgb,c.a*uAlpha);
+}`);
+
+/* ------------------------- Geometry ------------------------- */
+
+function geometry(){return {p:[],n:[],c:[],i:[]};}
+
+function triangle(g,a,b,c,color=[1,1,1]){
+  const n=norm(cross(sub(b,a),sub(c,a)));
+  const k=g.p.length/3;
+  for(const v of [a,b,c]){
+    g.p.push(...v);
+    g.n.push(...n);
+    g.c.push(...color);
+  }
+  g.i.push(k,k+1,k+2);
+}
+
+function quad(g,a,b,c,d,color=[1,1,1]){
+  triangle(g,a,b,c,color);
+  triangle(g,a,c,d,color);
+}
+
+function cubeGeometry(){
+  const g=geometry();
+  const faces=[
+    [[-.5,-.5,.5],[.5,-.5,.5],[.5,.5,.5],[-.5,.5,.5]],
+    [[.5,-.5,-.5],[-.5,-.5,-.5],[-.5,.5,-.5],[.5,.5,-.5]],
+    [[-.5,.5,.5],[.5,.5,.5],[.5,.5,-.5],[-.5,.5,-.5]],
+    [[-.5,-.5,-.5],[.5,-.5,-.5],[.5,-.5,.5],[-.5,-.5,.5]],
+    [[.5,-.5,.5],[.5,-.5,-.5],[.5,.5,-.5],[.5,.5,.5]],
+    [[-.5,-.5,-.5],[-.5,-.5,.5],[-.5,.5,.5],[-.5,.5,-.5]]
+  ];
+  for(const f of faces) quad(g,...f);
+  return g;
+}
+
+function octaGeometry(){
+  const g=geometry();
+  const top=[0,1,0],bottom=[0,-1,0];
+  const ring=[[1,0,0],[0,0,1],[-1,0,0],[0,0,-1]];
+  for(let i=0;i<4;i++){
+    const a=ring[i],b=ring[(i+1)%4];
+    triangle(g,top,a,b);
+    triangle(g,bottom,b,a);
+  }
+  return g;
+}
+
+function crystalGeometry(){
+  const g=geometry();
+  const top=[0,1.4,0],bottom=[0,-1.1,0];
+  const ring=[];
+  for(let i=0;i<6;i++){
+    const a=i/6*TAU;
+    ring.push([Math.cos(a)*.55,0,Math.sin(a)*.55]);
+  }
+  for(let i=0;i<6;i++){
+    const a=ring[i],b=ring[(i+1)%6];
+    triangle(g,top,a,b,[1,.92,1]);
+    triangle(g,bottom,b,a,[.52,.65,.8]);
+  }
+  return g;
+}
+
+function sphereGeometry(lat=10,lon=14){
+  const g=geometry();
+  for(let y=0;y<=lat;y++){
+    const phi=y/lat*PI;
+    for(let x=0;x<=lon;x++){
+      const theta=x/lon*TAU;
+      const p=[
+        Math.sin(phi)*Math.cos(theta),
+        Math.cos(phi),
+        Math.sin(phi)*Math.sin(theta)
+      ];
+      g.p.push(...p);
+      g.n.push(...p);
+      g.c.push(1,1,1);
+    }
+  }
+  for(let y=0;y<lat;y++) for(let x=0;x<lon;x++){
+    const a=y*(lon+1)+x,b=a+lon+1;
+    g.i.push(a,b,a+1,b,b+1,a+1);
+  }
+  return g;
+}
+
+function torusGeometry(major=.75,minor=.18,segU=24,segV=8){
+  const g=geometry();
+  for(let u=0;u<=segU;u++){
+    const a=u/segU*TAU;
+    for(let v=0;v<=segV;v++){
+      const b=v/segV*TAU;
+      const r=major+minor*Math.cos(b);
+      g.p.push(r*Math.cos(a),minor*Math.sin(b),r*Math.sin(a));
+      g.n.push(Math.cos(b)*Math.cos(a),Math.sin(b),Math.cos(b)*Math.sin(a));
+      g.c.push(1,1,1);
+    }
+  }
+  for(let u=0;u<segU;u++) for(let v=0;v<segV;v++){
+    const a=u*(segV+1)+v,b=a+segV+1;
+    g.i.push(a,b,a+1,b,b+1,a+1);
+  }
+  return g;
+}
+
+function lathe(g,profile,segments,color){
+  const point=(r,y,a)=>[Math.cos(a)*r,y,Math.sin(a)*r];
+  for(let i=0;i<profile.length-1;i++){
+    const [r0,y0]=profile[i],[r1,y1]=profile[i+1];
+    for(let j=0;j<segments;j++){
+      const a=j/segments*TAU,b=(j+1)/segments*TAU;
+      quad(g,
+        point(r0,y0,a),point(r0,y0,b),
+        point(r1,y1,b),point(r1,y1,a),color
+      );
+    }
+  }
+}
+
+function plantGeometry(){
+  const g=geometry();
+  lathe(g,[[.09,0],[.055,.85],[.015,1.25]],5,[.35,.55,.48]);
+  for(let k=0;k<7;k++){
+    const a=k*2.4;
+    const y=.15+k*.12;
+    const forward=[Math.cos(a),0,Math.sin(a)];
+    const side=[-Math.sin(a)*.18,0,Math.cos(a)*.18];
+    const base=[0,y,0];
+    const mid=add(base,add(scaleV(forward,.36),[0,.17,0]));
+    const tip=add(base,add(scaleV(forward,.76),[0,.38,0]));
+    const left=add(mid,side),right=sub(mid,side);
+    triangle(g,base,left,tip,[.65,1,.82]);
+    triangle(g,base,tip,right,[.42,.72,.75]);
+  }
+  return g;
+}
+
+function mushroomGeometry(){
+  const g=geometry();
+  lathe(g,[
+    [.13,0],[.17,.7],[.14,.9],[.58,.88],
+    [.8,1.02],[.48,1.25],[0,1.34]
+  ],10,[.85,.75,1]);
+  return g;
+}
+
+function mantaGeometry(){
+  const g=geometry();
+  const nose=[0,.03,1.15],spine=[0,.16,0],tail=[0,0,-1.55];
+  const left=[-1.65,0,-.35],right=[1.65,0,-.35];
+  const leftMid=[-.52,.18,.42],rightMid=[.52,.18,.42];
+  triangle(g,nose,leftMid,spine,[.6,.85,1]);
+  triangle(g,nose,spine,rightMid,[.6,.85,1]);
+  triangle(g,leftMid,left,spine,[.34,.45,.72]);
+  triangle(g,spine,right,rightMid,[.34,.45,.72]);
+  triangle(g,spine,left,tail,[.2,.32,.52]);
+  triangle(g,spine,tail,right,[.2,.32,.52]);
+  return g;
+}
+
+function makeMesh(g){
+  const data=[];
+  const count=g.p.length/3;
+  for(let i=0;i<count;i++){
+    data.push(
+      g.p[i*3],g.p[i*3+1],g.p[i*3+2],
+      g.n[i*3],g.n[i*3+1],g.n[i*3+2],
+      g.c[i*3]??1,g.c[i*3+1]??1,g.c[i*3+2]??1
+    );
+  }
+  const vao=gl.createVertexArray();
+  gl.bindVertexArray(vao);
+
+  const vbo=gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,vbo);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.STATIC_DRAW);
+  for(let i=0;i<3;i++){
+    gl.enableVertexAttribArray(i);
+    gl.vertexAttribPointer(i,3,gl.FLOAT,false,36,i*12);
+  }
+
+  const ibo=gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(g.i),gl.STATIC_DRAW);
+
+  gl.bindVertexArray(null);
+  return {vao,count:g.i.length};
+}
+
+function putInstance(a,x,y,z,yaw,sx,sy,sz,glow,color,sway=0){
+  a.push(x,y,z,yaw,sx,sy,sz,glow,color[0],color[1],color[2],sway);
+}
+
+function makeBatch(mesh,data){
+  gl.bindVertexArray(mesh.vao);
+  const buffer=gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.STATIC_DRAW);
+  for(let i=0;i<3;i++){
+    const location=3+i;
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location,4,gl.FLOAT,false,48,i*16);
+    gl.vertexAttribDivisor(location,1);
+  }
+  gl.bindVertexArray(null);
+  return {mesh,count:data.length/12};
+}
+
+/* ------------------------- Procedural world ------------------------- */
+
+function hash2(x,z){
+  const n=Math.sin(x*127.1+z*311.7)*43758.5453123;
+  return n-Math.floor(n);
+}
+
+function noise(x,z){
+  const ix=Math.floor(x),iz=Math.floor(z);
+  const fx=x-ix,fz=z-iz;
+  const ux=fx*fx*(3-2*fx),uz=fz*fz*(3-2*fz);
+  return lerp(
+    lerp(hash2(ix,iz),hash2(ix+1,iz),ux),
+    lerp(hash2(ix,iz+1),hash2(ix+1,iz+1),ux),
+    uz
+  );
+}
+
+function fbm(x,z){
+  let value=0,amplitude=.5;
+  for(let i=0;i<4;i++){
+    value+=noise(x,z)*amplitude;
+    x=x*2.03+17.2;
+    z=z*2.03-9.1;
+    amplitude*=.5;
+  }
+  return value;
+}
+
+function ground(x,z){
+  let h=(fbm(x*.035,z*.035)-.47)*6;
+  h+=Math.sin(x*.105+z*.035)*.42;
+  h+=Math.cos(z*.092-x*.025)*.3;
+
+  const crater=Math.hypot(x-30,z-29);
+  h-=Math.exp(-crater*crater/42)*3.8;
+  h+=Math.exp(-Math.pow(crater-8,2)/5)*1.4;
+
+  const ruins=Math.hypot(x-30,z+28);
+  h=lerp(h,1.1,1-smooth(7,18,ruins));
+
+  const spawn=Math.hypot(x,z-6);
+  h=lerp(h,0,1-smooth(4,11,spawn));
+  return h;
+}
+
+function biomeColor(x,z){
+  if(x<0 && z>=0) return [.075,.25,.22];
+  if(x>=0 && z>=0) return [.28,.155,.105];
+  if(x<0 && z<0) return [.155,.075,.22];
+  return [.12,.145,.19];
+}
+
+function terrainGeometry(){
+  const g=geometry();
+  const N=100,S=170;
+  for(let iz=0;iz<=N;iz++) for(let ix=0;ix<=N;ix++){
+    const x=(ix/N-.5)*S,z=(iz/N-.5)*S;
+    const y=ground(x,z);
+    const e=.25;
+    const n=norm([
+      ground(x-e,z)-ground(x+e,z),
+      e*2,
+      ground(x,z-e)-ground(x,z+e)
+    ]);
+    const base=biomeColor(x,z);
+    const variation=.78+hash2(ix,iz)*.35;
+    g.p.push(x,y,z);
+    g.n.push(...n);
+    g.c.push(base[0]*variation,base[1]*variation,base[2]*variation);
+  }
+  for(let iz=0;iz<N;iz++) for(let ix=0;ix<N;ix++){
+    const a=iz*(N+1)+ix,b=a+1,c=a+N+1,d=c+1;
+    g.i.push(a,c,b,b,c,d);
+  }
+  return g;
+}
+
+let randomSeed=0x41c6ce57;
+function rnd(){
+  randomSeed|=0;
+  randomSeed=randomSeed+0x6D2B79F5|0;
+  let t=randomSeed;
+  t=Math.imul(t^t>>>15,t|1);
+  t^=t+Math.imul(t^t>>>7,t|61);
+  return ((t^t>>>14)>>>0)/4294967296;
+}
+
+const cavePath=[
+  [-18,-8],[-23,-11],[-28,-15],[-33,-18],
+  [-37,-22],[-40,-27],[-39,-32]
+].map(([x,z])=>[x,ground(x,z)+2.05,z]);
+
+function nearCave(x,z,r=4){
+  return cavePath.some(p=>Math.hypot(x-p[0],z-p[2])<r);
+}
+
+function tunnelGeometry(){
+  const g=geometry();
+  const rings=[];
+  const sides=14,radius=3.15;
+  for(let i=0;i<cavePath.length;i++){
+    const prev=cavePath[Math.max(0,i-1)];
+    const next=cavePath[Math.min(cavePath.length-1,i+1)];
+    const tangent=norm([next[0]-prev[0],0,next[2]-prev[2]]);
+    const side=[-tangent[2],0,tangent[0]];
+    const ring=[];
+    for(let j=0;j<sides;j++){
+      const a=j/sides*TAU;
+      ring.push([
+        cavePath[i][0]+side[0]*Math.cos(a)*radius,
+        cavePath[i][1]+Math.sin(a)*radius,
+        cavePath[i][2]+side[2]*Math.cos(a)*radius
+      ]);
+    }
+    rings.push(ring);
+  }
+  for(let i=0;i<rings.length-1;i++) for(let j=0;j<sides;j++){
+    const k=(j+1)%sides;
+    const shade=.7+hash2(i,j)*.4;
+    quad(g,rings[i][j],rings[i+1][j],rings[i+1][k],rings[i][k],
+      [.12*shade,.075*shade,.17*shade]);
+  }
+  return g;
+}
+
+const meshes={
+  terrain:makeMesh(terrainGeometry()),
+  cube:makeMesh(cubeGeometry()),
+  octa:makeMesh(octaGeometry()),
+  crystal:makeMesh(crystalGeometry()),
+  sphere:makeMesh(sphereGeometry()),
+  sky:makeMesh(sphereGeometry(16,24)),
+  torus:makeMesh(torusGeometry()),
+  plant:makeMesh(plantGeometry()),
+  mushroom:makeMesh(mushroomGeometry()),
+  manta:makeMesh(mantaGeometry()),
+  tunnel:makeMesh(tunnelGeometry())
+};
+
+const rockData=[],plantData=[],crystalData=[],mushroomData=[],ruinData=[];
+const colliders=[];
+
+for(let i=0;i<210;i++){
+  const x=(rnd()-.5)*150,z=(rnd()-.5)*150;
+  if(Math.hypot(x,z)<7 || nearCave(x,z,3.8)) continue;
+  const s=.2+rnd()*1.15,sy=.25+rnd()*1.5;
+  const base=biomeColor(x,z).map(v=>v*1.55);
+  putInstance(rockData,x,ground(x,z)+sy*.25,z,rnd()*TAU,
+    s,sy,s*.8,0,base);
+}
+
+for(let i=0;i<46;i++){
+  const a=rnd()*TAU,r=82+rnd()*19;
+  const x=Math.cos(a)*r,z=Math.sin(a)*r;
+  const s=5+rnd()*10;
+  putInstance(rockData,x,ground(x,z)+s*.25,z,rnd()*TAU,
+    s,s*(.7+rnd()),s,0,[.075,.065,.12]);
+}
+
+for(let i=0;i<330;i++){
+  const x=(rnd()-.5)*145,z=(rnd()-.5)*145;
+  if(Math.hypot(x,z)<6 || nearCave(x,z,2.5)) continue;
+  if(x>0&&z>0&&rnd()<.82) continue;
+  if(x>0&&z<0&&rnd()<.55) continue;
+  const s=.35+rnd()*1.25;
+  const color=x<0
+    ? (z<0?[.7+rnd()*.3,.15,.85]:[.12,.85,.55+rnd()*.35])
+    : [.2,.52,.65];
+  putInstance(plantData,x,ground(x,z),z,rnd()*TAU,
+    s,s*(.75+rnd()*.7),s,.3+rnd()*.75,color,1);
+}
+
+for(let i=0;i<105;i++){
+  const x=-8-rnd()*58,z=-8-rnd()*58;
+  if(nearCave(x,z,2.5)) continue;
+  const s=.45+rnd()*2.25;
+  putInstance(mushroomData,x,ground(x,z),z,rnd()*TAU,
+    s,s,s,.45+rnd()*.85,
+    rnd()<.5?[.72,.15,1]:[.1,.72,.82],1);
+}
+
+for(let i=0;i<145;i++){
+  const x=7+rnd()*61,z=7+rnd()*61;
+  if(Math.hypot(x,z)>74) continue;
+  const s=.18+rnd()*.48,sy=.5+rnd()*2.8;
+  const color=rnd()<.55?[1,.32,.08]:(rnd()<.5?[.13,.85,1]:[.65,.2,1]);
+  putInstance(crystalData,x,ground(x,z)+sy*.62,z,rnd()*TAU,
+    s,sy,s,.35+rnd()*1.25,color);
+}
+
+for(let i=1;i<cavePath.length;i++){
+  const p=cavePath[i];
+  for(let j=0;j<5;j++){
+    const x=p[0]+(rnd()-.5)*3.7,z=p[2]+(rnd()-.5)*3.7;
+    const s=.12+rnd()*.26,sy=.25+rnd()*.8;
+    putInstance(crystalData,x,ground(x,z)+sy*.55,z,rnd()*TAU,
+      s,sy,s,1.2,[.12+rnd()*.3,.65,1]);
+  }
+}
+
+/* A few luminous trail markers near the landing site. */
+for(const [x,z] of [[-3,1],[4,-2],[-6,-4],[7,5]]){
+  putInstance(crystalData,x,ground(x,z)+.6,z,rnd()*TAU,
+    .18,1,.18,.85,[.18,.8,1]);
+}
+
+const ruinCenter=[30,ground(30,-28),-28];
+
+for(let i=0;i<12;i++){
+  const a=i/12*TAU;
+  const x=30+Math.cos(a)*9,z=-28+Math.sin(a)*9;
+  const base=ground(x,z);
+  const h=i%4===1?1.8+rnd():3.8+rnd()*2;
+  const yaw=-a;
+  putInstance(ruinData,x,base+h/2,z,yaw,1.15,h,1.15,0,[.2,.21,.29]);
+  putInstance(ruinData,x,base+h*.62,z,yaw,1.2,.09,1.2,1.4,[.12,.8,1]);
+  colliders.push({x,z,r:.85});
+}
+
+for(const z of [-34,-22]){
+  const base=ground(30,z);
+  putInstance(ruinData,27.7,base+2.4,z,0,1,4.8,1,0,[.22,.21,.3]);
+  putInstance(ruinData,32.3,base+2.4,z,0,1,4.8,1,0,[.22,.21,.3]);
+  putInstance(ruinData,30,base+4.8,z,0,5.6,.65,1,0,[.22,.21,.3]);
+  colliders.push({x:27.7,z,r:.8},{x:32.3,z,r:.8});
+}
+
+putInstance(ruinData,30,ruinCenter[1]+.5,-28,0,2,1,2,.15,[.22,.25,.32]);
+putInstance(ruinData,30,ruinCenter[1]+1.02,-28,0,1.25,.06,1.25,1.6,[.3,.12,.65]);
+
+for(let i=0;i<34;i++){
+  const a=rnd()*TAU,r=4+rnd()*13;
+  const x=30+Math.cos(a)*r,z=-28+Math.sin(a)*r;
+  const s=.35+rnd()*1.1;
+  putInstance(ruinData,x,ground(x,z)+s*.25,z,rnd()*TAU,
+    s,s*.45,s*.7,0,[.17,.18,.25]);
+}
+
+const batches=[
+  makeBatch(meshes.octa,rockData),
+  makeBatch(meshes.plant,plantData),
+  makeBatch(meshes.mushroom,mushroomData),
+  makeBatch(meshes.crystal,crystalData),
+  makeBatch(meshes.cube,ruinData)
+];
+
+/* ------------------------- Discoveries and wildlife ------------------------- */
+
+function artifact(id,name,kind,x,z,size,color,lore){
+  const y=ground(x,z)+size+.3;
+  return {
+    id,name,kind,pos:[x,y,z],home:[x,y,z],size,color,lore,
+    vel:[0,0,0],spin:rnd()*TAU,heldBy:null,found:false
+  };
+}
+
+const caveEnd=cavePath[cavePath.length-1];
+const artifacts=[
+  artifact('seed','Echo Seed','crystal',-18,22,.52,[.2,1,.62],
+    'The seed repeats sounds that have not happened yet. Its harmonic pattern matches an empty socket in the Sepulcher.'),
+  artifact('eye',"Cartographer's Eye",'eye',caveEnd[0],caveEnd[2],.48,[.28,.68,1],
+    'The iris contains a map of Nacre as seen from below. A second world seems to occupy the same coordinates.'),
+  artifact('pearl','Sunless Pearl','sphere',30,29,.5,[1,.27,.09],
+    'It is warm despite the rain. Tiny shadows orbit within it, eclipsing a star that no longer exists.'),
+  artifact('lattice','Memory Lattice','torus',39,-20,.58,[.72,.25,1],
+    'Each intersection stores the final thought of a different historian. All of them mention an open door.'),
+  artifact('molt','Molt of the Above','manta',-49,-41,.65,[.22,.8,.9],
+    'Shed by a sky manta, yet heavier than stone. When released, it always tries to fall upward.')
+];
+
+const starLock={
+  name:'The Empty Star Lock',
+  pos:[30,ruinCenter[1]+1.5,-28],
+  lore:'The mechanism is waiting for a living harmonic key. Something in the Vesper Mire sings on the same frequency.'
+};
+
+const zones=[
+  {name:'Vesper Mire',x:-24,z:24,r:15,text:'The water reflects constellations invisible above you. Something small follows your lamp.',seen:false},
+  {name:'The Glass Wastes',x:35,z:34,r:18,text:'Each crystal is growing toward a different horizon. The sand clicks beneath your feet.',seen:false},
+  {name:'Mycelial Bloom',x:-48,z:-39,r:18,text:'The fungal canopy exchanges light in slow, deliberate sentences.',seen:false},
+  {name:'Throat of Nacre',x:-23,z:-11,r:7,text:'The cave exhales cold air. Its walls bear tool marks older than the stone around them.',seen:false},
+  {name:'The Sepulcher',x:30,z:-28,r:13,text:'Twelve monuments. Thirteen shadows. The central socket is still warm.',seen:false},
+  {name:'The Impact Scar',x:30,z:29,r:8,text:'There was no meteorite. Whatever landed here unfolded itself and walked away.',seen:false}
+];
+
+const creatures=[];
+for(let i=0;i<9;i++){
+  const x=(rnd()-.5)*115,z=(rnd()-.5)*115;
+  creatures.push({
+    type:'Skittering Vesper',kind:'land',x,z,y:ground(x,z)+.5,
+    yaw:rnd()*TAU,phase:rnd()*TAU,speed:.45+rnd()*.55,
+    color:rnd()<.5?[.18,.85,.52]:[.65,.25,.9],scanned:false
+  });
+}
+for(let i=0;i<7;i++){
+  const x=(rnd()-.5)*110,z=(rnd()-.5)*110;
+  creatures.push({
+    type:'Ribbon Manta',kind:'air',x,z,y:ground(x,z)+8,
+    yaw:rnd()*TAU,phase:rnd()*TAU,speed:1.2+rnd(),
+    color:[.24+rnd()*.2,.36,.8+rnd()*.2],scanned:false
+  });
+}
+
+/* ------------------------- Native HUD texture ------------------------- */
+
+const hudCanvas=document.createElement('canvas');
+hudCanvas.width=1024;
+hudCanvas.height=512;
+const hudContext=hudCanvas.getContext('2d');
+const hudTexture=gl.createTexture();
+
+gl.bindTexture(gl.TEXTURE_2D,hudTexture);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,hudCanvas);
+
+const hudVAO=gl.createVertexArray();
+gl.bindVertexArray(hudVAO);
+const hudBuffer=gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER,hudBuffer);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([
+  -.5,-.5,0,0,  .5,-.5,1,0,  .5,.5,1,1,
+  -.5,-.5,0,0,  .5,.5,1,1,  -.5,.5,0,1
+]),gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0,2,gl.FLOAT,false,16,0);
+gl.enableVertexAttribArray(1);
+gl.vertexAttribPointer(1,2,gl.FLOAT,false,16,8);
+gl.bindVertexArray(null);
+
+let worldTime=0;
+let hudUntil=12;
+let journalPinned=false;
+let toastTitle='FIELD RECORDER ONLINE';
+let toastBody='Scan anything unusual. Squeeze near a relic to hold it; release while moving your hand to throw.';
+const journal=[];
+
+function wrappedText(ctx,text,x,y,maxWidth,lineHeight,maxLines=5){
+  const words=text.split(' ');
+  let line='',lines=0;
+  for(const word of words){
+    const test=line?line+' '+word:word;
+    if(ctx.measureText(test).width>maxWidth && line){
+      ctx.fillText(line,x,y);
+      y+=lineHeight;
+      lines++;
+      line=word;
+      if(lines>=maxLines) return y;
+    }else line=test;
+  }
+  if(line) ctx.fillText(line,x,y);
+  return y+lineHeight;
+}
+
+function refreshHUD(){
+  const c=hudContext;
+  c.clearRect(0,0,1024,512);
+  c.fillStyle='rgba(4,12,24,.91)';
+  c.fillRect(8,8,1008,496);
+  c.strokeStyle='rgba(90,255,222,.75)';
+  c.lineWidth=3;
+  c.strokeRect(10,10,1004,492);
+
+  c.fillStyle='#79ffe1';
+  c.font='500 24px system-ui';
+  c.fillText('NACRE // XENOBIOLOGICAL FIELD RECORDER',42,56);
+
+  c.fillStyle='#899fb9';
+  c.font='20px monospace';
+  const weatherNames=['SPORE DRIFT','ION RAIN','STATIC TEMPEST'];
+  c.fillText(`T+${Math.floor(worldTime/60).toString().padStart(2,'0')}:${Math.floor(worldTime%60).toString().padStart(2,'0')}  ${weatherNames[weather]}  RELICS ${artifacts.filter(a=>a.found).length}/${artifacts.length}`,42,91);
+
+  c.fillStyle='#e0d0ff';
+  c.font='600 34px system-ui';
+  c.fillText(journalPinned?'FIELD JOURNAL':toastTitle,42,145);
+
+  c.fillStyle='#c0d6df';
+  c.font='25px system-ui';
+  if(journalPinned){
+    const entries=journal.slice(-5);
+    if(!entries.length) c.fillText('No discoveries recorded.',42,195);
+    entries.forEach((entry,i)=>c.fillText('◆ '+entry,42,195+i*48));
+    c.fillStyle='#6f8d9d';
+    c.font='19px system-ui';
+    c.fillText('B / Y: close journal',42,465);
+  }else{
+    wrappedText(c,toastBody,42,195,930,37,5);
+    c.fillStyle='#6f8d9d';
+    c.font='19px system-ui';
+    c.fillText('TRIGGER: SCAN   •   SQUEEZE: GRAB / THROW   •   A / X: LAMP',42,465);
+  }
+
+  gl.bindTexture(gl.TEXTURE_2D,hudTexture);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+  gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,hudCanvas);
+}
+
+function announce(title,body,record=true){
+  toastTitle=title;
+  toastBody=body;
+  hudUntil=worldTime+9;
+  if(record){
+    journal.push(title);
+    if(journal.length>20) journal.shift();
+  }
+  refreshHUD();
+}
+
+/* ------------------------- Weather particles ------------------------- */
+
+const particleCount=700;
+const particleSeeds=new Float32Array(particleCount*4);
+for(let i=0;i<particleSeeds.length;i++) particleSeeds[i]=rnd();
+
+const particleVAO=gl.createVertexArray();
+gl.bindVertexArray(particleVAO);
+const particleBuffer=gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER,particleBuffer);
+gl.bufferData(gl.ARRAY_BUFFER,particleSeeds,gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0,4,gl.FLOAT,false,16,0);
+gl.bindVertexArray(null);
+
+/* ------------------------- Session and player state ------------------------- */
+
+let session=null;
+let referenceSpace=null;
+let lastFrameTime=0;
+let weather=0;
+let flash=0;
+let fogColor=[.025,.045,.075];
+let lampOn=true;
+let ruinsAwake=false;
+let pulses=[];
+const controllerStates=new Map();
+
+const rig={x:0,y:ground(0,8),z:8,yaw:0};
+let rigMatrix=M.identity();
+let inverseRig=M.identity();
+let playerHead=[0,1.7,8];
+
+function updateRigMatrices(){
+  rigMatrix=M.mul(M.t(rig.x,rig.y,rig.z),M.ry(rig.yaw));
+  inverseRig=M.mul(M.ry(-rig.yaw),M.t(-rig.x,-rig.y,-rig.z));
+}
+updateRigMatrices();
+
+function controllerState(source){
+  if(!controllerStates.has(source)){
+    controllerStates.set(source,{
+      source,rayM:null,gripM:null,velocity:[0,0,0],lastGrip:null,
+      buttons:[],turnLatch:false,scanRequest:false,grabRequest:false,releaseRequest:false
+    });
+  }
+  return controllerStates.get(source);
+}
+
+function syncSources(){
+  if(!session) return;
+  const live=new Set(session.inputSources);
+  for(const source of live) controllerState(source);
+  for(const [source,state] of controllerStates){
+    if(!live.has(source)){
+      for(const a of artifacts) if(a.heldBy===source) a.heldBy=null;
+      controllerStates.delete(source);
+    }
+  }
+}
+
+function stick(gamepad){
+  if(!gamepad) return [0,0];
+  const x=gamepad.axes.length>=4?gamepad.axes[2]:(gamepad.axes[0]||0);
+  const y=gamepad.axes.length>=4?gamepad.axes[3]:(gamepad.axes[1]||0);
+  return [
+    Math.abs(x)>.16?x:0,
+    Math.abs(y)>.16?y:0
+  ];
+}
+
+function snapTurn(angle,viewerPose){
+  const p=viewerPose.transform.position;
+  const oldOffset=rotateXZ(p.x,p.z,rig.yaw);
+  const newOffset=rotateXZ(p.x,p.z,rig.yaw+angle);
+  rig.x+=oldOffset[0]-newOffset[0];
+  rig.z+=oldOffset[1]-newOffset[1];
+  rig.yaw+=angle;
+}
+
+function resolveCollision(x,z){
+  let r=Math.hypot(x,z);
+  if(r>75){x*=75/r;z*=75/r;}
+  for(const c of colliders){
+    let dx=x-c.x,dz=z-c.z;
+    let d=Math.hypot(dx,dz);
+    const minimum=c.r+.28;
+    if(d<minimum){
+      if(d<.001){dx=1;dz=0;d=1;}
+      x=c.x+dx/d*minimum;
+      z=c.z+dz/d*minimum;
+    }
+  }
+  return [x,z];
+}
+
+function pollInputs(dt,viewerPose){
+  let moveX=0,moveY=0,sprint=false;
+
+  for(const [source,state] of controllerStates){
+    const gp=source.gamepad;
+    if(!gp) continue;
+    const [x,y]=stick(gp);
+
+    if(source.handedness==='left'){
+      moveX+=x;
+      moveY+=y;
+      sprint=!!gp.buttons[3]?.pressed;
+    }else if(source.handedness==='right'){
+      if(Math.abs(x)>.72&&!state.turnLatch){
+        snapTurn(x>0?-PI/6:PI/6,viewerPose);
+        state.turnLatch=true;
+      }
+      if(Math.abs(x)<.25) state.turnLatch=false;
+    }
+
+    const pressed=i=>!!gp.buttons[i]?.pressed;
+    if(pressed(4)&&!state.buttons[4]){
+      lampOn=!lampOn;
+      announce(lampOn?'SUIT LAMP ENABLED':'SUIT LAMP DISABLED',
+        lampOn?'The nearby stone drinks most of the light.':'Your eyes adjust to the living glow.',false);
+    }
+    if(pressed(5)&&!state.buttons[5]){
+      journalPinned=!journalPinned;
+      refreshHUD();
+    }
+    state.buttons=gp.buttons.map(b=>b.pressed);
+  }
+
+  updateRigMatrices();
+  const headMatrix=M.mul(rigMatrix,new Float32Array(viewerPose.transform.matrix));
+  let forward=M.dir(headMatrix,[0,0,-1]);
+  forward[1]=0;
+  forward=norm(forward);
+  const right=[-forward[2],0,forward[0]];
+
+  const magnitude=Math.hypot(moveX,moveY);
+  if(magnitude>.01){
+    const speed=(sprint?4.4:2.35)*dt/Math.max(1,magnitude);
+    const dx=(right[0]*moveX-forward[0]*moveY)*speed;
+    const dz=(right[2]*moveX-forward[2]*moveY)*speed;
+    playerHead=M.point(rigMatrix,[
+      viewerPose.transform.position.x,
+      viewerPose.transform.position.y,
+      viewerPose.transform.position.z
+    ]);
+    const resolved=resolveCollision(playerHead[0]+dx,playerHead[2]+dz);
+    rig.x+=resolved[0]-playerHead[0];
+    rig.z+=resolved[1]-playerHead[2];
+  }
+
+  updateRigMatrices();
+  playerHead=M.point(rigMatrix,[
+    viewerPose.transform.position.x,
+    viewerPose.transform.position.y,
+    viewerPose.transform.position.z
+  ]);
+  rig.y=lerp(rig.y,ground(playerHead[0],playerHead[2]),Math.min(1,dt*9));
+  updateRigMatrices();
+}
+
+function rayHit(origin,direction,position,maxDistance=25,extraRadius=0){
+  const to=sub(position,origin);
+  const along=dot(to,direction);
+  if(along<0||along>maxDistance) return null;
+  const perpendicular=lengthV(sub(to,scaleV(direction,along)));
+  const radius=extraRadius+.09+along*.025;
+  if(perpendicular>radius) return null;
+  return perpendicular+along*.004;
+}
+
+function discoverArtifact(a){
+  if(!a.found){
+    a.found=true;
+    announce(a.name,a.lore);
+  }else announce(a.name,a.lore,false);
+  pulses.push({pos:[...a.pos],age:0,color:a.color});
+}
+
+function scan(state){
+  if(!state.rayM) return;
+  const origin=M.point(state.rayM,[0,0,0]);
+  const direction=norm(M.dir(state.rayM,[0,0,-1]));
+  let best=null,bestScore=Infinity;
+
+  for(const a of artifacts){
+    const score=rayHit(origin,direction,a.pos,25,a.size*.55);
+    if(score!==null&&score<bestScore){best={type:'artifact',value:a};bestScore=score;}
+  }
+  for(const c of creatures){
+    const score=rayHit(origin,direction,[c.x,c.y,c.z],22,c.kind==='air'?.8:.35);
+    if(score!==null&&score<bestScore){best={type:'creature',value:c};bestScore=score;}
+  }
+  const lockScore=rayHit(origin,direction,starLock.pos,25,.8);
+  if(lockScore!==null&&lockScore<bestScore) best={type:'lock',value:starLock};
+
+  if(best?.type==='artifact'){
+    discoverArtifact(best.value);
+  }else if(best?.type==='creature'){
+    const c=best.value;
+    c.scanned=true;
+    announce(c.type,c.kind==='air'
+      ?'It navigates by tasting electrical charge. Its wings are translucent in every spectrum except visible light.'
+      :'A cautious hexapod. It stores moisture in its luminous dorsal spines and flees sudden movement.',!journal.includes(c.type));
+  }else if(best?.type==='lock'){
+    announce(starLock.name,ruinsAwake
+      ?'The Echo Seed has awakened the mechanism. The orbiting rings are calculating a route somewhere beneath the planet.'
+      :starLock.lore,!journal.includes(starLock.name));
+  }else{
+    const p=add(origin,scaleV(direction,7));
+    pulses.push({pos:p,age:0,color:[.2,.8,1]});
+    announce('NO CLEAR RESONANCE','Move closer or center the object in the scanning ray. Living organisms and artifacts return the strongest signals.',false);
+  }
+}
+
+function beginGrab(source,state){
+  if(!state.gripM&&!state.rayM) return;
+  const grip=state.gripM?M.point(state.gripM,[0,0,0]):M.point(state.rayM,[0,0,0]);
+  let best=null,bestDistance=.85;
+
+  for(const a of artifacts){
+    if(a.heldBy) continue;
+    const d=lengthV(sub(a.pos,grip));
+    if(d<bestDistance){best=a;bestDistance=d;}
+  }
+
+  if(!best&&state.rayM){
+    const origin=M.point(state.rayM,[0,0,0]);
+    const direction=norm(M.dir(state.rayM,[0,0,-1]));
+    let score=Infinity;
+    for(const a of artifacts){
+      if(a.heldBy) continue;
+      const hit=rayHit(origin,direction,a.pos,3.5,a.size*.7);
+      if(hit!==null&&hit<score){best=a;score=hit;}
+    }
+  }
+
+  if(best){
+    best.heldBy=source;
+    best.vel=[0,0,0];
+    if(!best.found) discoverArtifact(best);
+  }
+}
+
+function endGrab(source,state){
+  for(const a of artifacts){
+    if(a.heldBy===source){
+      a.heldBy=null;
+      a.vel=scaleV(state.velocity,1.35);
+    }
+  }
+}
+
+function updateControllers(frame,dt){
+  for(const source of session.inputSources){
+    const state=controllerState(source);
+    const rayPose=frame.getPose(source.targetRaySpace,referenceSpace);
+    const gripPose=source.gripSpace?frame.getPose(source.gripSpace,referenceSpace):null;
+
+    state.rayM=rayPose
+      ?M.mul(rigMatrix,new Float32Array(rayPose.transform.matrix)):null;
+    state.gripM=gripPose
+      ?M.mul(rigMatrix,new Float32Array(gripPose.transform.matrix)):null;
+
+    if(state.gripM){
+      const p=M.point(state.gripM,[0,0,0]);
+      if(state.lastGrip&&dt>0){
+        const instantaneous=scaleV(sub(p,state.lastGrip),1/dt);
+        state.velocity=state.velocity.map((v,i)=>lerp(v,instantaneous[i],.45));
+      }
+      state.lastGrip=p;
+    }else state.lastGrip=null;
+
+    if(state.scanRequest){state.scanRequest=false;scan(state);}
+    if(state.grabRequest){state.grabRequest=false;beginGrab(source,state);}
+    if(state.releaseRequest){state.releaseRequest=false;endGrab(source,state);}
+  }
+}
+
+function updateArtifacts(dt){
+  for(const a of artifacts){
+    a.spin+=dt*(.35+lengthV(a.vel)*.08);
+
+    if(a.heldBy){
+      const state=controllerStates.get(a.heldBy);
+      const hand=state&&(state.gripM||state.rayM);
+      if(hand){
+        a.pos=M.point(hand,[0,0,-.14]);
+        a.vel=[...state.velocity];
+      }else a.heldBy=null;
+    }else{
+      a.vel[1]-=2.75*dt;
+      a.pos=add(a.pos,scaleV(a.vel,dt));
+      const floor=ground(a.pos[0],a.pos[2])+a.size*.55;
+
+      if(a.pos[1]<floor){
+        a.pos[1]=floor;
+        if(a.vel[1]<-.45) a.vel[1]*=-.34;
+        else a.vel[1]=0;
+        a.vel[0]*=Math.pow(.18,dt);
+        a.vel[2]*=Math.pow(.18,dt);
+      }
+    }
+
+    if(a.pos[1]<-12||Math.hypot(a.pos[0],a.pos[2])>86){
+      a.pos=[...a.home];
+      a.vel=[0,0,0];
+      a.heldBy=null;
+    }
+  }
+
+  if(!ruinsAwake){
+    const seed=artifacts.find(a=>a.id==='seed');
+    if(!seed.heldBy&&lengthV(sub(seed.pos,starLock.pos))<1.7){
+      ruinsAwake=true;
+      seed.vel[1]=1.8;
+      announce('THE SEPULCHER ANSWERS',
+        'The Echo Seed fits without touching the socket. Three ancient rings begin turning, and every crystal on Nacre rings in reply.');
+      for(let i=0;i<6;i++){
+        pulses.push({pos:[30,ruinCenter[1]+1+i*.45,-28],age:-i*.12,color:[.65,.2,1]});
+      }
+    }
+  }
+}
+
+function updateCreatures(dt){
+  for(const c of creatures){
+    const dx=c.x-playerHead[0],dz=c.z-playerHead[2];
+    const d=Math.hypot(dx,dz);
+    let speed=c.speed;
+
+    if(d<(c.kind==='air'?9:5)){
+      c.yaw=Math.atan2(dx,dz);
+      speed*=3;
+    }else c.yaw+=Math.sin(worldTime*.35+c.phase)*dt*.45;
+
+    c.x+=Math.sin(c.yaw)*speed*dt;
+    c.z+=Math.cos(c.yaw)*speed*dt;
+
+    if(Math.hypot(c.x,c.z)>70){
+      c.yaw=Math.atan2(-c.x,-c.z);
+    }
+
+    c.y=ground(c.x,c.z)+(c.kind==='air'
+      ?7+Math.sin(worldTime*.7+c.phase)*2
+      :.5+Math.sin(worldTime*5+c.phase)*.05);
+  }
+
+  for(const p of pulses) p.age+=dt;
+  pulses=pulses.filter(p=>p.age<.9);
+}
+
+function checkZones(){
+  for(const z of zones){
+    if(!z.seen&&Math.hypot(playerHead[0]-z.x,playerHead[2]-z.z)<z.r){
+      z.seen=true;
+      announce(z.name,z.text);
+      break;
+    }
+  }
+}
+
+/* ------------------------- Rendering ------------------------- */
+
+function setCommon(program,view,projection,camera){
+  gl.useProgram(program.p);
+  gl.uniformMatrix4fv(program.u.uView,false,view);
+  gl.uniformMatrix4fv(program.u.uProj,false,projection);
+  gl.uniformMatrix4fv(program.u.uModel,false,M.identity());
+  gl.uniform1f(program.u.uTime,worldTime);
+  gl.uniform3fv(program.u.uCamera,camera);
+  gl.uniform3fv(program.u.uFog,fogColor);
+  gl.uniform1f(program.u.uFlash,flash);
+  gl.uniform1f(program.u.uLamp,lampOn?1:0);
+}
+
+function drawMesh(mesh,matrix,color=[1,1,1],glow=0){
+  gl.uniformMatrix4fv(worldProgram.u.uModel,false,matrix);
+  gl.uniform3fv(worldProgram.u.uTint,color);
+  gl.uniform1f(worldProgram.u.uEmissive,glow);
+  gl.bindVertexArray(mesh.vao);
+  gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_INT,0);
+}
+
+function drawArtifact(a){
+  const rotation=[a.spin*.45,a.spin,a.spin*.22];
+  if(a.kind==='eye'){
+    drawMesh(meshes.torus,model(a.pos,a.size,rotation),a.color,1.7);
+    drawMesh(meshes.sphere,model(a.pos,a.size*.42,rotation),[.7,.9,1],2.2);
+  }else{
+    const mesh=a.kind==='crystal'?meshes.crystal:
+      a.kind==='sphere'?meshes.sphere:
+      a.kind==='torus'?meshes.torus:
+      a.kind==='manta'?meshes.manta:meshes.octa;
+    drawMesh(mesh,model(a.pos,a.size,rotation),a.color,a.found?1.65:1.15);
+  }
+}
+
+function drawCreature(c){
+  const base=M.mul(M.t(c.x,c.y,c.z),M.ry(c.yaw));
+  if(c.kind==='air'){
+    const roll=Math.sin(worldTime*2+c.phase)*.16;
+    const m=M.mul(base,M.rz(roll));
+    drawMesh(meshes.manta,M.mul(m,M.s(1.45,1,1.45)),c.color,.38);
+    return;
+  }
+
+  drawMesh(meshes.sphere,M.mul(base,M.s(.48,.28,.7)),c.color,.15);
+  drawMesh(meshes.sphere,
+    M.mul(base,M.mul(M.t(0,.04,.62),M.s(.27,.23,.3))),
+    scaleV(c.color,1.2),.2);
+
+  for(const side of [-1,1]) for(let j=0;j<3;j++){
+    const leg=M.mul(base,
+      M.mul(M.t(side*.39,-.2,(j-1)*.38),
+      M.mul(M.rz(side*.55),M.s(.055,.36,.055))));
+    drawMesh(meshes.cube,leg,scaleV(c.color,.55),0);
+  }
+
+  drawMesh(meshes.crystal,
+    M.mul(base,M.mul(M.t(0,.42,-.05),M.s(.12,.3,.12))),
+    c.color,1.5);
+}
+
+function renderWorld(view,projection,camera){
+  setCommon(worldProgram,view,projection,camera);
+  drawMesh(meshes.terrain,M.identity());
+  drawMesh(meshes.tunnel,M.identity(),[.85,.75,1],.02);
+
+  drawMesh(meshes.sphere,
+    model([caveEnd[0],caveEnd[1],caveEnd[2]],[6.2,4.2,6.2]),
+    [.105,.055,.16],.035);
+
+  setCommon(instanceProgram,view,projection,camera);
+  for(const batch of batches){
+    gl.bindVertexArray(batch.mesh.vao);
+    gl.drawElementsInstanced(
+      gl.TRIANGLES,batch.mesh.count,gl.UNSIGNED_INT,0,batch.count
+    );
+  }
+
+  setCommon(worldProgram,view,projection,camera);
+
+  for(let i=0;i<3;i++){
+    const speed=ruinsAwake?.45+i*.19:.045+i*.015;
+    const y=ruinCenter[1]+2.5+i*.58+
+      (ruinsAwake?Math.sin(worldTime*1.4+i)*.2:0);
+    drawMesh(meshes.torus,
+      model([30,y,-28],[2.1-i*.35,2.1-i*.35,2.1-i*.35],
+        [i*.42,worldTime*speed*(i%2?-1:1),i*.3]),
+      ruinsAwake?[.52,.18,1]:[.15,.32,.42],
+      ruinsAwake?2.1:.3);
+  }
+
+  for(const a of artifacts) drawArtifact(a);
+  for(const c of creatures) drawCreature(c);
+
+  for(const p of pulses){
+    if(p.age<0) continue;
+    const s=.06+p.age*.85;
+    drawMesh(meshes.sphere,model(p.pos,s),p.color,Math.max(0,2.2-p.age*2));
+  }
+
+  for(const [source,state] of controllerStates){
+    if(state.rayM){
+      const color=source.handedness==='left'?[.2,.8,1]:[.75,.3,1];
+      const ray=M.mul(state.rayM,
+        M.mul(M.t(0,0,-2),M.s(.006,.006,4)));
+      drawMesh(meshes.cube,ray,color,.7);
+    }
+    if(state.gripM){
+      drawMesh(meshes.cube,
+        M.mul(state.gripM,M.s(.075,.045,.13)),
+        [.25,.5,.6],.25);
+    }
+  }
+}
+
+function render(viewerPose,view){
+  const viewport=view.viewport;
+  gl.viewport(viewport.x,viewport.y,viewport.width,viewport.height);
+
+  const projection=new Float32Array(view.projectionMatrix);
+  const xrView=new Float32Array(view.transform.inverse.matrix);
+  const viewMatrix=M.mul(xrView,inverseRig);
+  const vp=view.transform.position;
+  const camera=M.point(rigMatrix,[vp.x,vp.y,vp.z]);
+
+  gl.disable(gl.DEPTH_TEST);
+  gl.depthMask(false);
+  gl.disable(gl.BLEND);
+  gl.useProgram(skyProgram.p);
+  gl.uniformMatrix4fv(skyProgram.u.uView,false,viewMatrix);
+  gl.uniformMatrix4fv(skyProgram.u.uProj,false,projection);
+  gl.uniformMatrix4fv(skyProgram.u.uModel,false,model(camera,190));
+  gl.uniform1f(skyProgram.u.uTime,worldTime);
+  gl.uniform1f(skyProgram.u.uFlash,flash);
+  gl.bindVertexArray(meshes.sky.vao);
+  gl.drawElements(gl.TRIANGLES,meshes.sky.count,gl.UNSIGNED_INT,0);
+
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthMask(true);
+  renderWorld(viewMatrix,projection,camera);
+
+  gl.useProgram(weatherProgram.p);
+  gl.uniformMatrix4fv(weatherProgram.u.uView,false,viewMatrix);
+  gl.uniformMatrix4fv(weatherProgram.u.uProj,false,projection);
+  gl.uniform3fv(weatherProgram.u.uCenter,playerHead);
+  gl.uniform1f(weatherProgram.u.uTime,worldTime);
+  gl.uniform1f(weatherProgram.u.uWeather,weather);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  gl.depthMask(false);
+  gl.bindVertexArray(particleVAO);
+  gl.drawArrays(gl.POINTS,0,particleCount);
+
+  if(worldTime<hudUntil||journalPinned){
+    gl.disable(gl.DEPTH_TEST);
+    gl.useProgram(hudProgram.p);
+    gl.uniformMatrix4fv(hudProgram.u.uProj,false,projection);
+    gl.uniform1f(hudProgram.u.uAlpha,.96);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D,hudTexture);
+    gl.uniform1i(hudProgram.u.uTex,0);
+    gl.bindVertexArray(hudVAO);
+    gl.drawArrays(gl.TRIANGLES,0,6);
+  }
+
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
+  gl.bindVertexArray(null);
+}
+
+/* ------------------------- Main XR loop ------------------------- */
+
+function onXRFrame(timestamp,frame){
+  if(!session) return;
+
+  const dt=lastFrameTime?Math.min(.05,(timestamp-lastFrameTime)/1000):.016;
+  lastFrameTime=timestamp;
+  worldTime+=dt;
+
+  const newWeather=Math.floor(worldTime/42)%3;
+  if(newWeather!==weather){
+    weather=newWeather;
+    const names=['SPORE DRIFT','ION RAIN','STATIC TEMPEST'];
+    const descriptions=[
+      'The air fills with bioluminescent spores. The fungal canopy is communicating again.',
+      'Charged rain is approaching. The glass formations are storing the charge.',
+      'Electrical pressure is rising. Sky mantas climb above the violet flashes.'
+    ];
+    announce(names[weather],descriptions[weather],false);
+  }
+
+  flash=weather===2
+    ?Math.pow(Math.max(0,Math.sin(worldTime*2.73+Math.sin(worldTime*.31)*8)),52)*1.4
+    :0;
+
+  const fogs=[
+    [.025,.055,.07],
+    [.025,.045,.075],
+    [.065,.025,.09]
+  ];
+  fogColor=fogs[weather];
+
+  const viewerPose=frame.getViewerPose(referenceSpace);
+  if(!viewerPose){
+    session.requestAnimationFrame(onXRFrame);
+    return;
+  }
+
+  syncSources();
+  updateRigMatrices();
+  playerHead=M.point(rigMatrix,[
+    viewerPose.transform.position.x,
+    viewerPose.transform.position.y,
+    viewerPose.transform.position.z
+  ]);
+
+  pollInputs(dt,viewerPose);
+
+  playerHead=M.point(rigMatrix,[
+    viewerPose.transform.position.x,
+    viewerPose.transform.position.y,
+    viewerPose.transform.position.z
+  ]);
+
+  updateControllers(frame,dt);
+  updateArtifacts(dt);
+  updateCreatures(dt);
+  checkZones();
+
+  const layer=session.renderState.baseLayer;
+  gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);
+  gl.disable(gl.SCISSOR_TEST);
+  gl.clearColor(fogColor[0],fogColor[1],fogColor[2],1);
+  gl.clearDepth(1);
+  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.disable(gl.CULL_FACE);
+
+  for(const view of viewerPose.views) render(viewerPose,view);
+
+  session.requestAnimationFrame(onXRFrame);
+}
+
+async function enterVR(){
+  enterButton.disabled=true;
+  statusEl.textContent='Requesting immersive-vr session…';
+
+  try{
+    session=await navigator.xr.requestSession('immersive-vr',{
+      requiredFeatures:['local-floor']
+    });
+
+    await gl.makeXRCompatible();
+
+    const layer=new XRWebGLLayer(session,gl,{
+      alpha:false,
+      antialias:true,
+      depth:true,
+      stencil:false
+    });
+
+    session.updateRenderState({
+      baseLayer:layer,
+      depthNear:.05,
+      depthFar:400
+    });
+
+    referenceSpace=await session.requestReferenceSpace('local-floor');
+
+    session.addEventListener('selectstart',event=>{
+      const state=controllerStates.get(event.inputSource);
+      if(state) state.scanRequest=true;
+    });
+    session.addEventListener('squeezestart',event=>{
+      const state=controllerStates.get(event.inputSource);
+      if(state) state.grabRequest=true;
+    });
+    session.addEventListener('squeezeend',event=>{
+      const state=controllerStates.get(event.inputSource);
+      if(state) state.releaseRequest=true;
+    });
+
+    session.addEventListener('end',()=>{
+      for(const a of artifacts) a.heldBy=null;
+      controllerStates.clear();
+      session=null;
+      referenceSpace=null;
+      gate.style.display='grid';
+      enterButton.disabled=false;
+      statusEl.textContent='Expedition suspended. Your discoveries remain in the field recorder.';
+    });
+
+    gate.style.display='none';
+    lastFrameTime=0;
+    worldTime=0;
+    weather=0;
+    announce('FIELD RECORDER ONLINE',
+      'Left stick moves; right stick turns. Trigger scans. Squeeze grabs nearby relics. Carry the Echo Seed to the Sepulcher if you dare.',false);
+
+    session.requestAnimationFrame(onXRFrame);
+  }catch(error){
+    session=null;
+    enterButton.disabled=false;
+    statusEl.textContent='Unable to enter VR: '+error.message;
+  }
+}
+
+enterButton.addEventListener('click',enterVR);
+
+refreshHUD();
+
+(async()=>{
+  if(!navigator.xr){
+    statusEl.textContent='WebXR is unavailable. No fallback experience is provided.';
+    return;
+  }
+  try{
+    const supported=await navigator.xr.isSessionSupported('immersive-vr');
+    if(supported){
+      enterButton.disabled=false;
+      statusEl.textContent='Immersive VR available. The expedition is ready.';
+    }else{
+      statusEl.textContent='immersive-vr is not supported by this browser or device.';
+    }
+  }catch(error){
+    statusEl.textContent=error.message;
+  }
+})();
+</script>
+</body>
+</html>

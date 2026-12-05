@@ -1,0 +1,1178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Fleet Engagement — Babylon.js Space Battle</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
+    font-family: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif; color: #dfe8ff; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
+
+  .hud { position: fixed; top: 14px; left: 14px; right: 14px; display: flex; justify-content: space-between;
+    gap: 12px; pointer-events: none; user-select: none; }
+  .fleet { width: min(290px, 42vw); padding: 10px 12px 11px; border-radius: 4px;
+    background: linear-gradient(180deg, rgba(6,10,22,.78), rgba(6,10,22,.38));
+    border: 1px solid rgba(255,255,255,.10); border-top: 2px solid var(--c); backdrop-filter: blur(4px); }
+  .fleet.right { text-align: right; }
+  .fleet .name { font-size: 12px; font-weight: 600; letter-spacing: .22em; text-transform: uppercase; color: var(--c); }
+  .pips { display: flex; gap: 4px; margin: 9px 0 8px; align-items: center; }
+  .fleet.right .pips { flex-direction: row-reverse; }
+  .pips i { display: block; width: 100%; max-width: 16px; height: 6px; border-radius: 1px; background: var(--c);
+    box-shadow: 0 0 8px var(--c); transition: opacity .4s, box-shadow .4s, background .4s; }
+  .pips i.flag { max-width: 34px; height: 10px; }
+  .pips i.lost { background: #39404f; box-shadow: none; opacity: .55; }
+  .hull { height: 4px; background: rgba(255,255,255,.10); border-radius: 2px; overflow: hidden; }
+  .hull b { display: block; height: 100%; width: 100%; background: var(--c); transition: width .25s; }
+  .fleet.right .hull b { margin-left: auto; }
+  .meta { margin-top: 7px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #93a0bd;
+    font-variant-numeric: tabular-nums; }
+
+  #ticker { position: fixed; top: 108px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center;
+    gap: 6px; pointer-events: none; }
+  #ticker div { font-size: 12px; letter-spacing: .28em; text-transform: uppercase; padding: 5px 14px; color: var(--c);
+    background: rgba(6,10,22,.55); border-left: 2px solid var(--c); border-right: 2px solid var(--c);
+    animation: tick 2.8s ease-out forwards; }
+  @keyframes tick { 0% { opacity: 0; transform: translateY(-6px) scale(1.06); } 10% { opacity: 1; transform: none; }
+    75% { opacity: 1; } 100% { opacity: 0; } }
+
+  #banner { position: fixed; left: 0; right: 0; top: 36%; text-align: center; pointer-events: none; opacity: 0;
+    transition: opacity .9s; }
+  #banner.show { opacity: 1; }
+  #banner h1 { margin: 0; font-size: clamp(22px, 4.6vw, 54px); font-weight: 300; letter-spacing: .32em;
+    text-transform: uppercase; color: var(--c, #fff); text-shadow: 0 0 28px var(--c, #fff); }
+  #banner p { margin: 14px 0 0; font-size: 12px; letter-spacing: .3em; text-transform: uppercase; color: #aab6d3; }
+
+  .bar { position: fixed; left: 0; right: 0; bottom: 14px; display: flex; flex-wrap: wrap; justify-content: center;
+    align-items: center; gap: 8px 10px; pointer-events: none; user-select: none; padding: 0 12px; }
+  .bar button { pointer-events: auto; cursor: pointer; font: inherit; font-size: 11px; letter-spacing: .16em;
+    text-transform: uppercase; color: #dfe8ff; padding: 8px 14px; border-radius: 3px;
+    background: rgba(6,10,22,.7); border: 1px solid rgba(255,255,255,.22); transition: background .15s, border-color .15s; }
+  .bar button:hover { background: rgba(40,60,110,.75); border-color: rgba(255,255,255,.5); }
+  .bar button:focus-visible { outline: 2px solid #8fb8ff; outline-offset: 2px; }
+  .bar button.on { background: rgba(70,110,200,.75); border-color: #8fb8ff; }
+  .bar span { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: #8491ad; }
+
+  #loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+    padding: 24px; background: #02030a; font-size: 13px; letter-spacing: .24em; text-transform: uppercase; color: #9fb0d6;
+    transition: opacity .8s; }
+  #loading.hide { opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0"></canvas>
+
+<div class="hud">
+  <div class="fleet" id="f0" style="--c:#4da6ff">
+    <div class="name">Azure Fleet</div><div class="pips"></div><div class="hull"><b></b></div><div class="meta"></div>
+  </div>
+  <div class="fleet right" id="f1" style="--c:#ff5444">
+    <div class="name">Crimson Fleet</div><div class="pips"></div><div class="hull"><b></b></div><div class="meta"></div>
+  </div>
+</div>
+<div id="ticker"></div>
+<div id="banner"><h1></h1><p></p></div>
+<div class="bar">
+  <button id="btnPause" title="Space">Pause</button>
+  <button id="btnSlow" title="S">Slow-mo</button>
+  <button id="btnNew" title="R">New battle</button>
+  <span>Drag to orbit · scroll or pinch to zoom</span>
+</div>
+<div id="loading">Loading Babylon.js…</div>
+
+<script>
+(function () {
+'use strict';
+
+/* ------------------------------------------------------------------ *
+ *  Babylon.js loader (CDN, with fallbacks)
+ * ------------------------------------------------------------------ */
+var SOURCES = [
+  'https://cdn.jsdelivr.net/npm/babylonjs@9.37.1/babylon.js',
+  'https://cdn.babylonjs.com/babylon.js',
+  'https://unpkg.com/babylonjs@9.37.1/babylon.js'
+];
+var loadingEl = document.getElementById('loading');
+function fail(msg) { loadingEl.classList.remove('hide'); loadingEl.textContent = msg; }
+(function load(i) {
+  if (window.BABYLON) { return run(); }
+  if (i >= SOURCES.length) { return fail('Could not load Babylon.js — check your internet connection and reload.'); }
+  var s = document.createElement('script');
+  s.src = SOURCES[i];
+  s.onload = function () { if (window.BABYLON) { run(); } else { load(i + 1); } };
+  s.onerror = function () { load(i + 1); };
+  document.head.appendChild(s);
+})(0);
+function run() {
+  try { boot(); loadingEl.classList.add('hide'); }
+  catch (e) { console.error(e); fail('This scene needs WebGL. ' + (e && e.message ? e.message : '')); }
+}
+
+/* ------------------------------------------------------------------ *
+ *  The scene
+ * ------------------------------------------------------------------ */
+function boot() {
+  const B = BABYLON, V3 = B.Vector3, C3 = B.Color3, C4 = B.Color4, Q = B.Quaternion;
+
+  // ---- tuning ------------------------------------------------------
+  const FIRE_PERIOD = 3;        // seconds between volleys, for every ship
+  const BOLT_SPEED  = 170;
+  const BOLT_LIFE   = 2.6;
+  const FIRE_RANGE  = 400;
+  const ARENA       = 230;      // soft radius that keeps the fight together
+  const AIM_SPREAD  = 0.045;    // aiming error as a fraction of range
+
+  // ---- small helpers -----------------------------------------------
+  const rand  = (a, b) => a + Math.random() * (b - a);
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const AX = new V3(1, 0, 0), AY = new V3(0, 1, 0), AZ = new V3(0, 0, 1);
+  const T0 = new V3(), T1 = new V3(), T2 = new V3(), T3 = new V3();
+  const L0 = new V3(), L1 = new V3(), L2 = new V3(), FO = new V3(), FD = new V3(), BD = new V3();
+  function randUnit(out) {
+    let x, y, z, l;
+    do { x = Math.random() * 2 - 1; y = Math.random() * 2 - 1; z = Math.random() * 2 - 1; l = x * x + y * y + z * z; }
+    while (l > 1 || l < 1e-4);
+    l = 1 / Math.sqrt(l);
+    return out.copyFromFloats(x * l, y * l, z * l);
+  }
+
+  // ---- engine / scene / camera ---------------------------------------
+  const canvas = document.getElementById('view');
+  const engine = new B.Engine(canvas, true, { stencil: false, powerPreference: 'high-performance' }, false);
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  engine.setHardwareScalingLevel(1 / dpr);
+  const scene = new B.Scene(engine);
+  scene.clearColor = new C4(0.004, 0.006, 0.016, 1);
+  scene.skipPointerMovePicking = true;
+
+  const camera = new B.ArcRotateCamera('cam', -Math.PI / 2 + 0.55, 1.18, 320, V3.Zero(), scene);
+  camera.attachControl(canvas, true);
+  camera.lowerRadiusLimit = 35;
+  camera.upperRadiusLimit = 950;
+  camera.wheelDeltaPercentage = 0.015;
+  camera.pinchDeltaPercentage = 0.01;
+  camera.panningSensibility = 0;           // the camera target follows the battle on its own
+  camera.minZ = 0.5; camera.maxZ = 20000; camera.fov = 0.85;
+  camera.useAutoRotationBehavior = true;   // slow cinematic drift whenever the user lets go
+  camera.autoRotationBehavior.idleRotationSpeed = 0.05;
+  camera.autoRotationBehavior.idleRotationWaitTime = 2500;
+  camera.autoRotationBehavior.idleRotationSpinupTime = 2500;
+
+  // ---- lights --------------------------------------------------------
+  const hemi = new B.HemisphericLight('hemi', new V3(0.2, 1, 0.1), scene);
+  hemi.intensity = 0.4;
+  hemi.diffuse = new C3(0.55, 0.65, 0.95);
+  hemi.groundColor = new C3(0.20, 0.10, 0.24);
+  hemi.specular = C3.Black();
+  const sunDir = new V3(-0.55, -0.42, 0.72).normalize();
+  const sun = new B.DirectionalLight('sun', sunDir, scene);
+  sun.intensity = 1.15;
+  sun.diffuse = new C3(1, 0.93, 0.82);
+  sun.specular = new C3(1, 0.95, 0.85);
+
+  // Flagship thruster spotlights: cones of engine light thrown backwards onto anything in the wake.
+  const flagSpots = [0, 1].map(i => {
+    const l = new B.SpotLight('wake' + i, new V3(0, 0, 0), new V3(0, 0, -1), 1.7, 2.5, scene);
+    l.intensity = 0; l.range = 120;
+    return l;
+  });
+  // Pooled point lights for explosion flashes.
+  const boomLights = [0, 1, 2].map(i => {
+    const l = new B.PointLight('boom' + i, new V3(0, 0, 0), scene);
+    l.intensity = 0; l.range = 100;
+    l.diffuse = new C3(1, 0.72, 0.42); l.specular = new C3(1, 0.8, 0.5);
+    return { l, t: 0, dur: 1, peak: 0 };
+  });
+
+  // ---- post-processing -------------------------------------------------
+  const glow = new B.GlowLayer('glow', scene, { mainTextureRatio: 0.5, blurKernelSize: 48 });
+  glow.intensity = 0.75;
+  const noGlow = m => { glow.addExcludedMesh(m); return m; };
+  const reGlow = m => glow.removeExcludedMesh(m);
+  try {
+    const pipe = new B.DefaultRenderingPipeline('pipe', true, scene, [camera]);
+    pipe.bloomEnabled = true; pipe.bloomThreshold = 0.78; pipe.bloomWeight = 0.4; pipe.bloomKernel = 80; pipe.bloomScale = 0.5;
+    pipe.fxaaEnabled = true;
+    pipe.imageProcessingEnabled = true;
+    pipe.imageProcessing.toneMappingEnabled = false;   // keep explosion cores clipping to pure white
+    pipe.imageProcessing.exposure = 1.0;
+    pipe.imageProcessing.contrast = 1.12;
+    pipe.imageProcessing.vignetteEnabled = true;
+    pipe.imageProcessing.vignetteWeight = 1.8;
+    pipe.imageProcessing.vignetteColor = new C4(0, 0, 0, 0);
+  } catch (e) { console.warn('Post-processing unavailable', e); }
+
+  // ---- procedural textures ----------------------------------------------
+  function radialTex(name, size, stops) {
+    const t = new B.DynamicTexture(name, size, scene, true);
+    const c = t.getContext(), h = size / 2;
+    const g = c.createRadialGradient(h, h, 0, h, h, h);
+    for (const s of stops) g.addColorStop(s[0], 'rgba(255,255,255,' + s[1] + ')');
+    c.fillStyle = g; c.fillRect(0, 0, size, size);
+    t.hasAlpha = true; t.update();
+    return t;
+  }
+  const flareTex = radialTex('flare', 128, [[0, 1], [0.22, 0.8], [0.55, 0.2], [1, 0]]);
+  const ringTex  = radialTex('ring', 512, [[0, 0], [0.72, 0], [0.86, 0.18], [0.93, 0.9], [0.965, 0.3], [1, 0]]);
+
+  function hullTexture() {
+    const S = 512, t = new B.DynamicTexture('hullTex', S, scene, true), c = t.getContext();
+    c.fillStyle = '#b4b8c2'; c.fillRect(0, 0, S, S);
+    for (let i = 0; i < 150; i++) {
+      const w = rand(18, 100), h = rand(10, 64), x = rand(-20, S), y = rand(-20, S), v = (rand(172, 228)) | 0;
+      c.fillStyle = 'rgb(' + v + ',' + v + ',' + (v + 8) + ')'; c.fillRect(x, y, w, h);
+      c.strokeStyle = 'rgba(15,18,28,0.38)'; c.lineWidth = 1.5; c.strokeRect(x, y, w, h);
+    }
+    for (let i = 0; i < 70; i++) { c.fillStyle = 'rgba(20,22,30,0.6)'; c.fillRect(rand(0, S), rand(0, S), rand(3, 14), rand(2, 5)); }
+    t.update();
+    return t;
+  }
+  const hullTex = hullTexture();
+
+  // ---- background: nebula sphere, point stars, sun glare, planet ---------
+  (function background() {
+    const W = 2048, H = 1024;
+    const tex = new B.DynamicTexture('skyTex', { width: W, height: H }, scene, false);
+    const c = tex.getContext();
+    c.fillStyle = '#010207'; c.fillRect(0, 0, W, H);
+    c.globalCompositeOperation = 'lighter';
+    const pal = [[45, 75, 215], [115, 55, 205], [205, 50, 135], [25, 145, 175], [230, 120, 55], [60, 40, 160]];
+    for (let k = 0; k < 9; k++) {
+      const cx = Math.random() * W, cy = H * rand(0.26, 0.74), cr = rand(120, 330), base = pal[(Math.random() * pal.length) | 0];
+      for (let i = 0; i < 30; i++) {
+        const x = cx + rand(-1.3, 1.3) * cr, y = cy + rand(-0.6, 0.6) * cr, r = rand(50, cr), a = rand(0.03, 0.085);
+        const col = base.map(v => clamp((v + rand(-30, 30)) | 0, 0, 255)).join(',');
+        for (const ox of [-W, 0, W]) {           // wrap blobs across the texture seam
+          const g = c.createRadialGradient(x + ox, y, 0, x + ox, y, r);
+          g.addColorStop(0, 'rgba(' + col + ',' + a + ')'); g.addColorStop(1, 'rgba(' + col + ',0)');
+          c.fillStyle = g; c.fillRect(x + ox - r, y - r, 2 * r, 2 * r);
+        }
+      }
+    }
+    try {                                        // soften gradient dithering (no-op where canvas filters are unsupported)
+      const copy = document.createElement('canvas'); copy.width = W; copy.height = H;
+      copy.getContext('2d').drawImage(c.canvas, 0, 0);
+      c.globalCompositeOperation = 'copy'; c.filter = 'blur(3px)'; c.drawImage(copy, 0, 0); c.filter = 'none';
+    } catch (e) { /* keep the unblurred nebula */ }
+    tex.update(false);
+    const sky = B.MeshBuilder.CreateSphere('sky', { diameter: 16000, segments: 24, sideOrientation: B.Mesh.BACKSIDE }, scene);
+    const sm = new B.StandardMaterial('skyMat', scene);
+    sm.disableLighting = true; sm.diffuseColor = C3.Black(); sm.specularColor = C3.Black();
+    sm.emissiveTexture = tex;
+    sky.material = sm; sky.infiniteDistance = true; sky.isPickable = false; noGlow(sky);
+
+    // crisp stars as point sprites on a far shell
+    function starLayer(n, px, minB) {
+      const pos = [], col = [], idx = [];
+      for (let i = 0; i < n; i++) {
+        randUnit(T0).scaleInPlace(7000);
+        pos.push(T0.x, T0.y, T0.z);
+        const b = rand(minB, 1), t = Math.random();
+        col.push(b * (t < 0.3 ? 0.75 : 1), b * (t < 0.3 ? 0.85 : t > 0.8 ? 0.85 : 1), b * (t > 0.8 ? 0.7 : 1), 1);
+        idx.push(i);
+      }
+      const m = new B.Mesh('stars', scene), vd = new B.VertexData();
+      vd.positions = pos; vd.colors = col; vd.indices = idx; vd.applyToMesh(m);
+      const mt = new B.StandardMaterial('starMat', scene);
+      mt.disableLighting = true; mt.emissiveColor = C3.White(); mt.diffuseColor = C3.Black(); mt.specularColor = C3.Black();
+      mt.pointsCloud = true; mt.pointSize = px * dpr;
+      m.material = mt; m.infiniteDistance = true; m.isPickable = false; m.alwaysSelectAsActiveMesh = true; noGlow(m);
+    }
+    starLayer(2700, 1.5, 0.25);
+    starLayer(360, 2.6, 0.7);
+
+    // sun glare sitting where the key light comes from
+    const glare = B.MeshBuilder.CreatePlane('glare', { size: 2400 }, scene);
+    const gm = new B.StandardMaterial('glareMat', scene);
+    gm.disableLighting = true; gm.diffuseColor = C3.Black(); gm.specularColor = C3.Black();
+    gm.emissiveColor = new C3(1, 0.9, 0.72); gm.opacityTexture = flareTex; gm.alphaMode = B.Engine.ALPHA_ADD;
+    glare.material = gm; glare.billboardMode = B.Mesh.BILLBOARDMODE_ALL; glare.infiniteDistance = true;
+    glare.position = sunDir.scale(-7000); glare.isPickable = false; noGlow(glare);
+
+    // a distant planet for depth
+    const pt = new B.DynamicTexture('planetTex', { width: 512, height: 256 }, scene, true), pc = pt.getContext();
+    let v = 0.5;
+    for (let y = 0; y < 256; y++) {                 // soft dusty-blue cloud bands
+      v = clamp(v + rand(-0.06, 0.06), 0.15, 0.85);
+      pc.fillStyle = 'rgb(' + ((38 + 50 * v) | 0) + ',' + ((52 + 52 * v) | 0) + ',' + ((78 + 58 * v) | 0) + ')'; pc.fillRect(0, y, 512, 1);
+    }
+    for (let i = 0; i < 160; i++) {
+      pc.fillStyle = 'rgba(255,255,255,' + rand(0.02, 0.07) + ')';
+      pc.beginPath(); pc.ellipse(rand(0, 512), rand(20, 236), rand(10, 70), rand(2, 7), 0, 0, 6.3); pc.fill();
+    }
+    pt.update();
+    const planet = B.MeshBuilder.CreateSphere('planet', { diameter: 1500, segments: 48 }, scene);
+    const pm = new B.StandardMaterial('planetMat', scene);
+    pm.diffuseTexture = pt; pm.specularColor = C3.Black();
+    pm.emissiveFresnelParameters = new B.FresnelParameters();
+    pm.emissiveFresnelParameters.bias = 0.1; pm.emissiveFresnelParameters.power = 4;
+    pm.emissiveFresnelParameters.leftColor = new C3(0.22, 0.38, 0.75);
+    pm.emissiveFresnelParameters.rightColor = C3.Black();
+    planet.material = pm; planet.position.set(-400, -2700, 4700); planet.rotation.set(0.3, 0, 0.35);
+    planet.isPickable = false; noGlow(planet);
+  })();
+
+  // ---- materials -----------------------------------------------------------
+  function mat(name, o) {
+    const m = new B.StandardMaterial(name, scene);
+    m.diffuseColor = o.d || C3.Black();
+    m.specularColor = o.s || C3.Black();
+    m.emissiveColor = o.e || C3.Black();
+    m.specularPower = o.p || 32;
+    if (o.t) m.diffuseTexture = o.t;
+    if (o.unlit) m.disableLighting = true;
+    m.maxSimultaneousLights = 8;
+    return m;
+  }
+  const TEAMS = [
+    { id: 0, name: 'Azure Fleet', css: '#4da6ff', dir: 1,
+      bolt: new C3(0.30, 0.62, 1.0), boltTrail: [new C4(0.25, 0.55, 1, 1), new C4(0.55, 0.85, 1, 1), new C4(0, 0.1, 0.7, 0)],
+      engine: new C3(0.30, 0.78, 1.0), engTrail: [new C4(0.25, 0.7, 1, 0.9), new C4(0.6, 0.95, 1, 0.9), new C4(0, 0.15, 0.6, 0)],
+      mats: {
+        hull:   mat('bHull',  { d: new C3(0.66, 0.72, 0.86), s: new C3(0.5, 0.55, 0.65), p: 48, t: hullTex }),
+        dark:   mat('bDark',  { d: new C3(0.19, 0.23, 0.33), s: new C3(0.3, 0.33, 0.4), p: 32, t: hullTex }),
+        trim:   mat('bTrim',  { e: new C3(0.12, 0.48, 1.0), unlit: true }),
+        glass:  mat('bGlass', { d: new C3(0.03, 0.06, 0.10), s: new C3(1, 1, 1), p: 128, e: new C3(0.02, 0.09, 0.18) }),
+        glow:   mat('bGlow',  { e: new C3(0.45, 0.85, 1.0), unlit: true }),
+        window: mat('bWin',   { e: new C3(1.0, 0.92, 0.65), unlit: true })
+      } },
+    { id: 1, name: 'Crimson Fleet', css: '#ff5444', dir: -1,
+      bolt: new C3(1.0, 0.26, 0.18), boltTrail: [new C4(1, 0.18, 0.1, 1), new C4(1, 0.5, 0.3, 1), new C4(0.6, 0, 0, 0)],
+      engine: new C3(1.0, 0.55, 0.15), engTrail: [new C4(1, 0.5, 0.12, 0.9), new C4(1, 0.8, 0.4, 0.9), new C4(0.6, 0.05, 0, 0)],
+      mats: {
+        hull:   mat('rHull',  { d: new C3(0.60, 0.47, 0.44), s: new C3(0.5, 0.4, 0.35), p: 48, t: hullTex }),
+        dark:   mat('rDark',  { d: new C3(0.22, 0.14, 0.14), s: new C3(0.35, 0.28, 0.25), p: 32, t: hullTex }),
+        trim:   mat('rTrim',  { e: new C3(1.0, 0.10, 0.06), unlit: true }),
+        glass:  mat('rGlass', { d: new C3(0.10, 0.04, 0.03), s: new C3(1, 1, 1), p: 128, e: new C3(0.18, 0.05, 0.02) }),
+        glow:   mat('rGlow',  { e: new C3(1.0, 0.5, 0.14), unlit: true }),
+        window: mat('rWin',   { e: new C3(1.0, 0.85, 0.55), unlit: true })
+      } }
+  ];
+
+  // ---- ship models (procedural; nose points down +Z) -----------------------
+  function shipyard(team) {
+    const parts = [], M = team.mats, MB = B.MeshBuilder;
+    const add = (m, mt, x, y, z) => { m.position.set(x, y, z); m.material = M[mt]; parts.push(m); return m; };
+    const kit = {
+      box(mt, w, h, d, x, y, z, rx, ry, rz) {
+        const m = MB.CreateBox('p', { width: w, height: h, depth: d }, scene);
+        m.rotation.set(rx || 0, ry || 0, rz || 0);
+        return add(m, mt, x, y, z);
+      },
+      // tube lying along Z: front diameter, back diameter; "flat" squashes it vertically
+      tube(mt, len, dFront, dBack, x, y, z, tess, flat, spin) {
+        tess = tess || 10;
+        const m = MB.CreateCylinder('p', { height: len, diameterTop: Math.max(dFront, 0.02), diameterBottom: Math.max(dBack, 0.02), tessellation: tess }, scene);
+        if (spin) { m.rotation.y = spin; m.bakeCurrentTransformIntoVertices(); }
+        if (tess <= 6) m.convertToFlatShadedMesh();
+        m.rotation.set(Math.PI / 2, 0, 0); m.scaling.z = flat || 1;
+        return add(m, mt, x, y, z);
+      },
+      post(mt, h, d, x, y, z) { return add(MB.CreateCylinder('p', { height: h, diameter: d, tessellation: 8 }, scene), mt, x, y, z); },
+      ball(mt, dx, dy, dz, x, y, z) { return add(MB.CreateSphere('p', { diameterX: dx, diameterY: dy, diameterZ: dz, segments: 8 }, scene), mt, x, y, z); },
+      pair(fn) { fn(1); fn(-1); },
+      turret(x, y, z, up) {
+        up = up || 1;
+        kit.ball('dark', 1.9, 1.3, 1.9, x, y, z);
+        kit.tube('dark', 2.8, 0.22, 0.22, x - 0.38, y + 0.2 * up, z + 1.5, 6);
+        kit.tube('dark', 2.8, 0.22, 0.22, x + 0.38, y + 0.2 * up, z + 1.5, 6);
+      },
+      engine(x, y, z, d, len) {   // glowing nozzle disc + exhaust cone starting at z and pointing aft
+        kit.tube('glow', 0.2, d, d, x, y, z - 0.05, 10);
+        kit.tube('glow', len, d * 0.85, 0.06, x, y, z - 0.1 - len / 2, 8);
+      },
+      done(name) {
+        const groups = new Map();
+        for (const m of parts) { if (!groups.has(m.material)) groups.set(m.material, []); groups.get(m.material).push(m); }
+        const merged = [];
+        groups.forEach((list, material) => { const g = B.Mesh.MergeMeshes(list, true, true); g.material = material; merged.push(g); });
+        const mesh = B.Mesh.MergeMeshes(merged, true, true, undefined, false, true);
+        mesh.name = name; mesh.isPickable = false; mesh.setEnabled(false);
+        return mesh;
+      }
+    };
+    return kit;
+  }
+
+  function buildEscort(team) {
+    const k = shipyard(team), nozzles = [];
+    if (team.id === 0) {                       // Azure interceptor: swept delta, twin engines
+      k.tube('hull', 8, 0.35, 2.0, 0, 0, 0.6, 8, 0.65);
+      k.ball('glass', 0.95, 0.8, 2.4, 0, 0.5, 1.2);
+      k.pair(s => {
+        k.box('hull', 3.8, 0.16, 2.6, 2.5 * s, 0, -1.7, 0, 0.38 * s, 0);
+        k.box('trim', 3.3, 0.2, 0.3, 2.75 * s, 0, -0.85, 0, 0.38 * s, 0);
+        k.tube('dark', 3.2, 0.16, 0.22, 4.25 * s, 0, -1.8, 6);
+        k.tube('dark', 2.4, 1.05, 1.3, 1.0 * s, 0, -3.4, 10);
+        k.engine(1.0 * s, 0, -4.6, 1.0, 1.6);
+        nozzles.push({ x: 1.0 * s, y: 0, z: -4.9 });
+      });
+      k.box('hull', 0.14, 1.5, 2.0, 0, 0.95, -2.6);
+      k.box('trim', 0.2, 0.45, 0.9, 0, 1.55, -2.9);
+    } else {                                   // Crimson raider: twin prongs, single heavy engine
+      k.box('hull', 1.7, 1.1, 5.6, 0, 0, -0.6);
+      k.tube('hull', 3.6, 0.25, 2.4, 0, 0, 4.0, 4, 0.65, Math.PI / 4);
+      k.ball('glass', 0.9, 0.7, 1.8, 0, 0.6, 0.8);
+      k.box('hull', 6.0, 0.18, 2.4, 0, -0.05, -1.6);
+      k.pair(s => {
+        k.box('dark', 0.4, 0.4, 5.0, 2.0 * s, -0.1, 1.0);
+        k.box('trim', 0.44, 0.12, 3.0, 2.0 * s, 0.12, 1.6);
+        k.box('hull', 0.16, 2.0, 2.6, 3.0 * s, -0.3, -1.7);
+        k.box('trim', 0.22, 0.4, 1.4, 3.0 * s, 0.6, -1.9);
+      });
+      k.tube('dark', 2.6, 1.7, 2.1, 0, 0, -4.4, 8);
+      k.engine(0, 0, -5.7, 1.6, 2.0);
+      nozzles.push({ x: 0, y: 0, z: -6.0 });
+    }
+    return { tpl: k.done('escort' + team.id), nozzles, lightZ: -6.2, lightRange: 15,
+      radius: 3.0, zMin: -2.5, zMax: 2.5, width: 8, sep: 7.5, barW: 7, barH: 0.75, barY: 4.8, barLift: 2.5,
+      hp: 100, speed: 40, turn: 1.55, accel: 28, bank: 1.8, dmg: 12, boltScale: 1 };
+  }
+
+  function buildFlagship(team) {
+    const k = shipyard(team), nozzles = [];
+    if (team.id === 0) {                       // Azure dreadnought: long spear hull with outrigger nacelles
+      k.box('hull', 6.4, 3.8, 22, 0, 0, -2);
+      k.tube('hull', 13, 1.2, 9.05, 0, 0, 15.5, 4, 0.594, Math.PI / 4);
+      k.box('dark', 4.4, 1.2, 15, 0, 2.5, -3.5);
+      k.box('hull', 2.8, 2.4, 4.2, 0, 4.3, -7);
+      k.box('dark', 2.0, 1.0, 2.6, 0, 6.0, -7.4);
+      k.box('window', 2.9, 0.35, 0.15, 0, 4.9, -4.88);
+      k.box('window', 2.1, 0.3, 0.15, 0, 6.1, -6.08);
+      k.post('dark', 3.0, 0.12, 0.6, 8.0, -8); k.post('dark', 2.0, 0.1, -0.6, 7.5, -8);
+      k.post('hull', 0.15, 2.4, 0, 6.6, -7.9);
+      k.box('dark', 1.3, 2.4, 13, 0, -2.9, -3);
+      k.pair(s => {
+        k.tube('hull', 17, 1.6, 2.6, 6.4 * s, -0.3, -5.5, 10);
+        k.box('dark', 3.4, 0.7, 6, 4.4 * s, -0.3, -6);
+        k.box('trim', 0.18, 0.45, 20, 3.25 * s, 0.9, -2);
+        k.box('trim', 0.16, 0.3, 12, 7.52 * s, -0.3, -6.5);
+        k.box('window', 0.14, 1.0, 3.0, 3.22 * s, -0.2, 4.6);
+        for (let i = 0; i < 6; i++) k.box('window', 0.14, 0.28, 0.9, 3.22 * s, -0.5, -11 + i * 2.3);
+        k.box('hull', 0.25, 2.8, 4.5, 2.2 * s, 3.2, -11);
+        k.engine(6.4 * s, -0.3, -14.0, 2.3, 2.8);
+        nozzles.push({ x: 6.4 * s, y: -0.3, z: -14.4 });
+      });
+      for (const x of [-2.05, 0, 2.05]) {
+        k.tube('dark', 3.2, 2.3, 2.9, x, 0, -14.4, 10);
+        k.engine(x, 0, -16.0, 2.2, 3.4);
+        nozzles.push({ x, y: 0, z: -16.4 });
+      }
+      k.turret(0, 3.2, 2.5); k.turret(0, 2.1, 7); k.turret(0, -2.1, 5, -1);
+    } else {                                   // Crimson battlecruiser: hammerhead bow, canted tail fins
+      k.box('hull', 7.2, 3.4, 22, 0, 0, -2);
+      k.box('hull', 13, 2.6, 5.5, 0, 0, 11.5);
+      k.tube('hull', 7, 0.8, 5.94, 0, 0, 17.7, 4, 0.62, Math.PI / 4);
+      k.box('dark', 2.4, 1.6, 18, 0, 2.4, -3);
+      k.box('hull', 3.4, 2.0, 4, 0, 3.9, 3.5);
+      k.box('window', 3.5, 0.35, 0.15, 0, 4.3, 5.52);
+      k.box('dark', 2.2, 0.8, 2.4, 0, 5.2, 3.2);
+      k.post('dark', 2.6, 0.12, 0, 6.8, 2.6);
+      k.box('dark', 1.4, 2.2, 12, 0, -2.7, -4);
+      k.pair(s => {
+        k.tube('dark', 5.5, 0.4, 3.4, 5.0 * s, 0, 17.0, 4, 0.75, Math.PI / 4);
+        k.box('trim', 0.2, 0.5, 5.2, 6.52 * s, 0.3, 11.5);
+        k.box('hull', 2.6, 2.2, 11, 4.7 * s, -0.2, -6.5);
+        k.box('trim', 0.18, 0.4, 10, 6.02 * s, 0.3, -6.5);
+        k.box('trim', 0.18, 0.4, 9.5, 3.62 * s, 0.9, 4);
+        for (let i = 0; i < 5; i++) k.box('window', 0.14, 0.28, 0.9, 3.62 * s, -0.5, 0.2 + i * 1.9);
+        k.box('hull', 0.3, 5.2, 6.5, 6.1 * s, 1.0, -9.5, 0, 0, -0.35 * s);
+        k.box('trim', 0.36, 0.4, 3, 6.95 * s, 3.3, -9.5, 0, 0, -0.35 * s);
+        k.tube('dark', 3.4, 2.8, 3.4, 1.9 * s, 0, -14.4, 8);
+        k.engine(1.9 * s, 0, -16.1, 2.7, 3.8);
+        nozzles.push({ x: 1.9 * s, y: 0, z: -16.5 });
+        k.tube('dark', 2.2, 1.7, 2.1, 4.7 * s, -0.2, -12.9, 8);
+        k.engine(4.7 * s, -0.2, -14.0, 1.65, 2.6);
+        nozzles.push({ x: 4.7 * s, y: -0.2, z: -14.4 });
+        k.turret(4 * s, 1.4, 11.5);
+      });
+      k.turret(0, 3.3, -6); k.turret(0, 3.3, -10.5); k.turret(0, -1.9, 6, -1);
+    }
+    return { tpl: k.done('flagship' + team.id), nozzles, lightZ: -19, lightRange: 36,
+      radius: 6.5, zMin: -10, zMax: 16, width: 16, sep: 14, barW: 20, barH: 1.5, barY: 10, barLift: 13,
+      hp: 800, speed: 13, turn: 0.32, accel: 5, bank: 0.4, dmg: 18, boltScale: 1.75 };
+  }
+  for (const t of TEAMS) { t.escort = buildEscort(t); t.flagship = buildFlagship(t); }
+
+  // ---- particles ---------------------------------------------------------------
+  let paused = false, timeScale = 1;
+  const allPS = new Set();
+  const psSpeed = () => (paused ? 0 : timeScale / 60);     // makes particle lifetimes real seconds
+  function basePS(name, cap) {
+    const ps = new B.ParticleSystem(name, cap, scene);
+    ps.particleTexture = flareTex;
+    ps.emitter = new V3(0, 0, 0);
+    ps.gravity = new V3(0, 0, 0);
+    ps.updateSpeed = psSpeed();
+    ps.blendMode = B.ParticleSystem.BLENDMODE_ADD;
+    allPS.add(ps);
+    return ps;
+  }
+  // A "stream" is one long-lived particle system fed by hand: every frame the simulation queues exact
+  // spawn points and velocities (bolt trails, thruster exhaust, hull fires, hit sparks).
+  function stream(name, cap, o) {
+    const ps = basePS(name, cap);
+    ps.minLifeTime = o.life[0]; ps.maxLifeTime = o.life[1];
+    ps.color1 = o.col[0]; ps.color2 = o.col[1]; ps.colorDead = o.col[2];
+    ps.addSizeGradient(0, o.size[0]); ps.addSizeGradient(1, o.size[1]);
+    ps.minEmitPower = ps.maxEmitPower = 1;
+    if (o.stretch) {
+      ps.billboardMode = B.ParticleSystem.BILLBOARDMODE_STRETCHED;
+      ps.minScaleX = 0.35; ps.maxScaleX = 0.6; ps.minScaleY = o.stretch; ps.maxScaleY = o.stretch * 2;
+    }
+    const recs = []; let n = 0, cnt = 0, ip = 0, id = 0;
+    ps.startPositionFunction = (wm, p) => { const r = recs[ip < cnt ? ip : cnt - 1]; ip++; if (r) p.copyFromFloats(r.x, r.y, r.z); };
+    ps.startDirectionFunction = (wm, d) => { const r = recs[id < cnt ? id : cnt - 1]; id++; if (r) d.copyFromFloats(r.dx, r.dy, r.dz); };
+    ps.manualEmitCount = 0;
+    ps.start();
+    return {
+      emit(x, y, z, dx, dy, dz) {
+        let r = recs[n]; if (!r) r = recs[n] = {};
+        r.x = x; r.y = y; r.z = z; r.dx = dx; r.dy = dy; r.dz = dz; n++;
+      },
+      flush() { cnt = n; n = 0; ip = id = 0; ps.manualEmitCount = cnt; }
+    };
+  }
+  const streams = [];
+  const mk = (name, cap, o) => { const s = stream(name, cap, o); streams.push(s); return s; };
+  const trailFx  = TEAMS.map(t => mk('trail' + t.id, 6000, { life: [0.24, 0.4], size: [1.9, 0.8], col: t.boltTrail }));
+  const engFx    = TEAMS.map(t => mk('eng' + t.id, 3000, { life: [0.25, 0.5], size: [1.35, 0.55], col: t.engTrail }));
+  const engBigFx = TEAMS.map(t => mk('engBig' + t.id, 2500, { life: [0.35, 0.8], size: [3.2, 1.2], col: t.engTrail }));
+  const burnFx   = mk('burn', 2500, { life: [0.35, 0.9], size: [2.0, 0.2], col: [new C4(1, 0.6, 0.15, 1), new C4(1, 0.3, 0.05, 1), new C4(0.25, 0.02, 0, 0)] });
+  const sparkFx  = mk('hit', 1500, { life: [0.2, 0.55], size: [0.7, 0.1], stretch: 3, col: [new C4(1, 0.95, 0.7, 1), new C4(1, 0.7, 0.3, 1), new C4(0.8, 0.2, 0, 0)] });
+
+  // ---- one-shot effects (explosions) ---------------------------------------------
+  const fx = [];          // { age, dur, tick(k), done() }
+  const timers = [];      // { t, fn } on simulation time
+  let simTime = 0;
+  const after = (delay, fn) => timers.push({ t: simTime + delay, fn });
+
+  function burst(cap, count, keep, setup) {
+    const ps = basePS('burst', cap);
+    setup(ps);
+    ps.manualEmitCount = count;
+    ps.start();
+    fx.push({ age: 0, dur: keep, tick() {}, done() { allPS.delete(ps); ps.dispose(false); } });
+    return ps;
+  }
+
+  function fxMat(name, color, tex) {
+    const m = new B.StandardMaterial(name, scene);
+    m.disableLighting = true; m.diffuseColor = C3.Black(); m.specularColor = C3.Black();
+    m.emissiveColor = color; m.opacityTexture = tex; m.alphaMode = B.Engine.ALPHA_ADD; m.backFaceCulling = false;
+    return m;
+  }
+  const ringTpl = B.MeshBuilder.CreatePlane('ringTpl', { size: 2 }, scene);
+  ringTpl.material = fxMat('ringMat', new C3(1, 0.68, 0.38), ringTex); ringTpl.setEnabled(false); ringTpl.isPickable = false;
+  const flashTpl = B.MeshBuilder.CreatePlane('flashTpl', { size: 2 }, scene);
+  flashTpl.material = fxMat('flashMat', new C3(1, 0.95, 0.8), flareTex); flashTpl.setEnabled(false); flashTpl.isPickable = false;
+
+  function shockwave(pos, radius, dur, billboard) {
+    const m = ringTpl.clone('ring'); m.setEnabled(true); noGlow(m);
+    m.position.copyFrom(pos);
+    if (billboard) m.billboardMode = B.Mesh.BILLBOARDMODE_ALL;
+    else m.rotation.set(rand(0, 6.28), rand(0, 6.28), 0);
+    fx.push({ age: 0, dur,
+      tick(k) { const e = 1 - Math.pow(1 - k, 3); m.scaling.setAll(1 + radius * e); m.visibility = 0.85 * Math.pow(1 - k, 1.6); },
+      done() { reGlow(m); m.dispose(); } });
+  }
+  function flash(pos, radius, dur) {
+    const m = flashTpl.clone('flash'); m.setEnabled(true); noGlow(m);
+    m.position.copyFrom(pos); m.billboardMode = B.Mesh.BILLBOARDMODE_ALL;
+    fx.push({ age: 0, dur,
+      tick(k) { m.scaling.setAll(radius * (0.35 + 0.65 * Math.sqrt(k))); m.visibility = (1 - k) * (1 - k); },
+      done() { reGlow(m); m.dispose(); } });
+  }
+  function flashLight(pos, peak, range, dur) {
+    let e = boomLights[0];
+    for (const x of boomLights) if (x.l.intensity < e.l.intensity) e = x;
+    if (peak < e.l.intensity) return;
+    e.l.position.copyFrom(pos); e.l.range = range; e.l.intensity = peak; e.peak = peak; e.t = 0; e.dur = dur;
+  }
+
+  // debris chunks (instances)
+  const debris = [];
+  const emberMat = mat('ember', { e: new C3(1.0, 0.5, 0.12), unlit: true });
+  const emberTpl = B.MeshBuilder.CreateBox('emberTpl', { size: 1 }, scene);
+  emberTpl.material = emberMat; emberTpl.isVisible = false; emberTpl.isPickable = false;
+  for (const t of TEAMS) {
+    t.chunkTpl = [t.mats.hull, t.mats.dark].map((m, i) => {
+      const c = B.MeshBuilder.CreateBox('chunkTpl' + t.id + i, { size: 1 }, scene);
+      c.material = m; c.isVisible = false; c.isPickable = false;
+      return c;
+    });
+  }
+  function spawnDebris(pos, baseVel, team, count, s) {
+    for (let i = 0; i < count; i++) {
+      const ember = i % 3 === 2;
+      const tpl = ember ? emberTpl : team.chunkTpl[i & 1];
+      const m = tpl.createInstance('chunk');
+      m.isPickable = false;
+      randUnit(T0);
+      m.position.copyFrom(pos).addInPlace(T0.scale(rand(0, 2.2) * s));
+      const z = ember ? rand(0.25, 0.6) : rand(0.35, 1.3) * Math.sqrt(s);
+      m.scaling.set(z * rand(0.4, 1.3), z * rand(0.15, 0.7), z * rand(0.5, 1.5));
+      m.rotationQuaternion = Q.RotationYawPitchRoll(rand(0, 6.28), rand(0, 6.28), rand(0, 6.28));
+      debris.push({ mesh: m, vel: T0.scale(rand(10, 46) * Math.sqrt(s)).addInPlace(baseVel.scale(0.5)),
+        axis: randUnit(new V3()), spin: rand(1.5, 9), life: rand(2.2, 5.5) });
+    }
+  }
+
+  let shake = 0;
+  function boom(pos, s, o) {
+    o = o || {};
+    const minor = !!o.minor, at = pos.clone();
+    if (!minor) {                                       // lingering smoke, drawn first so the fire sits on top
+      burst(60, Math.round(26 * Math.min(s, 2)), 4.2, ps => {
+        ps.emitter = at; ps.createSphereEmitter(1.5 * s, 1);
+        ps.blendMode = B.ParticleSystem.BLENDMODE_STANDARD;
+        ps.minLifeTime = 1.8; ps.maxLifeTime = 3.8; ps.minEmitPower = 1.5 * s; ps.maxEmitPower = 7 * s;
+        ps.addSizeGradient(0, 3 * s); ps.addSizeGradient(1, 13 * s);
+        ps.addColorGradient(0, new C4(0.30, 0.20, 0.16, 0)); ps.addColorGradient(0.15, new C4(0.26, 0.19, 0.17, 0.5));
+        ps.addColorGradient(1, new C4(0.04, 0.04, 0.05, 0));
+        ps.addVelocityGradient(0, 1); ps.addVelocityGradient(1, 0.2);
+        ps.minInitialRotation = 0; ps.maxInitialRotation = 6.28;
+      });
+    }
+    burst(360, Math.round((minor ? 55 : 130) * Math.min(s, 2.4)), 2.2, ps => {       // fireball
+      ps.emitter = at; ps.createSphereEmitter(1.2 * s, 1);
+      ps.minLifeTime = 0.45; ps.maxLifeTime = minor ? 0.9 : 1.5; ps.minEmitPower = 2 * s; ps.maxEmitPower = 19 * s;
+      ps.addSizeGradient(0, 1.6 * s, 3.2 * s); ps.addSizeGradient(0.25, 4.5 * s, 7.5 * s); ps.addSizeGradient(1, 7 * s, 10.5 * s);
+      ps.addColorGradient(0, new C4(1, 1, 0.92, 1)); ps.addColorGradient(0.12, new C4(1, 0.86, 0.42, 1));
+      ps.addColorGradient(0.4, new C4(1, 0.42, 0.08, 0.85)); ps.addColorGradient(0.75, new C4(0.42, 0.1, 0.03, 0.4));
+      ps.addColorGradient(1, new C4(0, 0, 0, 0));
+      ps.addVelocityGradient(0, 1); ps.addVelocityGradient(1, 0.1);
+      ps.minInitialRotation = 0; ps.maxInitialRotation = 6.28; ps.minAngularSpeed = -1.5; ps.maxAngularSpeed = 1.5;
+    });
+    burst(320, Math.round((minor ? 35 : 95) * Math.min(s, 2.6)), 2.4, ps => {        // sparks
+      ps.emitter = at; ps.createSphereEmitter(0.8 * s, 0);
+      ps.billboardMode = B.ParticleSystem.BILLBOARDMODE_STRETCHED;
+      ps.minScaleX = 0.3; ps.maxScaleX = 0.55; ps.minScaleY = 3; ps.maxScaleY = 7;
+      ps.minLifeTime = 0.5; ps.maxLifeTime = 1.9; ps.minEmitPower = 22 * s; ps.maxEmitPower = 80 * Math.sqrt(s);
+      ps.addSizeGradient(0, 0.9 * Math.sqrt(s)); ps.addSizeGradient(1, 0.15);
+      ps.addColorGradient(0, new C4(1, 1, 0.85, 1)); ps.addColorGradient(0.35, new C4(1, 0.75, 0.3, 1));
+      ps.addColorGradient(0.8, new C4(1, 0.3, 0.05, 0.7)); ps.addColorGradient(1, new C4(0.5, 0, 0, 0));
+      ps.addVelocityGradient(0, 1); ps.addVelocityGradient(1, 0.22);
+    });
+    flash(at, (minor ? 9 : 17) * s, minor ? 0.3 : 0.5);
+    shockwave(at, (minor ? 10 : 30) * s, (minor ? 0.5 : 0.95) * Math.sqrt(s), true);
+    if (!minor) {
+      shockwave(at, 22 * s, 1.2 * Math.sqrt(s), false);
+      if (s > 2) shockwave(at, 40 * s, 2.2, false);
+      spawnDebris(at, o.vel || V3.ZeroReadOnly, o.team || TEAMS[0], Math.round(14 * s * s * 0.9 + 4), s);
+    }
+    flashLight(at, (minor ? 2.2 : 4.5) * Math.sqrt(s), (minor ? 70 : 130) * Math.sqrt(s), minor ? 0.5 : 1.1);
+    const d = V3.Distance(camera.position, at);
+    shake = Math.max(shake, (minor ? 0.4 : 1.6) * s * clamp(260 / (d + 1), 0.15, 1.6));
+  }
+
+  // ---- projectiles ---------------------------------------------------------------------
+  const bolts = [];
+  for (const t of TEAMS) {
+    const m = B.MeshBuilder.CreateSphere('boltTpl' + t.id, { diameterX: 0.85, diameterY: 0.85, diameterZ: 6.5, segments: 6 }, scene);
+    m.material = mat('boltMat' + t.id, { e: t.bolt, unlit: true });
+    m.isVisible = false; m.isPickable = false;
+    t.boltTpl = m; t.boltPool = [];
+  }
+  function lookQuat(dx, dy, dz, out) {            // orientation whose +Z points along (dx,dy,dz)
+    L2.copyFromFloats(dx, dy, dz);
+    V3.CrossToRef(Math.abs(dy) > 0.98 ? AX : AY, L2, L0); L0.normalize();
+    V3.CrossToRef(L2, L0, L1);
+    return Q.RotationQuaternionFromAxisToRef(L0, L1, L2, out);
+  }
+  function fireBolt(s, origin, target) {
+    const team = s.team, def = s.def;
+    // lead the target, then add a little gunnery error
+    let t = V3.Distance(origin, target.pos) / BOLT_SPEED;
+    BD.copyFrom(target.vel).scaleInPlace(t).addInPlace(target.pos);
+    t = V3.Distance(origin, BD) / BOLT_SPEED;
+    BD.copyFrom(target.vel).scaleInPlace(t).addInPlace(target.pos);
+    const dist = V3.Distance(origin, BD);
+    randUnit(T0).scaleInPlace(dist * AIM_SPREAD * Math.random());
+    BD.addInPlace(T0).subtractInPlace(origin).normalize();
+
+    const mesh = team.boltPool.pop() || team.boltTpl.createInstance('bolt');
+    mesh.isPickable = false; mesh.setEnabled(true);
+    mesh.position.copyFrom(origin);
+    mesh.scaling.setAll(def.boltScale);
+    if (!mesh.rotationQuaternion) mesh.rotationQuaternion = new Q();
+    lookQuat(BD.x, BD.y, BD.z, mesh.rotationQuaternion);
+    bolts.push({ mesh, team, vx: BD.x * BOLT_SPEED, vy: BD.y * BOLT_SPEED, vz: BD.z * BOLT_SPEED,
+      life: BOLT_LIFE, dmg: def.dmg, r: 0.4 * def.boltScale });
+    const tr = trailFx[team.id];                    // muzzle flash
+    for (let i = 0; i < 6; i++) tr.emit(origin.x, origin.y, origin.z, BD.x * 30 + rand(-9, 9), BD.y * 30 + rand(-9, 9), BD.z * 30 + rand(-9, 9));
+  }
+  function freeBolt(i) {
+    const b = bolts[i];
+    b.mesh.setEnabled(false); b.team.boltPool.push(b.mesh);
+    bolts[i] = bolts[bolts.length - 1]; bolts.pop();
+  }
+
+  // ---- ships ---------------------------------------------------------------------------------
+  const ships = [];
+  const aliveBy = [[], []];
+  const barBackMat = mat('barBack', { e: new C3(0.02, 0.02, 0.03), unlit: true });
+  for (const t of TEAMS) t.barFrameMat = mat('barFrame' + t.id, { e: t.bolt.scale(0.75), unlit: true });
+
+  function axisDist(s, x, y, z) {                 // distance from a point to a ship's hull axis (capsule test)
+    const dx = x - s.pos.x, dy = y - s.pos.y, dz = z - s.pos.z, f = s.fwd;
+    const t = clamp(dx * f.x + dy * f.y + dz * f.z, s.def.zMin, s.def.zMax);
+    const cx = dx - f.x * t, cy = dy - f.y * t, cz = dz - f.z * t;
+    return Math.sqrt(cx * cx + cy * cy + cz * cz);
+  }
+
+  function makeShip(team, isFlag, pos) {
+    const def = isFlag ? team.flagship : team.escort;
+    const mesh = def.tpl.clone(isFlag ? 'flagship' : 'escort');
+    mesh.setEnabled(true); mesh.isPickable = false;
+    mesh.position.copyFrom(pos);
+    mesh.rotationQuaternion = new Q();
+    const s = {
+      team, isFlag, def, mesh, pos: mesh.position,
+      fwd: new V3(team.dir, 0, 0), up: new V3(0, 1, 0), right: new V3(0, 0, -team.dir), vel: new V3(),
+      radius: def.radius, width: def.width,
+      hp: def.hp, maxHp: def.hp, dead: false, dying: false, gone: false, chainT: -1,
+      maxSpeed: def.speed * rand(0.9, 1.1), speed: def.speed * 0.8, thrust: 0.6, exhaust: 0,
+      target: null, retargetT: rand(0, 2), mode: 0, modeT: 0, offset: new V3(), breakDir: new V3(),
+      orbitAxis: new V3(rand(-0.25, 0.25), 1, rand(-0.25, 0.25)).normalize(), standoff: rand(105, 130),
+      fireT: rand(0.4, FIRE_PERIOD),
+      w: [rand(0.3, 0.9), rand(0.3, 0.9), rand(0.3, 0.9)], ph: [rand(0, 6.28), rand(0, 6.28), rand(0, 6.28)]
+    };
+    // Thruster light: tinted glow on the ship's own stern (flagships also get a wake spotlight).
+    const l = new B.PointLight('thruster', new V3(0, 1.0, def.lightZ), scene);
+    l.parent = mesh; l.diffuse = team.engine; l.specular = team.engine; l.range = def.lightRange;
+    l.includedOnlyMeshes = [mesh];
+    s.light = l;
+    if (isFlag) {
+      const sp = flagSpots[team.id];
+      sp.parent = mesh; sp.position.set(0, 0, def.lightZ + 2); sp.direction.set(0, 0, -1);
+      sp.diffuse = team.engine; sp.specular = team.engine; sp.intensity = 5;
+      s.spot = sp;
+    }
+    // Health bar: team-coloured frame, dark backing, fill that drains green → red.
+    const mkPlane = (w, h, m) => {
+      const p = B.MeshBuilder.CreatePlane('hb', { width: w, height: h }, scene);
+      p.material = m; p.renderingGroupId = 2; p.isPickable = false; p.rotationQuaternion = new Q(); noGlow(p);
+      return p;
+    };
+    const fillMat = mat('hbFill', { e: new C3(0.2, 0.85, 0.3), unlit: true });
+    s.bar = { frame: mkPlane(def.barW + 0.45, def.barH + 0.45, team.barFrameMat), back: mkPlane(def.barW, def.barH, barBackMat),
+      fill: mkPlane(def.barW, def.barH, fillMat), fillMat };
+    lookQuat(s.fwd.x, s.fwd.y, s.fwd.z, mesh.rotationQuaternion);
+    ships.push(s);
+    return s;
+  }
+  function disposeBar(s) {
+    if (!s.bar) return;
+    for (const m of [s.bar.frame, s.bar.back, s.bar.fill]) { reGlow(m); m.dispose(); }
+    s.bar.fillMat.dispose(); s.bar = null;
+  }
+  function disposeShip(s) {
+    disposeBar(s);
+    if (s.spot) { s.spot.parent = null; s.spot.intensity = 0; s.spot = null; }
+    if (s.light) { s.light.dispose(); s.light = null; }
+    if (s.mesh) { s.mesh.dispose(); s.mesh = null; }
+    s.gone = true;
+  }
+
+  function pickTarget(s, foes) {
+    let best = null, bw = -1;
+    for (const o of foes) {
+      if (o.dead) continue;
+      let w = (0.5 + Math.random()) / (V3.Distance(s.pos, o.pos) + 40);
+      if (o.isFlag) w *= s.isFlag ? 3 : 0.8;
+      if (w > bw) { bw = w; best = o; }
+    }
+    return best;
+  }
+  function pickFireTarget(s, foes) {
+    let best = null, bs = -1e9;
+    for (const o of foes) {
+      if (o.dead) continue;
+      o.pos.subtractToRef(s.pos, T0);
+      const d = T0.length();
+      if (d > FIRE_RANGE) continue;
+      let sc = -d / FIRE_RANGE + Math.random() * 0.25;
+      if (!s.isFlag) sc += 0.6 * V3.Dot(T0, s.fwd) / (d + 1e-3) + (o === s.target ? 0.4 : 0);   // fighters favour what is ahead of them
+      if (sc > bs) { bs = sc; best = o; }
+    }
+    return best;
+  }
+  function newOffset(s) { randUnit(s.offset).scaleInPlace(s.target ? s.target.radius + rand(5, 13) : 10); }
+
+  function updateShip(s, dt) {
+    if (s.chainT >= 0) { s.chainT -= dt; if (s.chainT <= 0) { destroy(s, true); return; } }
+    const def = s.def, foes = aliveBy[1 - s.team.id], des = T3.setAll(0);
+
+    // -- choose who to hunt
+    s.retargetT -= dt;
+    if (!s.target || s.target.dead || s.retargetT <= 0) { s.target = pickTarget(s, foes); s.retargetT = rand(4, 9); newOffset(s); }
+    const tg = s.target;
+
+    // -- where do we want to go?
+    if (tg) {
+      tg.pos.subtractToRef(s.pos, T1);
+      const dist = T1.length() || 1;
+      if (s.isFlag) {                               // capital ships circle each other at broadside range
+        T1.scaleInPlace(1 / dist);
+        V3.CrossToRef(T1, s.orbitAxis, T2);
+        if (T2.lengthSquared() < 1e-4) T2.copyFrom(s.fwd);
+        T2.normalize();
+        const k = clamp((dist - s.standoff) / 60, -1, 1);
+        des.copyFrom(T2).scaleInPlace(1 - 0.5 * Math.abs(k)).addInPlace(T1.scaleInPlace(k * 1.3));
+      } else if (s.mode === 0) {                    // attack run: dive just past the target…
+        des.copyFrom(T1).addInPlace(s.offset).normalize();
+        if (dist < tg.radius + 24) {
+          s.mode = 1; s.modeT = rand(1.3, 2.7);
+          randUnit(T2); s.breakDir.copyFrom(s.fwd).addInPlace(T2.scaleInPlace(0.9)).normalize();
+        }
+      } else {                                      // …then break away before coming around again
+        des.copyFrom(s.breakDir);
+        s.modeT -= dt;
+        if (s.modeT <= 0) { s.mode = 0; newOffset(s); }
+      }
+    } else {                                        // nobody left to fight: victory lap
+      V3.CrossToRef(s.pos, AY, T2);
+      if (T2.lengthSquared() < 1) T2.copyFrom(s.fwd);
+      des.copyFrom(T2).normalize().addInPlace(T1.copyFrom(s.pos).scaleInPlace(-0.004));
+    }
+    // -- a little wander so no two passes look alike
+    des.x += Math.sin(simTime * s.w[0] + s.ph[0]) * 0.22;
+    des.y += Math.sin(simTime * s.w[1] + s.ph[1]) * 0.22;
+    des.z += Math.sin(simTime * s.w[2] + s.ph[2]) * 0.22;
+    // -- keep clear of other hulls
+    for (const o of ships) {
+      if (o === s || o.dead) continue;
+      const range = def.sep + o.def.sep;
+      const dx = s.pos.x - o.pos.x, dy = s.pos.y - o.pos.y, dz = s.pos.z - o.pos.z;
+      if (dx * dx + dy * dy + dz * dz > (range + 30) * (range + 30)) continue;
+      const f = o.fwd, t = clamp(dx * f.x + dy * f.y + dz * f.z, o.def.zMin, o.def.zMax);
+      const cx = dx - f.x * t, cy = dy - f.y * t, cz = dz - f.z * t;
+      const d = Math.sqrt(cx * cx + cy * cy + cz * cz);
+      if (d < range && d > 1e-3) {
+        const k = (1 - d / range) * (o.team === s.team ? 3.0 : 1.1) / d;
+        des.x += cx * k; des.y += cy * k; des.z += cz * k;
+      }
+    }
+    // -- stay inside the arena
+    const r = s.pos.length();
+    if (r > ARENA) { const k = (r - ARENA) / 50 / r; des.x -= s.pos.x * k; des.y -= s.pos.y * k; des.z -= s.pos.z * k; }
+    des.y -= s.pos.y * 0.0015;
+    if (des.lengthSquared() < 1e-6) des.copyFrom(s.fwd);
+    des.normalize();
+
+    // -- turn towards it (limited turn rate), bank into the turn
+    const dot = clamp(V3.Dot(s.fwd, des), -1, 1), ang = Math.acos(dot);
+    T1.copyFrom(des).subtractInPlace(T0.copyFrom(s.fwd).scaleInPlace(dot));      // sideways part of the turn
+    if (ang > 1e-4) {
+      V3.CrossToRef(s.fwd, des, T2);
+      if (T2.lengthSquared() < 1e-8) T2.copyFrom(s.up);
+      T2.normalize();
+      const a = Math.min(ang, def.turn * dt);
+      V3.CrossToRef(T2, s.fwd, T0);
+      s.fwd.scaleInPlace(Math.cos(a)).addInPlace(T0.scaleInPlace(Math.sin(a))).normalize();
+    }
+    T2.copyFromFloats(T1.x * def.bank, 0.7 + T1.y * def.bank, T1.z * def.bank);
+    V3.LerpToRef(s.up, T2, Math.min(1, 3 * dt), s.up);
+    V3.CrossToRef(s.up, s.fwd, s.right);
+    if (s.right.lengthSquared() < 1e-6) V3.CrossToRef(Math.abs(s.fwd.y) > 0.9 ? AX : AY, s.fwd, s.right);
+    s.right.normalize();
+    V3.CrossToRef(s.fwd, s.right, s.up);
+    Q.RotationQuaternionFromAxisToRef(s.right, s.up, s.fwd, s.mesh.rotationQuaternion);
+
+    // -- throttle: ease off in hard turns, burn on the straights
+    const want = s.maxSpeed * (0.62 + 0.38 * Math.max(0, dot)) * (s.mode === 1 ? 1.12 : 1);
+    const dv = clamp(want - s.speed, -def.accel * dt, def.accel * dt);
+    s.speed += dv;
+    const th = clamp(0.35 + 0.45 * (s.speed / s.maxSpeed) + (dv > 0 ? 0.35 : -0.1), 0.2, 1.15);
+    s.thrust += (th - s.thrust) * Math.min(1, 5 * dt);
+    s.vel.copyFrom(s.fwd).scaleInPlace(s.speed);
+    s.pos.addInPlace(T0.copyFrom(s.vel).scaleInPlace(dt));
+
+    // -- thrusters: light + exhaust plume
+    s.light.intensity = 2.4 * (0.55 + 0.75 * s.thrust) * (0.92 + 0.08 * Math.sin(simTime * 37 + s.ph[0]));
+    if (s.spot) s.spot.intensity = 6 * (0.5 + 0.7 * s.thrust);
+    const ex = (s.isFlag ? engBigFx : engFx)[s.team.id];
+    s.exhaust += dt * (s.isFlag ? 60 : 95) * (0.5 + s.thrust);
+    const R = s.right, U = s.up, F = s.fwd, P = s.pos, back = (s.isFlag ? 14 : 16) * (0.5 + s.thrust);
+    while (s.exhaust >= 1) {
+      s.exhaust -= 1;
+      for (const n of def.nozzles) {
+        const j = Math.random() * s.speed * dt;       // spread along this frame's travel
+        ex.emit(P.x + R.x * n.x + U.x * n.y + F.x * (n.z - j), P.y + R.y * n.x + U.y * n.y + F.y * (n.z - j), P.z + R.z * n.x + U.z * n.y + F.z * (n.z - j),
+          s.vel.x * 0.25 - F.x * back + rand(-1, 1), s.vel.y * 0.25 - F.y * back + rand(-1, 1), s.vel.z * 0.25 - F.z * back + rand(-1, 1));
+      }
+    }
+    // -- badly damaged ships trail fire
+    const hpF = s.hp / s.maxHp;
+    if (hpF < 0.45 && Math.random() < dt * (s.isFlag ? 90 : 40) * (1 - hpF)) {
+      const z = rand(def.zMin, def.zMax), x = rand(-1, 1) * def.radius * 0.5, y = rand(-0.3, 0.6) * def.radius * 0.5;
+      burnFx.emit(P.x + R.x * x + U.x * y + F.x * z, P.y + R.y * x + U.y * y + F.y * z, P.z + R.z * x + U.z * y + F.z * z,
+        s.vel.x * 0.4 + rand(-2, 2), s.vel.y * 0.4 + rand(-2, 2), s.vel.z * 0.4 + rand(-2, 2));
+    }
+
+    // -- guns: one volley every FIRE_PERIOD seconds (escorts 1 bolt, flagships 2 at once)
+    s.fireT -= dt;
+    if (s.fireT <= 0) {
+      s.fireT += FIRE_PERIOD;
+      const ft = pickFireTarget(s, foes);
+      if (ft) {
+        ft.pos.subtractToRef(P, FD).normalize();
+        if (s.isFlag) {
+          for (const side of [-1, 1]) {
+            FO.copyFromFloats(P.x + R.x * 4.5 * side + U.x * 1.5 + FD.x * 6, P.y + R.y * 4.5 * side + U.y * 1.5 + FD.y * 6, P.z + R.z * 4.5 * side + U.z * 1.5 + FD.z * 6);
+            fireBolt(s, FO, ft);
+          }
+        } else {
+          FO.copyFromFloats(P.x + FD.x * 4, P.y + FD.y * 4, P.z + FD.z * 4);
+          fireBolt(s, FO, ft);
+        }
+      }
+    }
+  }
+
+  // ---- damage, destruction, chain reactions ------------------------------------------------------
+  let hudDirty = true, battleOver = false, restartAt = 0, bannerOn = false;
+  function damage(s, amount) {
+    if (s.dead) return;
+    s.hp -= amount; hudDirty = true;
+    if (s.hp <= 0) destroy(s, false);
+  }
+  function destroy(s, chained) {
+    if (s.dead) return;
+    s.dead = true; s.hp = 0; s.chainT = -1; hudDirty = true;
+    disposeBar(s);
+    if (chained) ticker('Chain reaction', s.team);
+    if (s.isFlag) {
+      // Capital ships break up first: a second of secondary blasts rippling along the hull, then the core goes.
+      ticker(s.team.name + ' flagship lost', s.team);
+      s.dying = true;
+      for (let i = 0; i < 7; i++) after(i * 0.14, () => {
+        if (s.gone) return;
+        const z = rand(s.def.zMin - 4, s.def.zMax + 4), x = rand(-4, 4), y = rand(-2, 3);
+        T0.copyFromFloats(s.pos.x + s.right.x * x + s.up.x * y + s.fwd.x * z, s.pos.y + s.right.y * x + s.up.y * y + s.fwd.y * z, s.pos.z + s.right.z * x + s.up.z * y + s.fwd.z * z);
+        boom(T0, rand(0.7, 1.2), { minor: true });
+      });
+      after(1.0, () => { if (!s.gone) finalBlast(s); });
+    } else {
+      finalBlast(s);
+    }
+    checkVictory();
+  }
+  function finalBlast(s) {
+    const pos = s.pos.clone(), vel = s.vel.clone(), team = s.team;
+    s.dying = false;
+    disposeShip(s);
+    boom(pos, s.isFlag ? 2.8 : 1, { vel, team });
+    // Chain reaction: anything within about one ship-width of this blast goes up a moment later.
+    for (const o of ships) {
+      if (o.dead || o.chainT >= 0) continue;
+      const d = Math.min(axisDist(s, o.pos.x, o.pos.y, o.pos.z), axisDist(o, pos.x, pos.y, pos.z));
+      if (d < s.width + o.radius) o.chainT = rand(0.1, 0.3);
+    }
+  }
+  function checkVictory() {
+    const a = aliveCount(0), b = aliveCount(1);
+    if (a && b) return;
+    if (!battleOver) { battleOver = true; restartAt = simTime + 13; after(1.6, () => { bannerOn = true; }); }
+  }
+  const aliveCount = id => ships.reduce((n, s) => n + (s.team.id === id && !s.dead ? 1 : 0), 0);
+
+  // ---- fleets ------------------------------------------------------------------------------------
+  function spawnFleets() {
+    for (const team of TEAMS) {
+      const base = new V3(-team.dir * 175, 0, 0);
+      makeShip(team, true, base);                                   // flagship at the heart of the formation
+      for (let i = 0; i < 9; i++) {                                 // nine escorts in a staggered ring around it
+        const a = (i / 9) * Math.PI * 2 + team.id * 0.35, r = 46 + (i % 3) * 8;
+        makeShip(team, false, new V3(base.x + team.dir * [22, -6, -26][i % 3], Math.sin(a) * r * 0.7, Math.cos(a) * r));
+      }
+    }
+  }
+  function restart() {
+    for (const s of ships) if (!s.gone) disposeShip(s);
+    ships.length = 0;
+    for (let i = bolts.length - 1; i >= 0; i--) freeBolt(i);
+    for (const d of debris) d.mesh.dispose();
+    debris.length = 0;
+    for (const f of fx) f.done();
+    fx.length = 0; timers.length = 0;
+    for (const e of boomLights) e.l.intensity = 0;
+    battleOver = false; bannerOn = false; hudDirty = true; shake = 0;
+    bannerEl.classList.remove('show');
+    spawnFleets();
+  }
+
+  // ---- simulation step -------------------------------------------------------------------------------
+  function simulate(dt) {
+    simTime += dt;
+    for (let i = timers.length - 1; i >= 0; i--) if (timers[i].t <= simTime) { const t = timers[i]; timers.splice(i, 1); t.fn(); }
+
+    aliveBy[0].length = 0; aliveBy[1].length = 0;
+    for (const s of ships) if (!s.dead) aliveBy[s.team.id].push(s);
+    for (const s of ships) {
+      if (!s.dead) updateShip(s, dt);
+      else if (s.dying) {                                           // crippled flagship drifts and rolls
+        s.pos.addInPlace(T0.copyFrom(s.vel).scaleInPlace(dt));
+        s.mesh.rotate(AZ, 0.25 * dt, B.Space.LOCAL);
+        s.light.intensity *= Math.max(0, 1 - 3 * dt);
+        if (s.spot) s.spot.intensity *= Math.max(0, 1 - 3 * dt);
+      }
+    }
+
+    // projectiles: move, leave a trail, test against enemy hulls
+    for (let i = bolts.length - 1; i >= 0; i--) {
+      const b = bolts[i], p = b.mesh.position, ox = p.x, oy = p.y, oz = p.z;
+      p.x += b.vx * dt; p.y += b.vy * dt; p.z += b.vz * dt;
+      b.life -= dt;
+      const tr = trailFx[b.team.id], steps = clamp(Math.round(BOLT_SPEED * dt / 0.9), 1, 8);
+      for (let k = 0; k < steps; k++) {
+        const f = (k + Math.random()) / steps;
+        tr.emit(ox + (p.x - ox) * f, oy + (p.y - oy) * f, oz + (p.z - oz) * f, b.vx * 0.03 + rand(-0.7, 0.7), b.vy * 0.03 + rand(-0.7, 0.7), b.vz * 0.03 + rand(-0.7, 0.7));
+      }
+      let hit = null;
+      const mx = (ox + p.x) / 2, my = (oy + p.y) / 2, mz = (oz + p.z) / 2;
+      for (const o of ships) {
+        if (o.dead || o.team === b.team) continue;
+        const rr = o.radius + b.r;
+        if (axisDist(o, p.x, p.y, p.z) < rr || axisDist(o, mx, my, mz) < rr) { hit = o; break; }
+      }
+      if (hit) {
+        for (let k = 0; k < 16; k++) { randUnit(T0); const v = rand(14, 50); sparkFx.emit(p.x, p.y, p.z, T0.x * v - b.vx * 0.12, T0.y * v - b.vy * 0.12, T0.z * v - b.vz * 0.12); }
+        for (let k = 0; k < 5; k++) tr.emit(p.x, p.y, p.z, rand(-10, 10), rand(-10, 10), rand(-10, 10));
+        flashLight(p, 1.0, 40, 0.25);
+        const dmg = b.dmg;
+        freeBolt(i);
+        damage(hit, dmg);
+      } else if (b.life <= 0) freeBolt(i);
+    }
+
+    // debris
+    for (let i = debris.length - 1; i >= 0; i--) {
+      const d = debris[i], m = d.mesh;
+      d.life -= dt;
+      m.position.addInPlace(T0.copyFrom(d.vel).scaleInPlace(dt));
+      d.vel.scaleInPlace(1 - 0.3 * dt);
+      m.rotate(d.axis, d.spin * dt, B.Space.LOCAL);
+      if (d.life < 0.7) m.scaling.scaleInPlace(Math.max(0, 1 - 3.5 * dt));
+      if (d.life <= 0) { m.dispose(); debris[i] = debris[debris.length - 1]; debris.pop(); }
+    }
+
+    // one-shot effects and explosion lights
+    for (let i = fx.length - 1; i >= 0; i--) {
+      const f = fx[i];
+      f.age += dt;
+      if (f.age >= f.dur) { f.done(); fx[i] = fx[fx.length - 1]; fx.pop(); }
+      else f.tick(f.age / f.dur);
+    }
+    for (const e of boomLights) if (e.l.intensity > 0) {
+      e.t += dt;
+      const k = e.t / e.dur;
+      e.l.intensity = k >= 1 ? 0 : e.peak * (1 - k) * (1 - k);
+    }
+    for (const s of streams) s.flush();
+
+    if (battleOver && simTime >= restartAt) restart();
+  }
+
+  // ---- per-frame presentation: health bars, camera, HUD ---------------------------------------------------
+  const cR = new V3(), cU = new V3(), cF = new V3(), barQ = new Q();
+  function updateBars() {
+    camera.getDirectionToRef(AX, cR); camera.getDirectionToRef(AY, cU); camera.getDirectionToRef(AZ, cF);
+    Q.RotationQuaternionFromAxisToRef(cR, cU, cF, barQ);
+    const cp = camera.position;
+    for (const s of ships) {
+      const bar = s.bar;
+      if (!bar) continue;
+      const def = s.def, sc = clamp(V3.Distance(cp, s.pos) / 190, 1, 3.4), up = def.barY + Math.abs(V3.Dot(s.fwd, cU)) * def.barLift + (sc - 1) * def.barH * 1.6;
+      const x = s.pos.x + cU.x * up, y = s.pos.y + cU.y * up, z = s.pos.z + cU.z * up;
+      const f = clamp(s.hp / s.maxHp, 0, 1), off = (1 - f) * def.barW * sc * 0.5;
+      bar.frame.position.copyFromFloats(x, y, z);
+      bar.back.position.copyFromFloats(x - cF.x * 0.06, y - cF.y * 0.06, z - cF.z * 0.06);
+      bar.fill.position.copyFromFloats(x - cR.x * off - cF.x * 0.12, y - cR.y * off - cF.y * 0.12, z - cR.z * off - cF.z * 0.12);
+      bar.frame.scaling.setAll(sc); bar.back.scaling.setAll(sc); bar.fill.scaling.set(Math.max(sc * f, 1e-3), sc, 1);
+      bar.frame.rotationQuaternion.copyFrom(barQ); bar.back.rotationQuaternion.copyFrom(barQ); bar.fill.rotationQuaternion.copyFrom(barQ);
+      bar.fillMat.emissiveColor.set(0.9 * clamp(2 - 2 * f, 0, 1), 0.85 * clamp(2 * f, 0, 1), 0.12);
+    }
+  }
+  function updateCamera(raw) {
+    let n = 0; T0.setAll(0);
+    for (const s of ships) if (!s.gone) { const w = s.isFlag ? 2 : 1; T0.addInPlace(T1.copyFrom(s.pos).scaleInPlace(w)); n += w; }
+    if (n) { T0.scaleInPlace(1 / n); V3.LerpToRef(camera.target, T0, 1 - Math.exp(-raw * 0.9), camera.target); }
+    if (!paused) shake *= Math.exp(-raw * 5);
+    if (shake > 0.01 && !paused) camera.targetScreenOffset.set(rand(-1, 1) * shake, rand(-1, 1) * shake);
+    else camera.targetScreenOffset.set(0, 0);
+  }
+
+  const hudEls = TEAMS.map(t => {
+    const root = document.getElementById('f' + t.id), pips = root.querySelector('.pips');
+    for (let i = 0; i < 10; i++) { const p = document.createElement('i'); if (i === 0) p.className = 'flag'; pips.appendChild(p); }
+    return { pips: pips.children, hull: root.querySelector('.hull b'), meta: root.querySelector('.meta') };
+  });
+  const tickerEl = document.getElementById('ticker'), bannerEl = document.getElementById('banner');
+  function ticker(text, team) {
+    const d = document.createElement('div');
+    d.textContent = text; d.style.setProperty('--c', team.css);
+    tickerEl.appendChild(d);
+    while (tickerEl.children.length > 3) tickerEl.removeChild(tickerEl.firstChild);
+    setTimeout(() => { if (d.parentNode) d.parentNode.removeChild(d); }, 2900);
+  }
+  function updateHud() {
+    if (hudDirty) {
+      hudDirty = false;
+      for (const t of TEAMS) {
+        const mine = ships.filter(s => s.team === t), el = hudEls[t.id];
+        let hp = 0, max = 0, alive = 0;
+        mine.forEach((s, i) => { hp += Math.max(0, s.hp); max += s.maxHp; if (!s.dead) alive++; if (el.pips[i]) el.pips[i].classList.toggle('lost', s.dead); });
+        const pct = max ? Math.round(100 * hp / max) : 0;
+        el.hull.style.width = pct + '%';
+        el.meta.textContent = alive + ' / 10 ships · hull ' + pct + '%';
+      }
+    }
+    if (bannerOn) {
+      const a = aliveCount(0), b = aliveCount(1), win = a ? TEAMS[0] : b ? TEAMS[1] : null;
+      bannerEl.style.setProperty('--c', win ? win.css : '#ffffff');
+      bannerEl.firstElementChild.textContent = win ? win.name + ' victorious' : 'Mutual destruction';
+      bannerEl.lastElementChild.textContent = 'New battle in ' + Math.max(0, Math.ceil(restartAt - simTime));
+      bannerEl.classList.add('show');
+    }
+  }
+
+  // ---- controls --------------------------------------------------------------------------------------------
+  const btnPause = document.getElementById('btnPause'), btnSlow = document.getElementById('btnSlow');
+  function syncTime() {
+    allPS.forEach(ps => { ps.updateSpeed = psSpeed(); });
+    btnPause.classList.toggle('on', paused); btnPause.textContent = paused ? 'Resume' : 'Pause';
+    btnSlow.classList.toggle('on', timeScale < 1);
+  }
+  const togglePause = () => { paused = !paused; syncTime(); };
+  const toggleSlow = () => { timeScale = timeScale < 1 ? 1 : 0.25; syncTime(); };
+  btnPause.onclick = togglePause; btnSlow.onclick = toggleSlow;
+  document.getElementById('btnNew').onclick = restart;
+  for (const b of document.querySelectorAll('.bar button')) b.addEventListener('click', () => b.blur());
+  window.addEventListener('keydown', e => {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code === 'Space') { e.preventDefault(); togglePause(); }
+    else if (e.code === 'KeyS') toggleSlow();
+    else if (e.code === 'KeyR') restart();
+  });
+
+  // ---- go ------------------------------------------------------------------------------------------------------
+  spawnFleets();
+  scene.onBeforeRenderObservable.add(() => {
+    const raw = Math.min(engine.getDeltaTime() / 1000, 0.05);
+    if (!paused) simulate(raw * timeScale);
+    updateCamera(raw);
+    updateBars();
+    updateHud();
+  });
+  engine.runRenderLoop(() => scene.render());
+  window.addEventListener('resize', () => engine.resize());
+
+  // small debugging handle (handy in the console: BATTLE.restart(), BATTLE.ships …)
+  window.BATTLE = { scene, camera, ships, bolts, restart, step: simulate, state: () => ({ simTime, battleOver, a: aliveCount(0), b: aliveCount(1) }) };
+}
+})();
+</script>
+</body>
+</html>

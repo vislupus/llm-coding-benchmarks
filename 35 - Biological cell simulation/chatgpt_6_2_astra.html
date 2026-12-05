@@ -1,0 +1,1120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#09141d">
+<title>Cytoatlas — Interactive Animal Cell</title>
+<style>
+  :root {
+    color-scheme:dark;
+    --bg:#08121b; --panel:#0d1923; --line:#243542; --ink:#e4eff2;
+    --muted:#98acb8; --accent:#7de7cc; --mono:ui-monospace,SFMono-Regular,Consolas,monospace;
+    font:14px/1.42 system-ui,-apple-system,Segoe UI,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink)}
+  button,input,select{font:inherit}
+  button,select{color:inherit;cursor:pointer}
+  button{border:1px solid var(--line);background:#14232e;border-radius:7px}
+  button:hover{background:#1d3240;border-color:#47616c}
+  button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button[aria-pressed=true]{color:#a2f9e2;background:#193c37;border-color:#356658}
+  #app{height:100vh;height:100dvh;min-height:340px;display:grid;grid-template-rows:57px minmax(0,1fr) auto;overflow:hidden}
+  header{display:flex;align-items:center;gap:13px;padding:0 18px;border-bottom:1px solid var(--line);background:#0d1822;z-index:5}
+  .brand{display:flex;align-items:center;gap:11px;font-weight:680;font-size:21px;letter-spacing:-1px;white-space:nowrap}
+  .logo{width:30px;height:27px;border:1.5px solid #83e6cd;border-radius:46% 60% 48% 58%;transform:rotate(-20deg);display:grid;place-items:center;box-shadow:inset 0 0 11px #66d8b82c}
+  .logo:after{content:"";width:11px;height:9px;border:1px solid #c4a3ff;border-radius:50%;background:#74589b55}
+  .kicker,.eyebrow,.readout{font:10px/1.4 var(--mono);letter-spacing:1.3px;text-transform:uppercase}
+  .kicker{color:var(--muted);padding-left:14px;border-left:1px solid var(--line)}
+  .spacer{flex:1}
+  .modes{display:flex;padding:3px;gap:2px;background:#071018;border:1px solid var(--line);border-radius:9px}
+  .modes button{background:transparent;border-color:transparent;padding:5px 13px;font-size:12px}
+  .modes button[aria-pressed=true]{color:#b4f8e5;background:#1b3734;border-color:#30594e}
+  #atlasBtn{padding:7px 11px;font-size:12px}
+  #workspace{min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 265px;position:relative}
+  #app.closed #workspace{grid-template-columns:minmax(0,1fr)}
+  #app.closed aside{display:none}
+  #stage{position:relative;overflow:hidden;min-width:0;background:radial-gradient(ellipse,#102a34,#06101a)}
+  canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+  canvas:active{cursor:grabbing}
+  #hud{position:absolute;top:19px;left:22px;pointer-events:none;text-shadow:0 2px 8px #000}
+  .eyebrow{color:var(--accent)}
+  #stageName{font-size:clamp(17px,2.1vw,29px);font-weight:530;letter-spacing:-.8px;margin:3px 0}
+  #stageSub{font:10px var(--mono);color:#a7bdc7;letter-spacing:.5px}
+  #tools{position:absolute;right:13px;top:15px;display:flex;gap:5px}
+  #tools button{font-size:11px;padding:5px 8px;background:#0e202ae8}
+  #tools button[aria-pressed=true]{color:var(--accent);border-color:#367561}
+  #labels,#leaders{position:absolute;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none}
+  .tag{position:absolute;padding:3px 6px;border:1px solid #55677377;border-radius:4px;color:#dce9ed;background:#09151edb;font:10px var(--mono);white-space:nowrap;pointer-events:auto;box-shadow:0 1px 6px #02080c55}
+  .tag i,.dot{display:inline-block;border-radius:50%;width:7px;height:7px;background:var(--c);flex:none}
+  .tag i{width:5px;height:5px;margin-right:5px;vertical-align:1px}
+  .tag.picked{border-color:var(--c);color:white}
+  #probe{position:absolute;width:20px;height:20px;border:1px dashed #efffffc4;border-radius:50%;pointer-events:none;transform:translate(-50%,-50%);display:none}
+  #probe:after{content:"01";font:8px var(--mono);color:#e9ffff;position:absolute;top:-9px;left:15px}
+  #legend{position:absolute;bottom:14px;left:17px;max-width:calc(100% - 34px);display:flex;align-items:center;flex-wrap:wrap;gap:5px 13px;background:#08151ddc;border:1px solid #273d48;border-radius:7px;padding:7px 11px;font-size:10px;color:#c3d5dc;pointer-events:auto}
+  #legend strong{font:9px var(--mono);letter-spacing:1px;color:#92aab5}
+  #legend span{display:inline-flex;align-items:center;gap:5px}
+  #legend .dot{box-shadow:0 0 6px var(--c);width:5px;height:5px}
+  #status{position:absolute;inset:0;z-index:10;display:grid;place-content:center;padding:25px;background:#07131df7;text-align:center}
+  #status[hidden]{display:none}
+  #status strong{font-size:20px;color:var(--accent)}
+  #status p{max-width:580px;white-space:pre-line;color:var(--muted)}
+  aside{border-left:1px solid var(--line);background:var(--panel);overflow:auto;scrollbar-width:thin;scrollbar-color:#354954 transparent}
+  .block{padding:16px 17px 14px;border-bottom:1px solid var(--line)}
+  .block h2{font-size:16px;font-weight:580;letter-spacing:-.35px;margin:6px 0}
+  .block p{color:#b4c6ce;font-size:12px;line-height:1.55;margin:6px 0 0}
+  .block .eyebrow{font-size:9px}
+  #inspect{border-left:3px solid var(--accent);padding-left:14px}
+  .blockHead{display:flex;align-items:center;justify-content:space-between}
+  #deselect{font:10px var(--mono);padding:1px 5px}
+  .layer{display:grid;grid-template-columns:minmax(0,1fr) 18px;align-items:center;gap:4px;min-height:27px}
+  .layer button{display:flex;align-items:center;gap:9px;text-align:left;width:100%;border:0;background:transparent;padding:4px 3px;color:#c8d8dd;font-size:12px}
+  .layer button:hover,.layer button.chosen{color:white;background:#21333d}
+  .layer input,.particleToggle input{accent-color:#77cfb9;cursor:pointer}
+  #layerList{margin-top:8px}
+  .particleToggle{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);margin-top:8px;padding-top:8px;font-size:12px}
+  .help{padding:13px 17px;color:#8ea5b0;font-size:11px}
+  details summary{cursor:pointer;color:#c1d2da}
+  details p{margin:6px 0 0}
+  footer{border-top:1px solid #30414c;background:#0c1822;padding:10px 18px 12px;z-index:4}
+  .transport{display:flex;align-items:center;gap:12px}
+  #play{min-width:81px;padding:6px 9px;font-size:12px;background:#193c36;border-color:#356858;color:#acf8df}
+  .speed{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted)}
+  select{background:#14252f;border:1px solid var(--line);border-radius:4px;padding:3px 4px;font-size:11px}
+  #scrub{flex:1;min-width:30px;accent-color:var(--accent);cursor:pointer}
+  #clock,#perf{font:10px var(--mono);color:#aac0c8;white-space:nowrap}
+  #perf{color:#72a699}
+  #steps{display:flex;margin-top:9px;gap:4px}
+  .step{min-width:0;border:0;border-top:2px solid #344752;border-radius:0 0 4px 4px;background:#111f29;padding:6px 5px;text-align:left;color:#9db2bd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px}
+  .step b{font:9px var(--mono);color:#6f8e9a;margin-right:5px}
+  .step.on{border-color:var(--accent);background:#17332f;color:#c8f9e8}
+  .step.on b{color:var(--accent)}
+  @media(max-width:1000px){.kicker,#perf{display:none}#workspace{grid-template-columns:minmax(0,1fr) 230px}#hud{left:13px;top:13px}#tools{top:12px;right:9px}}
+  @media(max-width:780px){
+    #workspace{grid-template-columns:minmax(0,1fr)}
+    aside{position:absolute;right:0;inset-block:0;width:min(265px,80vw);z-index:3;box-shadow:-10px 0 24px #0006}
+    .tag{font-size:9px}header{padding:0 10px;gap:6px}
+    #tools button{font-size:10px;padding:4px 6px}
+    #legend{gap:5px 9px;left:10px;bottom:8px;padding:6px 8px;font-size:9px}
+    .transport{gap:6px}footer{padding:8px}
+    .step{font-size:10px}.step b{display:none}
+  }
+  @media(max-width:520px){
+    #app{grid-template-rows:48px minmax(0,1fr) auto}.brand{font-size:17px;gap:6px}.logo{width:23px;height:21px}
+    .modes button{padding:4px 7px;font-size:11px}#atlasBtn{padding:5px 7px}
+    #tools{top:auto;bottom:53px}#stageSub{font-size:9px}
+    #play{min-width:61px}.speed span{display:none}#clock{font-size:9px}
+    #steps{gap:2px}.step{padding:5px 2px;text-align:center;font-size:9px}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand"><span class="logo" aria-hidden="true"></span>Cytoatlas</div>
+    <div class="kicker">Living systems / volume 01</div>
+    <div class="spacer"></div>
+    <div class="modes" aria-label="Simulation mode">
+      <button id="cellMode" aria-pressed="true">Cell traffic</button>
+      <button id="mitMode" aria-pressed="false">Mitosis</button>
+    </div>
+    <button id="atlasBtn" aria-expanded="true" aria-controls="atlas">Atlas ☰</button>
+  </header>
+  <main id="workspace">
+    <section id="stage" aria-label="Interactive three-dimensional cell">
+      <canvas id="view" tabindex="0" aria-label="3D animal cell. Drag to orbit, scroll to zoom, or use the arrow and plus or minus keys."></canvas>
+      <svg id="leaders" aria-hidden="true"></svg>
+      <div id="labels"></div><div id="probe"></div>
+      <div id="hud">
+        <div class="eyebrow" id="modeLine">CELL TRAFFIC · COHORT 01</div>
+        <div id="stageName">RNA export</div>
+        <div id="stageSub">REPRESENTATIVE ANIMAL CELL</div>
+      </div>
+      <div id="tools">
+        <button id="labelBtn" aria-pressed="true" title="Toggle projected organelle labels (L)">Labels</button>
+        <button id="cutBtn" aria-pressed="false" title="Remove the camera-facing membrane cap">Cutaway</button>
+        <button id="homeBtn" title="Reset camera (Home)">↺ View</button>
+      </div>
+      <div id="legend"><strong>PARTICLES</strong></div>
+      <div id="status" role="status"><strong>Preparing the specimen</strong><p>Initializing WebGPU…</p></div>
+    </section>
+    <aside id="atlas" aria-label="Educational atlas and layer controls">
+      <section class="block" id="inspect">
+        <div class="blockHead"><div class="eyebrow">01 / Field notes</div><button id="deselect" hidden title="Clear selection">Clear</button></div>
+        <h2 id="objName">Animal cell</h2>
+        <p id="objNote">Orbit the specimen. Select a label or a structure below to identify it; use the checkboxes to see through layers.</p>
+      </section>
+      <section class="block">
+        <div class="eyebrow">02 / Current process</div>
+        <h2 id="processName"></h2><p id="processNote"></p>
+      </section>
+      <section class="block">
+        <div class="eyebrow">03 / Structure layers</div>
+        <div id="layerList"></div>
+        <label class="particleToggle">Animated particles <input type="checkbox" id="particleCheck" checked></label>
+      </section>
+      <div class="help">
+        <details><summary>Controls &amp; model limits</summary>
+          <p>Drag to orbit. Shift-drag to pan. Scroll or pinch to zoom. Arrow keys orbit, +/− zoom, Space pauses, and Home resets the view. Scrubbing pauses the simulation.</p>
+          <p>Colors, sizes, chromosome counts and times are illustrative. The timeline follows one cohort, not one molecule changing identity. The other cohorts run concurrently. During mitosis, routine traffic is dimmed for clarity.</p>
+          <p>This is a pathway diagram in 3D, not a molecular-dynamics, fluid, or quantitative cell-cycle model.</p>
+        </details>
+      </div>
+    </aside>
+  </main>
+  <footer>
+    <div class="transport">
+      <button id="play" aria-label="Pause simulation">Ⅱ Pause</button>
+      <label class="speed"><span>Speed</span><select id="speed" aria-label="Simulation speed">
+        <option value=".25">0.25×</option><option value=".5">0.5×</option>
+        <option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+      </select></label>
+      <input id="scrub" type="range" min="0" max="36" value="0" step=".01" aria-label="Process timeline">
+      <span id="clock">0.0 / 36 s</span><span id="perf">WEBGPU</span>
+    </div>
+    <nav id="steps" aria-label="Jump to a process or division stage"></nav>
+  </footer>
+</div>
+<script type="module">
+"use strict";
+const $=s=>document.querySelector(s);
+const canvas=$("#view"), PI=Math.PI, TAU=2*PI;
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+const mix=(a,b,t)=>a+(b-a)*t;
+function smooth(a,b,x){const t=clamp((x-a)/(b-a));return t*t*(3-2*t)}
+const add=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+const mul=(a,s)=>[a[0]*s,a[1]*s,a[2]*s];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const unit=a=>mul(a,1/(Math.hypot(...a)||1));
+const lerp=(a,b,t)=>[mix(a[0],b[0],t),mix(a[1],b[1],t),mix(a[2],b[2],t)];
+function bez(a,b,c,d,t){const h=1-t;return a.map((x,i)=>h*h*h*x+3*h*h*t*b[i]+3*h*t*t*c[i]+t*t*t*d[i])}
+const scale=(x=1,y=x,z=x)=>[[x,0,0],[0,y,0],[0,0,z]];
+const I=scale(), O=[0,0,0], Y=[0,1,0], Z=[0,0,1];
+function basis(sx,sy,sz,rx=0,ry=0,rz=0){
+  const a=Math.cos(rx),b=Math.sin(rx),c=Math.cos(ry),d=Math.sin(ry),e=Math.cos(rz),f=Math.sin(rz);
+  return [[sx*e*c,sx*f*c,-sx*d],[sy*(e*d*b-f*a),sy*(f*d*b+e*a),sy*c*b],
+    [sz*(e*d*a+f*b),sz*(f*d*a-e*b),sz*c*a]];
+}
+function xf(p,b,l){return p.map((v,i)=>v+b[0][i]*l[0]+b[1][i]*l[1]+b[2][i]*l[2])}
+function alongY(dir,r,len=r){
+  const y=unit(dir),x=unit(cross(y,Math.abs(y[2])<.9?Z:Y));
+  return [mul(x,r),mul(y,len),mul(cross(x,y),r)];
+}
+let seed=0x82ab13;
+function rand(){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296}
+const rnd=(a,b)=>mix(a,b,rand());
+function rgb(hex){return [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255)}
+
+const MEM=1,NUC=2,NOL=3,MIT=4,ER=5,GOL=6,RIB=7,LYS=8,VES=9,MT=10,CEN=11,DNA=12;
+const info=[null,
+ ["Plasma membrane","#72dfbe","A selective lipid bilayer separates cytosol from the extracellular space. Secretory vesicles fuse with it, releasing soluble cargo outside."],
+ ["Nuclear envelope","#aaa8ff","Two membranes enclose the genome. Nuclear pores regulate exchange, including export of mature messenger RNA. The outer membrane is continuous with the ER."],
+ ["Nucleolus","#eb83cf","A non-membrane-bound region where ribosomal RNA is made and ribosomal subunits are assembled. Subunits are exported to the cytoplasm."],
+ ["Mitochondria","#ff9856","Folds of the inner membrane, called cristae, carry the respiratory chain and ATP synthase. Peach sparks represent ATP becoming available to the cytosol."],
+ ["Endoplasmic reticulum","#739eea","Ribosomes on rough ER feed selected proteins into its lumen or membrane. The blue flattened sacs represent rough ER; the connected tubules represent smooth ER."],
+ ["Golgi apparatus","#fa8ca1","A polarized stack of cisternae modifies and sorts cargo. The cis face receives ER-derived cargo; carriers leave the trans side for different destinations."],
+ ["Ribosomes","#ffe29a","These two-subunit complexes translate mRNA. Free ribosomes make cytosolic proteins; ER-bound ribosomes make many secreted and membrane proteins."],
+ ["Lysosomes","#a5dc74","These acidic compartments contain hydrolases that digest macromolecules. Green internal granules stand for enzymes and material being recycled."],
+ ["Vesicles","#79dff1","Small membrane-bound carriers move selected cargo between compartments. Their membranes bud from a donor and can fuse with a compatible target."],
+ ["Microtubules","#56b2b7","Polar cytoskeletal polymers support motor-driven cargo transport. During mitosis, specialized microtubules form the spindle and connect to chromosome kinetochores."],
+ ["Centrosomes","#ffc36e","Each animal-cell centrosome contains a pair of centrioles surrounded by microtubule-nucleating material. Duplicated centrosomes organize the two spindle poles."],
+ ["Chromatin / chromosomes","#c598f7","DNA and associated proteins form chromatin. Replicated chromosomes condense into paired sister chromatids; at anaphase the sisters become separate daughter chromosomes."]
+];
+const colors=info.map(v=>v?rgb(v[1]):[1,1,1]);
+const pdefs=[
+ ["Protein","#ffd06b","Newly synthesized protein or soluble protein cargo."],
+ ["mRNA","#ff8bd2","Messenger RNA carries coding information to ribosomes."],
+ ["Carrier","#65e5ff","A transport vesicle with its cargo."],
+ ["Enzyme","#bbf485","An enzyme molecule; enzymes are a functional class of proteins."],
+ ["Signal","#b7a1ff","An intracellular signaling molecule moving away from the cortex."],
+ ["ATP","#ffa276","An illustrative packet of ATP, not light emitted by mitochondria."]
+];
+const pc=pdefs.map(p=>rgb(p[1]));
+const trafficSteps=[
+ [0,"RNA export","RNA export","A mature mRNA leaves the nucleus through a pore and reaches an ER-associated translation site. The dashed 01 marker identifies the timeline’s cohort."],
+ [6,"Translation","Translation & ER entry","A ribosome reads mRNA. The growing secretory protein enters the ER, where it folds and moves toward an exit site. Pink RNA is not converted into the gold protein."],
+ [13,"ER → Golgi","ER-to-Golgi transfer","A carrier buds from an ER exit site. Its membrane encloses soluble cargo on the journey to the receiving side of the Golgi."],
+ [19,"Golgi sorting","Golgi processing","Cargo progresses from cis to trans as it is modified and sorted. The path through the stack summarizes several trafficking and maturation steps."],
+ [25,"To surface","Transport to the cortex","A secretory carrier travels toward the cell cortex along a microtubule. Motors and their individual steps are not resolved at this scale."],
+ [32,"Release","Exocytosis","The carrier fuses with the plasma membrane. Its soluble protein cargo is released outside; its membrane becomes part of the cell surface."]
+];
+const divisionSteps=[
+ [0,"Interphase","Interphase","Before mitosis, DNA is replicated and centrosomes duplicate. The paired DNA copies remain diffuse. Interphase is preparation for mitosis, not a mitotic phase."],
+ [10,"Prophase","Prophase & spindle assembly","Chromatin condenses into sister-chromatid pairs and centrosomes move apart. Late in this interval the nuclear envelope breaks down and spindle attachment begins, including events of prometaphase."],
+ [23,"Metaphase","Metaphase","Chromosomes align at the equatorial plate. Sister kinetochores attach to microtubules from opposite poles; the sisters remain joined until anaphase."],
+ [35,"Anaphase","Anaphase","Sister chromatids separate. Each is now a daughter chromosome. Their centromeres move toward opposite poles, with the arms trailing behind."],
+ [46,"Telophase","Telophase","Nuclear envelopes re-form around the separated chromosome sets. Chromosomes decondense, nucleoli reappear, and the spindle disassembles."],
+ [57,"Cytokinesis","Cytokinesis","An equatorial contractile ring constricts the cell. The final bridge closes and the two daughter cells separate. Organelle inheritance is shown schematically."]
+];
+
+let mode="cell", time=0, playing=true, speed=1, selected=0, labelsOn=true, cut=false, particles=true;
+const shown=info.map(()=>true), tags=[], lines=[], rows=[];
+const steps=()=>mode==="cell"?trafficSteps:divisionSteps, duration=()=>mode==="cell"?36:72;
+const clockTime=()=>mode==="cell"?time%36:time;
+const stageBox=$("#stage"), ns="http://www.w3.org/2000/svg";
+for(let id=1;id<info.length;id++){
+  const [name,color,note]=info[id];
+  const row=document.createElement("div");row.className="layer";
+  const b=document.createElement("button");b.title=note;b.style.setProperty("--c",color);
+  const d=document.createElement("i");d.className="dot";b.append(d,document.createTextNode(name));
+  b.onclick=()=>select(id);rows[id]=b;
+  const check=document.createElement("input");check.type="checkbox";check.checked=true;
+  check.setAttribute("aria-label","Show "+name);check.title="Show / hide "+name;
+  check.onchange=()=>{shown[id]=check.checked;if(!shown[id]&&selected===id)select(0)};
+  row.append(b,check);$("#layerList").append(row);
+  const tag=document.createElement("button");tag.className="tag";tag.title=note;tag.hidden=true;
+  tag.style.setProperty("--c",color);tag.innerHTML="<i></i>";tag.append(document.createTextNode(name));
+  tag.onclick=()=>select(id);$("#labels").append(tag);tags[id]=tag;
+  const line=document.createElementNS(ns,"line");line.setAttribute("stroke",color);line.setAttribute("opacity",".48");line.style.display="none";
+  $("#leaders").append(line);lines[id]=line;
+}
+for(const [name,c,note] of pdefs){
+  const e=document.createElement("span");e.style.setProperty("--c",c);e.title=note;
+  e.innerHTML="<i class='dot'></i>";e.append(document.createTextNode(name));$("#legend").append(e);
+}
+function select(id){
+  selected=id;$("#objName").textContent=id?info[id][0]:"Animal cell";
+  $("#objNote").textContent=id?info[id][2]:"Orbit the specimen. Select a label or a structure below to identify it; use the checkboxes to see through layers.";
+  $("#inspect").style.borderColor=id?info[id][1]:"var(--accent)";$("#deselect").hidden=!id;
+  for(let i=1;i<info.length;i++){rows[i].classList.toggle("chosen",i===id);tags[i].classList.toggle("picked",i===id)}
+}
+$("#deselect").onclick=()=>select(0);
+function rail(open){$("#app").classList.toggle("closed",!open);$("#atlasBtn").setAttribute("aria-expanded",String(open))}
+rail(!matchMedia("(max-width:780px)").matches);
+$("#atlasBtn").onclick=()=>rail($("#app").classList.contains("closed"));
+function playState(v){playing=v;$("#play").textContent=v?"Ⅱ Pause":"▶ Play";$("#play").setAttribute("aria-label",v?"Pause simulation":"Play simulation")}
+function togglePlay(){if(mode==="mit"&&time>=72)time=0;playState(!playing)}
+$("#play").onclick=togglePlay;$("#speed").onchange=e=>speed=Number(e.target.value);
+$("#particleCheck").onchange=e=>particles=e.target.checked;
+$("#labelBtn").onclick=()=>{$("#labelBtn").setAttribute("aria-pressed",String(labelsOn=!labelsOn))};
+$("#cutBtn").onclick=()=>{$("#cutBtn").setAttribute("aria-pressed",String(cut=!cut))};
+let lastStage=-1;
+function syncClock(){
+  const t=clockTime(),s=steps();let k=0;while(k+1<s.length&&t>=s[k+1][0])k++;
+  $("#scrub").value=t;$("#clock").textContent=`${t.toFixed(1)} / ${duration()} s`;
+  if(k!==lastStage){
+    lastStage=k;$("#stageName").textContent=s[k][2];$("#processName").textContent=s[k][2];$("#processNote").textContent=s[k][3];
+    $("#stageSub").textContent=mode==="cell"?"SECRETORY PATHWAY  /  "+String(k+1).padStart(2,"0")+" OF 06":"CELL DIVISION  /  "+String(k+1).padStart(2,"0")+" OF 06";
+    [...$("#steps").children].forEach((b,i)=>{b.classList.toggle("on",i===k);b.setAttribute("aria-current",i===k?"step":"false")});
+  }
+}
+function setMode(m){
+  mode=m;time=0;lastStage=-1;playState(true);
+  $("#cellMode").setAttribute("aria-pressed",String(m==="cell"));$("#mitMode").setAttribute("aria-pressed",String(m==="mit"));
+  $("#modeLine").textContent=m==="cell"?"CELL TRAFFIC · COHORT 01":"DIVISION STUDY · ANIMAL CELL";
+  $("#scrub").max=duration();$("#steps").replaceChildren();
+  steps().forEach((s,i,ss)=>{
+    const b=document.createElement("button");b.className="step";b.title=s[3];b.style.flex=String((ss[i+1]?.[0]??duration())-s[0]);
+    b.innerHTML=`<b>0${i+1}</b>`;b.append(document.createTextNode(s[1]));
+    b.onclick=()=>{time=s[0]+.0001;syncClock()};$("#steps").append(b);
+  });
+  syncClock();
+}
+$("#cellMode").onclick=()=>setMode("cell");$("#mitMode").onclick=()=>setMode("mit");
+$("#scrub").oninput=e=>{time=Math.min(Number(e.target.value),mode==="cell"?35.9999:72);playState(false);syncClock()};
+setMode("cell");
+
+// Camera matrices are column-major. Perspective and orthographic depth are
+// both [0,1], as required by WebGPU (not the OpenGL [-1,1] convention).
+function mm(a,b){
+  const r=new Float32Array(16);
+  for(let c=0;c<4;c++)for(let j=0;j<4;j++)for(let k=0;k<4;k++)r[c*4+j]+=a[k*4+j]*b[c*4+k];
+  return r;
+}
+function look(eye,at){
+  const z=unit(sub(eye,at)),x=unit(cross(Y,z)),y=cross(z,x);
+  return new Float32Array([x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-dot(x,eye),-dot(y,eye),-dot(z,eye),1]);
+}
+function perspective(fov,aspect,n,f){
+  const h=1/Math.tan(fov/2);
+  return new Float32Array([h/aspect,0,0,0,0,h,0,0,0,0,f/(n-f),-1,0,0,n*f/(n-f),0]);
+}
+const sun=unit([-.48,.79,.56]);
+const lightVP=mm(new Float32Array([1/13,0,0,0,0,1/13,0,0,0,0,-1/55,0,0,0,-1/55,1]),look(mul(sun,27),O));
+const cam={yaw:.24,pitch:.22,zoom:1,at:[0,0,0]};
+let eye=[0,0,24],right=[1,0,0],up=Y,back=Z,vp,dist=24;
+function home(){Object.assign(cam,{yaw:.24,pitch:.22,zoom:1,at:[0,0,0]})}
+$("#homeBtn").onclick=home;
+function updateCamera(w,h){
+  const a=w/h,fov=.74;
+  dist=cam.zoom*Math.max(21.7,11.2/(a*Math.tan(fov/2)));
+  back=[Math.sin(cam.yaw)*Math.cos(cam.pitch),Math.sin(cam.pitch),Math.cos(cam.yaw)*Math.cos(cam.pitch)];
+  right=unit(cross(Y,back));up=cross(back,right);eye=add(cam.at,mul(back,dist));
+  vp=mm(perspective(fov,a,.12,Math.max(150,dist+45)),look(eye,cam.at));
+}
+function project(p,w=stageBox.clientWidth,h=stageBox.clientHeight){
+  if(!vp||!p)return null;
+  const v=r=>vp[r]*p[0]+vp[r+4]*p[1]+vp[r+8]*p[2]+vp[r+12],q=v(3);
+  return q>.12?[(v(0)/q*.5+.5)*w,(.5-v(1)/q*.5)*h]:null;
+}
+let anchors=[],tracked=null;
+const pointers=new Map();let moved=false,downXY=[0,0];
+canvas.onpointerdown=e=>{
+  canvas.focus({preventScroll:true});canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId,[e.clientX,e.clientY]);
+  if(pointers.size===1){moved=false;downXY=[e.clientX,e.clientY]}else moved=true;
+};
+canvas.onpointermove=e=>{
+  if(!pointers.has(e.pointerId))return;
+  const old=pointers.get(e.pointerId),p=[e.clientX,e.clientY],dx=p[0]-old[0],dy=p[1]-old[1];
+  const other=[...pointers].find(x=>x[0]!==e.pointerId)?.[1];
+  if(other){
+    const d0=Math.hypot(old[0]-other[0],old[1]-other[1]),d1=Math.hypot(p[0]-other[0],p[1]-other[1]);
+    cam.zoom=clamp(cam.zoom*d0/Math.max(1,d1),.43,2.4);
+  }else if(e.shiftKey){
+    const k=dist*.76/Math.max(1,canvas.clientHeight);
+    cam.at=add(cam.at,add(mul(right,-dx*k),mul(up,dy*k))).map(x=>clamp(x,-8,8));
+  }else{
+    cam.yaw-=dx*.006;cam.pitch=clamp(cam.pitch+dy*.006,-1.42,1.42);
+  }
+  if(Math.hypot(p[0]-downXY[0],p[1]-downXY[1])>4)moved=true;
+  pointers.set(e.pointerId,p);
+};
+canvas.onpointerup=e=>{
+  if(!moved&&pointers.size===1){
+    const r=canvas.getBoundingClientRect();let best=31,id=0;
+    for(let i=1;i<info.length;i++){
+      const p=shown[i]&&project(anchors[i]);if(!p)continue;
+      const d=Math.hypot(p[0]-e.clientX+r.left,p[1]-e.clientY+r.top);if(d<best){best=d;id=i}
+    }
+    if(id)select(id);
+  }
+  pointers.delete(e.pointerId);
+};
+canvas.onpointercancel=canvas.onlostpointercapture=e=>pointers.delete(e.pointerId);
+canvas.addEventListener("wheel",e=>{e.preventDefault();cam.zoom=clamp(cam.zoom*Math.exp(clamp(e.deltaY,-150,150)*.0015),.43,2.4)},{passive:false});
+window.addEventListener("keydown",e=>{
+  if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)||e.ctrlKey||e.metaKey||e.altKey)return;
+  if(e.code==="Space"&&e.target.tagName!=="BUTTON"){e.preventDefault();togglePlay()}
+  if(e.key==="Home"){e.preventDefault();home()}
+  if(e.key.toLowerCase()==="l")$("#labelBtn").click();
+  if(e.key==="+"||e.key==="=")cam.zoom=clamp(cam.zoom*.92,.43,2.4);
+  if(e.key==="-")cam.zoom=clamp(cam.zoom/.92,.43,2.4);
+  if(e.key.startsWith("Arrow")){
+    e.preventDefault();
+    cam.yaw+=e.key==="ArrowRight"?.09:e.key==="ArrowLeft"?-.09:0;
+    cam.pitch=clamp(cam.pitch+(e.key==="ArrowUp"?.08:e.key==="ArrowDown"?-.08:0),-1.42,1.42);
+  }
+});
+
+// Procedural anatomy. All coordinates are illustrative scene units.
+// A flattened, closed, curved surface stands for each ER or Golgi cisterna.
+const N=[-1.36,.18,-.43],NR=[2.08,1.83,1.84],C0=[1.05,2.02,-.9],R=[8.8,5.7,6.2];
+const ERN=5,GN=6;
+const sphereFn=(u,v)=>[-Math.cos(PI*u),Math.sin(PI*u)*Math.cos(TAU*v),Math.sin(PI*u)*Math.sin(TAU*v)];
+function erFn(u,v){
+  const q=-Math.cos(PI*u),w=Math.sin(PI*u),a=3.06+1.48*q,b=TAU*v;
+  const r=2.7+.11*Math.sin(3*a)+.63*w*Math.cos(b);
+  return [r*Math.cos(a),.18*Math.sin(2*a)+.13*(r-2.7)+.10*w*Math.sin(b),r*Math.sin(a)];
+}
+function golFn(u,v){
+  const q=-Math.cos(PI*u),w=Math.sin(PI*u),b=TAU*v;
+  return [1.48*q,.19*q*q+.07*Math.sin(3*q)+.095*w*Math.sin(b),.66*q*q-.51*w*Math.cos(b)-.19];
+}
+const erOff=i=>[.045*Math.sin(i),-.97+i*.46,.055*Math.cos(i)];
+const golOff=i=>[.07*(i-2.5),(i-2.5)*.285,.035*Math.sin(i)];
+const G=[2.74,.08,1.25],erBase=i=>add(N,erOff(i)),golBase=i=>add(G,golOff(i));
+const erAt=(i,u,v)=>add(erBase(i),erFn(u,v)),golAt=(i,u,v)=>add(golBase(i),golFn(u,v));
+function beanFn(u,v){
+  const q=-Math.cos(PI*u),w=Math.sin(PI*u),b=TAU*v;
+  return [1.3*q,.24*(1-q*q)-.11+.49*w*Math.cos(b),.51*w*Math.sin(b)];
+}
+const mitos=[
+ [[-4.72,2.04,1.97],1.02,.15,.24,-.43],[[3.62,2.03,-2.05],1.1,-.12,.68,.35],
+ [[1.05,-2.84,2.05],1.03,.1,-.55,-.13],[[-3.37,-1.84,-2.58],.96,.2,.67,.18],
+ [[5.42,-1.38,-.69],.92,.3,-.22,.72],[[-.52,3.36,-.63],.76,.08,.21,.14]
+].map(([p,s,rx,ry,rz])=>({p,s,b:basis(s,s,s,rx,ry,rz)}));
+const lyso=[{p:[-3.6,-1.82,2.44],r:.48},{p:[4.72,.53,-2.48],r:.56},{p:[.89,2.61,1.79],r:.37},{p:[-5.65,.56,-1.27],r:.39}];
+const staticVes=[[-1.2,-1.53,2.48],[1.55,-.94,2.15],[4.42,.94,1.85],[4.68,1.35,1.31],[-4.72,-.44,2.39],[-2.38,2.62,-1.41],[2.6,-2.73,-1.32]];
+const boundSites=Array.from({length:ERN},()=>Array.from({length:20},()=>erFn(rnd(.09,.91),rnd(.045,.455))));
+const freeClusters=[[-4.8,-.81,2.24],[.45,-2.73,-1.14],[3.36,2.61,.46],[-2.76,2.63,1.21],[5.66,.32,1.25],[-5.06,1.21,-1.78],[2.01,-1.9,-2.54]];
+const freeSites=freeClusters.flatMap(p=>Array.from({length:8},(_,j)=>add(p,[j*.107-.35,.134*Math.sin(j*1.34),.13*Math.cos(j*1.34)])));
+const poreDirs=Array.from({length:29},(_,i)=>{const y=1-2*(i+.5)/29,w=Math.sqrt(1-y*y);return [w*Math.cos(i*2.4),y,w*Math.sin(i*2.4)]});
+const chromosomeColors=["#cea3ff","#f2a2d4","#98b4ff","#dfb4fa","#b59bff","#eda9d2"].map(rgb);
+const surfaceDir=unit([.83,.37,.43]),surfaceEnd=R.map((r,i)=>r*surfaceDir[i]);
+const trans=golAt(GN-1,.83,.25),cis=golAt(0,.18,.25);
+function outbound(t){return bez(trans,add(trans,[1.1,.22,.32]),sub(surfaceEnd,[1.42,.48,.18]),surfaceEnd,t)}
+function skirtNucleus(p){
+  const q=p.map((x,i)=>(x-N[i])/NR[i]),r=Math.hypot(...q);
+  return r<1.12?N.map((x,i)=>x+NR[i]*q[i]*1.12/Math.max(r,.001)):p;
+}
+const tracks=Array.from({length:19},(_,i)=>{
+  const y=1-2*(i+.5)/19,w=Math.sqrt(1-y*y),d=[w*Math.cos(i*2.4+.4),y,w*Math.sin(i*2.4+.4)];
+  const end=d.map((q,j)=>q*R[j]*.955);
+  const bend=[.35*Math.sin(i),end[0]<-1?1.38:.55,1.05*Math.cos(i*1.6)];
+  const c1=add(lerp(C0,end,.34),bend),c2=add(lerp(C0,end,.71),mul(bend,.65));
+  return t=>skirtNucleus(bez(C0,c1,c2,end,t));
+});
+const cohorts=Array.from({length:6},(_,i)=>{
+  const row=i%ERN,u=.45+.045*i,dock=erAt(row,u,.25),q=unit(dock.map((x,j)=>(x-N[j])/NR[j]));
+  poreDirs.push(q);boundSites[row].push(erFn(u,.25));
+  return {row,u,dock,pore:N.map((x,j)=>x+q[j]*NR[j]),bud:erAt(row,.095,.25)};
+});
+
+// Native WebGPU setup. Meshes share a position/normal layout. Each instance
+// has three affine basis columns (translation packed in their w components),
+// a color/opacity, and material flags. Both CPU and compute-generated instances
+// use exactly the same 80-byte layout.
+let device,ctx,format,sceneBuf,sceneBG,shadowBG,computeBG,particleBuffer,particleCount=0;
+let pipelines={},shadowTex,instanceBuf,instanceCap=0,packed;
+let msColor,depthTex,texW=0,texH=0,alive=true;
+const meshes={};
+const sceneDecl=`
+struct Scene {
+  vp:mat4x4<f32>, lp:mat4x4<f32>, eye:vec4<f32>, sun:vec4<f32>,
+  shape:vec4<f32>, camX:vec4<f32>, camY:vec4<f32>, flags:vec4<f32>,
+}
+@group(0) @binding(0) var<uniform> scene:Scene;
+`;
+const renderWGSL=sceneDecl+`
+@group(1) @binding(0) var shadowMap:texture_depth_2d;
+@group(1) @binding(1) var shadowSampler:sampler_comparison;
+struct Input {
+  @location(0) p:vec3<f32>, @location(1) n:vec3<f32>,
+  @location(2) a:vec4<f32>, @location(3) b:vec4<f32>, @location(4) c:vec4<f32>,
+  @location(5) tint:vec4<f32>, @location(6) props:vec4<f32>,
+}
+struct Out {
+  @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f32>,
+  @location(1) norm:vec3<f32>, @location(2) tint:vec4<f32>,
+  @location(3) props:vec4<f32>, @location(4) local:vec3<f32>,
+}
+fn worldPos(i:Input,p:vec3<f32>)->vec3<f32>{
+  return vec3<f32>(i.a.w,i.b.w,i.c.w)+i.a.xyz*p.x+i.b.xyz*p.y+i.c.xyz*p.z;
+}
+@vertex fn vs(i:Input)->Out{
+  var p=i.p; var n=i.n;
+  // Two matching hemisphere patches morph into two CLOSED daughter surfaces.
+  // The join ring reaches zero radius before a gap opens. Analytic normals
+  // keep the moving cleavage furrow lit correctly.
+  if(i.props.x==2.0){
+    let q=i.p.x; let cy=i.p.y; let sz=i.p.z; let k=scene.shape.x;
+    let l=mix(8.8,9.64,k);
+    let r0=sqrt(max(0.0,1.0-q*q));let r1=2.0*sqrt(max(0.0,q*(1.0-q)));
+    p=vec3<f32>(q*l+scene.shape.y,mix(5.7*r0,5.65*r1,k)*cy,mix(6.2*r0,5.75*r1,k)*sz);
+    let h=clamp(q,0.00005,0.99995);
+    let a=sqrt(1.0-h*h);let b=2.0*sqrt(h*(1.0-h));
+    let ry=mix(5.7*a,5.65*b,k);let rz=mix(6.2*a,5.75*b,k);
+    let dy=mix(-5.7*h/a,11.3*(1.0-2.0*h)/b,k);
+    let dz=mix(-6.2*h/a,11.5*(1.0-2.0*h)/b,k);
+    n=normalize(vec3<f32>(-ry*dz*sz*sz-rz*dy*cy*cy,rz*l*cy,ry*l*sz));
+  }
+  var o:Out;o.world=worldPos(i,p);o.clip=scene.vp*vec4<f32>(o.world,1.0);
+  // Cofactor normal transform handles nonuniform ellipsoid scales.
+  o.norm=normalize(cross(i.b.xyz,i.c.xyz)*n.x+cross(i.c.xyz,i.a.xyz)*n.y+cross(i.a.xyz,i.b.xyz)*n.z);
+  o.tint=i.tint;o.props=i.props;o.local=p;return o;
+}
+@vertex fn vsDepth(i:Input)->@builtin(position) vec4<f32>{
+  return scene.lp*vec4<f32>(worldPos(i,i.p),1.0);
+}
+fn shadowAt(p:vec3<f32>,ndl:f32)->f32{
+  let s=scene.lp*vec4<f32>(p,1.0);
+  let uv=s.xy*vec2<f32>(0.5,-0.5)+vec2<f32>(0.5);
+  let depth=s.z-0.0008-0.0010*(1.0-ndl);
+  var total=0.0;
+  for(var x=0;x<2;x=x+1){for(var y=0;y<2;y=y+1){
+    let off=(vec2<f32>(f32(x),f32(y))-vec2<f32>(0.5))*0.0017;
+    total+=textureSampleCompareLevel(shadowMap,shadowSampler,uv+off,depth);
+  }}
+  return total*0.25;
+}
+@fragment fn fs(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
+  let gn=normalize(i.norm);let v=normalize(scene.eye.xyz-i.world);
+  let rim=1.0-clamp(abs(dot(gn,v)),0.0,1.0);
+  let chosen=select(0.0,1.0,abs(i.props.w-scene.shape.z)<0.1);
+  let col=mix(i.tint.rgb,vec3<f32>(0.95,1.0,0.96),0.13*chosen);
+  if(i.props.x==2.0){
+    let facing=dot(gn,v);
+    if(scene.shape.w>0.5 && facing>0.46){discard;}
+    let cutEdge=select(0.0,smoothstep(0.43,0.46,facing),scene.shape.w>0.5);
+    let vein=smoothstep(0.91,1.0,sin(i.world.y*4.0+0.8*sin(i.world.x*1.1)+i.world.z*0.7));
+    let a=0.017+0.40*pow(rim,2.7)+0.021*vein+0.38*cutEdge+0.025*chosen;
+    return vec4<f32>(col*(0.72+0.38*rim)+vec3<f32>(cutEdge*0.2),a);
+  }
+  let n=select(-gn,gn,front);
+  let l=scene.sun.xyz;let nl=max(0.0,dot(n,l));
+  let spec=pow(max(0.0,dot(n,normalize(l+v))),32.0);
+  let micro=sin(i.local.x*13.0+sin(i.local.z*10.0))*sin(i.local.y*12.0+i.local.z*7.0);
+  if(i.props.x==1.0){
+    return vec4<f32>(col*(0.63+0.26*nl+0.45*rim)+vec3<f32>(0.25*spec),
+      i.tint.a*(0.42+1.50*pow(rim,1.7)+0.09*micro));
+  }
+  let occ=shadowAt(i.world,nl);
+  let light=0.38+0.12*max(n.y,0.0)+nl*(0.22+0.53*occ)+0.03*micro;
+  let edge=pow(rim,2.5)*(0.11+0.15*chosen);
+  return vec4<f32>(col*(light+i.props.y+edge)+vec3<f32>(0.27*spec*occ),i.tint.a);
+}
+@fragment fn fsGlow(i:Out)->@location(0) vec4<f32>{
+  let r=dot(i.local.xy,i.local.xy);if(r>=1.0){discard;}
+  let core=exp(-22.0*r);
+  let falloff=(0.60*exp(-4.5*r)+0.80*core)*(1.0-smoothstep(0.65,1.0,r));
+  return vec4<f32>(mix(i.tint.rgb,vec3<f32>(1.0),core*0.70),clamp(falloff*i.tint.a,0.0,1.0));
+}
+struct BOut {@builtin(position) p:vec4<f32>, @location(0) uv:vec2<f32>,}
+@vertex fn vsBG(@builtin(vertex_index) i:u32)->BOut{
+  var points=array<vec2<f32>,3>(vec2<f32>(-1.0,-1.0),vec2<f32>(3.0,-1.0),vec2<f32>(-1.0,3.0));
+  var o:BOut;let p=points[i];o.p=vec4<f32>(p,0.9999,1.0);o.uv=p;return o;
+}
+@fragment fn fsBG(i:BOut)->@location(0) vec4<f32>{
+  let q=i.uv-vec2<f32>(-0.09,0.08);let fog=exp(-1.9*dot(q,q));
+  let noise=fract(sin(dot(i.p.xy,vec2<f32>(12.9898,78.233)))*43758.5453);
+  return vec4<f32>(mix(vec3<f32>(0.018,0.037,0.060),vec3<f32>(0.065,0.149,0.184),fog)+vec3<f32>((noise-0.5)*0.006),1.0);
+}
+`;
+
+// A stateless GPU particle system: cubic paths plus bounded oscillatory
+// diffusion. Evaluating absolute simulation time makes seeking reversible
+// and makes pause exact. It is not a numerical Brownian-motion solver.
+const computeWGSL=sceneDecl+`
+struct Route {p0:vec4<f32>,p1:vec4<f32>,p2:vec4<f32>,p3:vec4<f32>,color:vec4<f32>,motion:vec4<f32>,}
+struct Instance {a:vec4<f32>,b:vec4<f32>,c:vec4<f32>,color:vec4<f32>,props:vec4<f32>,}
+@group(1) @binding(0) var<storage,read> routes:array<Route>;
+@group(1) @binding(1) var<storage,read_write> dots:array<Instance>;
+@compute @workgroup_size(64) fn moveParticles(@builtin(global_invocation_id) gid:vec3<u32>){
+  let i=gid.x;if(i>=arrayLength(&routes)){return;}
+  let r=routes[i];let t=fract(scene.eye.w*r.motion.x+r.motion.y);let h=1.0-t;
+  let phase=r.motion.y*76.0;let wave=3.14159265*t;
+  var p=h*h*h*r.p0.xyz+3.0*h*h*t*r.p1.xyz+3.0*h*t*t*r.p2.xyz+t*t*t*r.p3.xyz;
+  p+=r.motion.z*sin(wave)*vec3<f32>(sin(11.0*t+phase),sin(15.0*t+2.0*phase),cos(14.0*t+phase));
+  let fade=smoothstep(0.0,0.09,t)*(1.0-smoothstep(0.78,1.0,t));
+  let size=r.motion.w*(0.85+0.15*sin(phase+scene.eye.w*2.0));
+  var o:Instance;o.a=vec4<f32>(scene.camX.xyz*size,p.x);o.b=vec4<f32>(scene.camY.xyz*size,p.y);
+  o.c=vec4<f32>(cross(scene.camX.xyz,scene.camY.xyz),p.z);
+  o.color=vec4<f32>(r.color.rgb,r.color.a*fade*scene.flags.x);
+  o.props=vec4<f32>(3.0,0.0,0.0,-2.0);dots[i]=o;
+}
+`;
+
+function bufferData(data,usage){
+  const b=device.createBuffer({size:(data.byteLength+3)&~3,usage:usage|GPUBufferUsage.COPY_DST});
+  device.queue.writeBuffer(b,0,data);return b;
+}
+function builder(){return {v:[],i:[]}}
+function upload(key,b){
+  meshes[key]={vb:bufferData(new Float32Array(b.v),GPUBufferUsage.VERTEX),ib:bufferData(new Uint32Array(b.i),GPUBufferUsage.INDEX),n:b.i.length};
+}
+// Sample a parametric surface. Central differences give normals, including
+// at end caps where the exact parameterization has a degenerate derivative.
+function surface(b,nu,nv,fn){
+  const start=b.v.length/6,h=.00013;
+  for(let i=0;i<=nu;i++)for(let j=0;j<=nv;j++){
+    const u=i/nu,v=j/nv,a=clamp(u,2*h,1-2*h);
+    const du=sub(fn(a+h,v),fn(a-h,v)),dv=sub(fn(a,v+h),fn(a,v-h));
+    b.v.push(...fn(u,v),...unit(cross(dv,du)));
+  }
+  for(let i=0;i<nu;i++)for(let j=0;j<nv;j++){
+    const a=start+i*(nv+1)+j,c=a+nv+1;b.i.push(a,a+1,c,a+1,c+1,c);
+  }
+}
+function tube(b,fn,r,nu=24,nv=7){
+  surface(b,nu,nv,(u,v)=>{
+    const p=fn(u),t=unit(sub(fn(Math.min(1,u+.0003)),fn(Math.max(0,u-.0003))));
+    const a=unit(cross(t,Math.abs(t[1])>.94?Z:Y)),c=cross(t,a),ang=TAU*v;
+    return add(p,add(mul(a,r*Math.cos(ang)),mul(c,r*Math.sin(ang))));
+  });
+}
+function makeMeshes(){
+  const surf=(key,nu,nv,fn)=>{const b=builder();surface(b,nu,nv,fn);upload(key,b)};
+  surf("orb",22,32,sphereFn);surf("bead",8,10,sphereFn);
+  surf("er",40,18,erFn);surf("gol",36,18,golFn);surf("bean",30,26,beanFn);
+  surf("torus",24,8,(u,v)=>{const a=u*TAU,b=v*TAU,r=1+.19*Math.cos(b);return [r*Math.cos(a),.19*Math.sin(b),r*Math.sin(a)]});
+  let b=builder();
+  // Cristae: folded plates inside the transparent outer mitochondrial shell.
+  for(let i=0;i<9;i++){
+    const q=(i-4)/5,w=Math.sqrt(1-q*q),side=i%2?1:-1;
+    surface(b,10,18,(u,v)=>{
+      const p=sphereFn(u,v);
+      return [1.22*q+.049*p[0]+.085*Math.sin(3*p[1]+q)+side*.052*p[2],
+        .24*(1-q*q)-.11+.425*w*p[1],side*.072*w+.365*w*p[2]];
+    });
+  }
+  upload("cristae",b);
+  b=builder();
+  for(let i=0;i<6;i++){
+    const p0=add(erOff(i%ERN),erFn(.86,.5));
+    const end=[-2.6-i*.18,-1.0+.34*i,-2.37+.21*Math.sin(i)];
+    tube(b,t=>add(lerp(p0,end,t),[.28*Math.sin(PI*t),.19*Math.sin(TAU*t+i)*Math.sin(PI*t),-.63*Math.sin(PI*t)]),.075,25,9);
+  }
+  upload("smoothER",b);
+  b=builder();for(const f of tracks)tube(b,f,.022,32,6);
+  tube(b,t=>sub(outbound(t),[0,.145,0]),.035,26,7);
+  tube(b,t=>bez(C0,[2.13,2.1,-.41],[3.32,1.57,.73],sub(trans,[0,.145,0]),t),.031,20,7);
+  upload("tracks",b);
+  b=builder();
+  // Nine peripheral triplet bundles in a simplified centriole barrel.
+  for(let i=0;i<9;i++)for(let j=0;j<3;j++){
+    const a=i*TAU/9+j*.12,r=.15+j*.012;
+    tube(b,t=>[r*Math.cos(a),mix(-.31,.31,t),r*Math.sin(a)],.022,2,6);
+  }
+  upload("centriole",b);
+  b=builder();
+  for(let i=0;i<=10;i++){
+    const c=Math.cos(TAU*i/10),s=Math.sin(TAU*i/10);
+    b.v.push(c,-.5,s,c,0,s,c,.5,s,c,0,s);
+    if(i<10){const a=i*2;b.i.push(a,a+1,a+2,a+2,a+1,a+3)}
+  }
+  upload("rod",b);
+  upload("quad",{v:[-1,-1,0,0,0,1,1,-1,0,0,0,1,1,1,0,0,0,1,-1,1,0,0,0,1],i:[0,1,2,0,2,3]});
+  b=builder();
+  for(let i=0;i<=48;i++)for(let j=0;j<=88;j++){
+    const q=.5-.5*Math.cos(PI*i/48),a=TAU*j/88;
+    b.v.push(q,Math.cos(a),Math.sin(a),1,0,0);
+    if(i<48&&j<88){const n=i*89+j;b.i.push(n,n+1,n+89,n+1,n+90,n+89)}
+  }
+  upload("mem",b);
+}
+function makeRoutes(){
+  const paths=[];
+  function route(p,q,r,s,color,freq,jitter,size){
+    paths.push(...p,0,...q,0,...r,0,...s,0,...pc[color],1,freq,rand(),jitter,size);
+  }
+  for(const m of mitos)for(let j=0;j<12;j++){
+    const a=rnd(0,TAU),u=rnd(.19,.81),p=xf(m.p,m.b,beanFn(u,a/TAU));
+    const delta=[rnd(-1.25,1.25),.95*Math.cos(a)+rnd(-.45,.45),.95*Math.sin(a)+rnd(-.45,.45)];
+    route(p,add(p,mul(delta,.32)),add(p,mul(delta,.73)),add(p,delta),5,rnd(.12,.26),.12,rnd(.10,.18));
+  }
+  for(let j=0;j<34;j++){
+    const u=rnd(.12,.88),v=rand(),p=sphereFn(u,v).map((x,k)=>x*R[k]*.965);
+    route(p,mul(p,.9),add(mul(p,.72),[.35,-.2,.16]),mul(p,.60),4,rnd(.061,.135),.18,.145);
+  }
+  for(const l of lyso)for(let j=0;j<7;j++){
+    const sample=()=>add(l.p,mul(sphereFn(rand(),rand()),l.r*rnd(.2,.8)));
+    route(sample(),sample(),sample(),sample(),3,rnd(.13,.27),.023,.105);
+  }
+  for(const p of freeClusters)for(let j=0;j<4;j++){
+    const delta=[rnd(-1,1),rnd(-.9,.9),rnd(-1,1)];
+    route(p,add(p,[.21,.14,0]),add(p,mul(delta,.7)),add(p,delta),0,rnd(.08,.17),.12,.13);
+  }
+  particleCount=paths.length/24;
+  const routeBuf=bufferData(new Float32Array(paths),GPUBufferUsage.STORAGE);
+  particleBuffer=device.createBuffer({size:particleCount*80,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.VERTEX});
+  return [routeBuf,particleBuffer];
+}
+async function initGPU(){
+  if(!navigator.gpu)throw Error("WebGPU is unavailable. Use a WebGPU-capable browser on HTTPS or localhost, with hardware acceleration enabled.");
+  const adapter=await navigator.gpu.requestAdapter({powerPreference:"high-performance"});
+  if(!adapter)throw Error("No WebGPU adapter was found. Check browser hardware acceleration and your graphics driver.");
+  device=await adapter.requestDevice();
+  device.lost.then(x=>{alive=false;fail("GPU device lost. Reload the page to reconnect.\n"+x.message)});
+  device.addEventListener("uncapturederror",e=>{if(alive){alive=false;fail(e.error.message)}});
+  ctx=canvas.getContext("webgpu");if(!ctx)throw Error("Could not initialize the WebGPU canvas.");
+  format=navigator.gpu.getPreferredCanvasFormat();ctx.configure({device,format,alphaMode:"opaque"});
+  const S=GPUShaderStage,U=GPUBufferUsage,T=GPUTextureUsage;
+  const ub=device.createBindGroupLayout({entries:[{binding:0,visibility:S.VERTEX|S.FRAGMENT|S.COMPUTE,buffer:{type:"uniform"}}]});
+  const sb=device.createBindGroupLayout({entries:[
+    {binding:0,visibility:S.FRAGMENT,texture:{sampleType:"depth"}},
+    {binding:1,visibility:S.FRAGMENT,sampler:{type:"comparison"}}
+  ]});
+  const cb=device.createBindGroupLayout({entries:[
+    {binding:0,visibility:S.COMPUTE,buffer:{type:"read-only-storage"}},
+    {binding:1,visibility:S.COMPUTE,buffer:{type:"storage"}}
+  ]});
+  sceneBuf=device.createBuffer({size:224,usage:U.UNIFORM|U.COPY_DST});
+  sceneBG=device.createBindGroup({layout:ub,entries:[{binding:0,resource:{buffer:sceneBuf}}]});
+  shadowTex=device.createTexture({size:[1024,1024],format:"depth32float",usage:T.RENDER_ATTACHMENT|T.TEXTURE_BINDING});
+  shadowBG=device.createBindGroup({layout:sb,entries:[
+    {binding:0,resource:shadowTex.createView()},
+    {binding:1,resource:device.createSampler({compare:"less-equal",minFilter:"linear",magFilter:"linear"})}
+  ]});
+  const mod=device.createShaderModule({label:"Cell materials and membrane morph",code:renderWGSL});
+  const cm=device.createShaderModule({label:"Pathway particle advection",code:computeWGSL});
+  for(const m of [mod,cm])if(m.getCompilationInfo){
+    const report=await m.getCompilationInfo(),errors=report.messages.filter(x=>x.type==="error");
+    if(errors.length)throw Error(errors.map(x=>`Shader line ${x.lineNum}: ${x.message}`).join("\n"));
+  }
+  const layout=device.createPipelineLayout({bindGroupLayouts:[ub,sb]});
+  const vbuf=[
+    {arrayStride:24,attributes:[{shaderLocation:0,offset:0,format:"float32x3"},{shaderLocation:1,offset:12,format:"float32x3"}]},
+    {arrayStride:80,stepMode:"instance",attributes:Array.from({length:5},(_,i)=>({shaderLocation:2+i,offset:16*i,format:"float32x4"}))}
+  ];
+  const alpha={color:{srcFactor:"src-alpha",dstFactor:"one-minus-src-alpha",operation:"add"},alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha",operation:"add"}};
+  const additive={color:{srcFactor:"src-alpha",dstFactor:"one",operation:"add"},alpha:{srcFactor:"zero",dstFactor:"one",operation:"add"}};
+  async function mainPipeline(name,blend,write,cull="none",fs="fs"){
+    const target={format};if(blend)target.blend=blend;
+    pipelines[name]=await device.createRenderPipelineAsync({
+      label:name,layout,vertex:{module:mod,entryPoint:"vs",buffers:vbuf},
+      fragment:{module:mod,entryPoint:fs,targets:[target]},
+      primitive:{topology:"triangle-list",frontFace:"ccw",cullMode:cull},
+      depthStencil:{format:"depth24plus",depthWriteEnabled:write,depthCompare:"less-equal"},multisample:{count:4}
+    });
+  }
+  await Promise.all([
+    mainPipeline("opaque",null,true),mainPipeline("glass",alpha,false),
+    mainPipeline("skinBack",alpha,false,"front"),mainPipeline("skinFront",alpha,false,"back"),
+    mainPipeline("glow",additive,false,"none","fsGlow")
+  ]);
+  pipelines.shadow=await device.createRenderPipelineAsync({
+    layout:device.createPipelineLayout({bindGroupLayouts:[ub]}),vertex:{module:mod,entryPoint:"vsDepth",buffers:vbuf},
+    primitive:{topology:"triangle-list"},depthStencil:{format:"depth32float",depthWriteEnabled:true,depthCompare:"less",depthBias:1,depthBiasSlopeScale:1}
+  });
+  pipelines.bg=await device.createRenderPipelineAsync({
+    layout:device.createPipelineLayout({bindGroupLayouts:[]}),vertex:{module:mod,entryPoint:"vsBG"},
+    fragment:{module:mod,entryPoint:"fsBG",targets:[{format}]},primitive:{topology:"triangle-list"},
+    depthStencil:{format:"depth24plus",depthWriteEnabled:false,depthCompare:"always"},multisample:{count:4}
+  });
+  pipelines.compute=await device.createComputePipelineAsync({
+    layout:device.createPipelineLayout({bindGroupLayouts:[ub,cb]}),compute:{module:cm,entryPoint:"moveParticles"}
+  });
+  makeMeshes();const [rb,pb]=makeRoutes();
+  computeBG=device.createBindGroup({layout:cb,entries:[{binding:0,resource:{buffer:rb}},{binding:1,resource:{buffer:pb}}]});
+}
+function resize(){
+  const dpr=Math.min(1.75,window.devicePixelRatio||1),limit=device.limits.maxTextureDimension2D;
+  const w=clamp(Math.round(canvas.clientWidth*dpr),1,limit),h=clamp(Math.round(canvas.clientHeight*dpr),1,limit);
+  if(w===texW&&h===texH)return;
+  texW=canvas.width=w;texH=canvas.height=h;msColor?.destroy();depthTex?.destroy();
+  msColor=device.createTexture({size:[w,h],format,sampleCount:4,usage:GPUTextureUsage.RENDER_ATTACHMENT});
+  depthTex=device.createTexture({size:[w,h],format:"depth24plus",sampleCount:4,usage:GPUTextureUsage.RENDER_ATTACHMENT});
+}
+
+// Scene construction: repeated shapes use instancing rather than one draw
+// per ribosome, chromosome segment or particle. The few transparent meshes
+// that overlap are sorted by center; this is not volumetric ray tracing.
+let solid,glass,skin,sparks;
+function beginScene(){solid=new Map();glass=[];skin=[];sparks=[];anchors=[];tracked=null}
+function mark(id,p){if(shown[id]&&!anchors[id])anchors[id]=p}
+function put(id,mesh,p,b,col=colors[id],alpha=1,kind=0,em=0){
+  if((id&&!shown[id])||alpha<.006)return;
+  const data=[...b[0],p[0],...b[1],p[1],...b[2],p[2],...col,alpha,kind,em,0,id];
+  if(kind===2){skin.push({mesh,data});return}
+  if(kind===3){sparks.push({mesh,data});return}
+  if(alpha<.995||kind===1){glass.push({mesh,data,z:dot(sub(eye,p),back)});return}
+  if(!solid.has(mesh))solid.set(mesh,[]);solid.get(mesh).push(data);
+}
+function bead(id,p,r,color=colors[id],a=1,em=0){put(id,"bead",p,scale(r),color,a,0,em)}
+function rod(id,a,b,r,color=colors[id],alpha=1,em=0){
+  const d=sub(b,a),l=Math.hypot(...d);if(l<.0001)return;
+  put(id,"rod",lerp(a,b,.5),alongY(d,r,l),color,alpha,0,em);
+}
+function glow(p,r,c,a=1){
+  if(!particles)return;
+  put(0,"quad",p,[mul(right,r),mul(up,r),back],c,a,3);
+}
+function vesicle(p,r,a=1,moving=false){
+  put(VES,"orb",p,scale(r),colors[VES],a*.64,1);
+  bead(VES,p,r*.34,moving?pc[0]:colors[VES],a,.19);
+  if(moving&&shown[VES])glow(p,r*1.65,pc[2],a*.54);
+}
+function biology(){
+  const t=mode==="mit"?time:0,k=smooth(54,67,t),gap=.67*smooth(67,72,t);
+  const b={t,k,gap,rc:3.72+1.1*k+gap,old:1-smooth(12,20,t),fresh:smooth(46,54,t),
+    cond:smooth(10,21,t)*(1-smooth(47,56,t)),align:smooth(19,31,t),sep:smooth(35,46,t),
+    spindle:smooth(13,24,t)*(1-smooth(47,54,t)),share:smooth(35,62,t),
+    partition:smooth(33,56,t),traffic:1-smooth(10,17,t),dup:smooth(4,11,t)};
+  b.nuc=[[-b.rc,.10,-.22],[b.rc,.10,-.22]];
+  b.poles=[-1,1].map((s,i)=>{
+    const p=lerp(C0,[s*6.32,.05,-.15],smooth(10,24,t));
+    return lerp(p,add(b.nuc[i],[C0[0]*.47,C0[1]*.77,C0[2]*.74]),b.fresh);
+  });
+  return b;
+}
+function inherit(p,b){
+  const s=p[0]<0?-1:1;
+  return lerp(p,[s*b.rc+.51*(p[0]-s*3.1),p[1]*.83,p[2]*.82],b.share);
+}
+function nucleus(p,r,a){
+  if(a<.01)return;
+  put(NUC,"orb",p,scale(...r),colors[NUC],.27*a,1);
+  mark(NUC,add(p,[.6*r[0],.68*r[1],.28*r[2]]));
+  const n=add(p,[-.24*r[0],.12*r[1],.27*r[2]]);
+  put(NOL,"orb",n,scale(r[0]*.34,r[1]*.35,r[2]*.33),colors[NOL],a,0,.09);mark(NOL,n);
+  if(shown[NUC])for(const d of poreDirs){
+    const pos=p.map((x,i)=>x+r[i]*d[i]*1.005),normal=unit(d.map((x,i)=>x/r[i]));
+    put(NUC,"torus",pos,alongY(normal,.086*r[0]/NR[0]),colors[NUC],a*.88,0,.1);
+  }
+}
+function erGroup(p,k,turn,a,spread,primary){
+  if(a<.01)return;
+  const b=basis(k,k,k,0,turn,0);
+  for(let i=0;i<ERN;i++){
+    const off=erOff(i);off[1]+=(i-2)*.12*spread;
+    const pos=xf(p,b,off);put(ER,"er",pos,b,colors[ER],a);
+    if(i===3&&primary){mark(ER,xf(pos,b,erFn(.39,.3)));mark(RIB,xf(pos,b,boundSites[i][0]))}
+    if(shown[RIB])for(const site of boundSites[i]){
+      const q=xf(pos,b,site);bead(RIB,add(q,[0,k*.045,0]),.068*k,colors[RIB],a,.12);
+      bead(RIB,add(q,[.021*k,.105*k,0]),.047*k,colors[RIB],a,.1);
+    }
+  }
+  put(ER,"smoothER",p,b,rgbERLight,a);
+}
+const rgbERLight=rgb("#71b8e1");
+function golGroup(p,k,turn,a,spread,primary){
+  if(a<.01)return;
+  const b=basis(k,k,k,0,turn,0);
+  for(let i=0;i<GN;i++){
+    const off=golOff(i);off[0]+=.54*spread*Math.sin(i*2.3);off[1]+=(i-2.5)*.19*spread;
+    const pos=xf(p,b,off),axis=basis(k,k,k,0,turn+.21*spread*Math.sin(i),0);
+    put(GOL,"gol",pos,axis,colors[GOL],a,0,.025);
+    if(i===4&&primary)mark(GOL,xf(pos,axis,golFn(.66,.25)));
+  }
+}
+function drawOrganelles(b){
+  for(const s of [-1,1])put(MEM,"mem",O,scale(s,1,s),colors[MEM],1,2);
+  const q=.68,r0=Math.sqrt(1-q*q),r1=2*Math.sqrt(q*(1-q));
+  mark(MEM,[q*mix(8.8,9.64,b.k)+b.gap,mix(5.7*r0,5.65*r1,b.k)*.81,mix(6.2*r0,5.75*r1,b.k)*.586]);
+  nucleus(N,NR,b.old);
+  for(const p of b.nuc)nucleus(p,[1.57,1.43,1.43],b.fresh);
+  // ER persists during division. Golgi stacks spread and reassemble.
+  // Inheritance is visual shorthand, not organelle-by-organelle mass balance.
+  const h=b.partition,k=1-.34*h;
+  erGroup(lerp(N,b.nuc[0],h),k,0,1,b.spindle,true);
+  erGroup(b.nuc[1],.66,PI,h,b.spindle,false);
+  golGroup(lerp(G,add(b.nuc[1],[-1.24,-.20,1.70]),h),1-.35*h,0,1,b.spindle,true);
+  golGroup(add(b.nuc[0],[1.20,-.2,1.70]),.65,PI,h,b.spindle,false);
+  for(const m of mitos){
+    const p=inherit(m.p,b);put(MIT,"cristae",p,m.b,colors[MIT],1,0,.12);
+    put(MIT,"bean",p,m.b,colors[MIT],.48,1);mark(MIT,p);
+  }
+  for(const l of lyso){
+    const p=inherit(l.p,b);mark(LYS,p);put(LYS,"orb",p,scale(l.r),colors[LYS],.49,1);
+    for(let j=0;j<11;j++){
+      const d=sphereFn(.12+.76*((j*.618)%1),(j*.382)%1);
+      bead(LYS,add(p,mul(d,l.r*(.33+.34*(j%3)/2))),l.r*(.10+.028*(j%3)),colors[LYS],1,.07);
+    }
+  }
+  for(const v of staticVes){const p=inherit(v,b);vesicle(p,.18);mark(VES,p)}
+  if(shown[RIB])for(const site of freeSites){
+    const p=inherit(site,b);bead(RIB,p,.068,colors[RIB],1,.11);bead(RIB,add(p,[.029,.065,.01]),.048);
+  }
+  put(MT,"tracks",O,I,colors[MT],1-smooth(12,21,b.t),0,.04);
+  if(b.fresh>.01)for(const p of b.nuc)put(MT,"tracks",p,scale(.47,.77,.74),colors[MT],b.fresh,0,.04);
+  if(b.t<20)mark(MT,tracks[4](.73));
+  for(let i=0;i<2;i++){
+    const p=b.poles[i],a=i===0?1:b.dup;if(a<.01)continue;
+    put(CEN,"centriole",add(p,[-.16,.02,0]),basis(1,1,1,.27,.3,-.14),colors[CEN],a,0,.15);
+    put(CEN,"centriole",add(p,[.18,-.07,.14]),basis(1,1,1,.27,.2,1.49),colors[CEN],a,0,.15);
+    mark(CEN,p);
+  }
+  if(b.k>.001&&b.k<.99){
+    // The cortical actomyosin ring, unlike spindle fibers, is not microtubule.
+    for(let j=0;j<50;j++){
+      const pt=a=>[0,5.7*(1-b.k)*Math.cos(a),6.2*(1-b.k)*Math.sin(a)];
+      rod(MEM,pt(TAU*j/50),pt(TAU*(j+1)/50),.045,colors[MEM],Math.min(1,b.k*8),.22);
+    }
+  }
+}
+function fiber(a,c,d,alpha,r=.028){
+  let prev=a;
+  for(let j=1;j<=7;j++){
+    const t=j/7,p=lerp(lerp(a,c,t),lerp(c,d,t),t);
+    rod(MT,prev,p,r,colors[MT],alpha,.15);prev=p;
+  }
+}
+function chromosomes(b){
+  // Six illustrative replicated chromosomes, NOT a human karyotype.
+  // Each sister is a continuous polyline. Its shape interpolates from a
+  // loose thread to a short chromatid; the centromere leads in anaphase.
+  for(let j=0;j<6;j++){
+    const ph=j*2.399,offset=[.94*Math.cos(ph),.74*Math.sin(ph),.51*Math.cos(1.7*ph)];
+    const start=add(N,offset),plate=[0,(j-2.5)*.56,.96*Math.sin(j*2.25+.4)];
+    for(let side=0;side<2;side++){
+      const s=side?1:-1;
+      let center=lerp(start,plate,b.align);center[0]+=s*3.72*b.sep;
+      center=lerp(center,add(b.nuc[side],mul(offset,.72)),b.fresh);
+      const strand=t=>{
+        const h=t*2-1;
+        const loose=[.43*Math.sin(2.15*PI*t+ph)+s*.06,
+          .62*h+.19*Math.sin(4*PI*t+ph),.42*Math.cos(3*PI*t+ph)+s*.055];
+        const dense=[s*(.065+.245*Math.abs(h))-s*.35*Math.abs(h)*b.sep,
+          h*(.50+.034*(j%3)),.075*Math.sin(PI*h+ph)];
+        return add(center,lerp(mul(loose,1-.20*b.fresh),dense,b.cond));
+      };
+      if(shown[DNA]){
+        let prev=strand(0);const radius=mix(.028,.105,b.cond);
+        for(let n=1;n<=14;n++){
+          const p=strand(n/14);rod(DNA,prev,p,radius,chromosomeColors[j],1,.105);
+          if(b.cond>.03||n%2===0)bead(DNA,p,radius,chromosomeColors[j],1,.105);
+          prev=p;
+        }
+        if(j===3)mark(DNA,strand(.78));
+      }
+      if(b.spindle>.009&&shown[MT]){
+        const p=strand(.5),pole=b.poles[side],mid=lerp(pole,p,.52);
+        mid[1]+=.23*Math.sin(ph);mid[2]+=.26*Math.cos(ph);
+        fiber(pole,mid,p,b.spindle,.031);
+        if(j===2)mark(MT,mid);
+      }
+    }
+  }
+  if(b.spindle>.01&&shown[MT])for(let side=0;side<2;side++)for(let j=0;j<4;j++){
+    const s=side?1:-1,p=b.poles[side],a=j*PI/2+.4;
+    fiber(p,[s*3.2,2.9*Math.cos(a),2.5*Math.sin(a)],[-s*.8,2.0*Math.cos(a),1.55*Math.sin(a)],b.spindle*.78,.023);
+  }
+  if(!anchors[MT]&&b.fresh>.4)mark(MT,xf(b.nuc[0],scale(.47,.77,.74),tracks[4](.73)));
+}
+
+// The main secretory pathway is a sequence of distinct biological entities:
+// mRNA -> translation at a ribosome -> luminal protein -> vesicle-enclosed
+// cargo -> Golgi -> secretory carrier -> extracellular soluble protein.
+// The marker tracks the narrative cohort, not chemical conversion of RNA.
+function traffic(b){
+  const a=b.traffic;if(!particles||a<.008)return;
+  for(let j=0;j<cohorts.length;j++){
+    const c=cohorts[j],t=(time+j*6)%36,sz=j===0?1.18:.91;
+    let p;
+    if(t<6){
+      const h=t/6,start=add(N,[-.23,.27,.13]);
+      p=h<.57?lerp(start,c.pore,smooth(0,.57,h)):lerp(c.pore,c.dock,smooth(.57,1,h));
+      for(let l=0;l<4;l++)glow(add(p,[l*.062,.052*Math.sin(l*1.8+t),.022*l]),.15*sz,pc[1],a*(1-.11*l));
+    }else if(t<13){
+      const h=(t-6)/7;
+      p=erAt(c.row,mix(c.u,.095,smooth(.21,1,h)),.25);
+      p[1]+=.055;
+      // Ribosome and mRNA stay at the docking site as folded cargo departs.
+      glow(add(c.dock,[0,.17,0]),.16,pc[1],a*(1-smooth(.24,.60,h)));
+      for(let l=0;l<3;l++)glow(add(p,[.065*l,.046*Math.sin(l+h*5),.018*l]),.177*sz,pc[0],a*clamp(h*6+.1));
+    }else if(t<19){
+      const h=(t-13)/6;
+      p=bez(c.bud,add(c.bud,[.8,-.16,.65]),add(cis,[-1.09,-.48,.72]),cis,smooth(0,1,h));
+      vesicle(p,.20*sz*(.65+.35*Math.sin(PI*h)),a,true);glow(p,.16,pc[0],a);
+    }else if(t<25){
+      const h=(t-19)/6;
+      const stackIndex=h*(GN-1),lo=Math.floor(stackIndex),hi=Math.min(GN-1,lo+1),u=mix(.18,.83,h);
+      p=lerp(golAt(lo,u,.25),golAt(hi,u,.25),stackIndex-lo);
+      p[2]+=.08*Math.sin(TAU*h);glow(add(p,[0,.045,0]),.21*sz,pc[0],a);
+    }else if(t<32){
+      p=outbound(smooth(0,1,(t-25)/7));vesicle(p,.215*sz,a,true);glow(p,.16,pc[0],a);
+    }else{
+      const h=(t-32)/4;p=add(surfaceEnd,mul(surfaceDir,1.42*h));
+      if(h<.43)vesicle(surfaceEnd,.21*sz*(1-h*1.6),a*(1-h/.43),true);
+      for(let l=0;l<4;l++)glow(add(p,[.22*h*Math.sin(l),.28*h*Math.cos(l*2),.19*h*Math.sin(l*3)]),.14*sz,pc[0],a*(1-smooth(.63,1,h)));
+    }
+    if(j===0&&mode==="cell")tracked=p;
+  }
+  // Other vesicles demonstrate bidirectional motor traffic. They follow the
+  // very same splines as the visible microtubules, not unrelated random paths.
+  for(let j=0;j<9;j++){
+    let f=(time*(.052+j*.0013)+j*.147)%1;if(j%3===0)f=1-f;
+    const p=add(tracks[(j*2+1)%tracks.length](f),[0,.11,.035]);
+    vesicle(p,.13+(j%3)*.024,a*Math.min(1,f*14,(1-f)*14),true);
+  }
+}
+function ensureInstances(n){
+  if(n<=instanceCap)return;
+  instanceCap=Math.max(2048,2**Math.ceil(Math.log2(n)));instanceBuf?.destroy();
+  packed=new Float32Array(instanceCap*20);
+  instanceBuf=device.createBuffer({size:packed.byteLength,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.VERTEX});
+}
+function packScene(){
+  const n=[...solid.values()].reduce((v,l)=>v+l.length,0)+glass.length+skin.length+sparks.length;
+  ensureInstances(n+1);let pos=0;
+  function append(commands,mesh,data){
+    let last=commands[commands.length-1];
+    if(!last||last.mesh!==mesh)commands.push(last={mesh,start:pos,n:0});
+    packed.set(data,pos*20);pos++;last.n++;
+  }
+  const op=[];for(const [mesh,items] of solid)for(const data of items)append(op,mesh,data);
+  glass.sort((a,b)=>b.z-a.z);
+  function packList(list){const c=[];for(const x of list)append(c,x.mesh,x.data);return c}
+  const sk=packList(skin),tr=packList(glass),gl=packList(sparks);
+  device.queue.writeBuffer(instanceBuf,0,packed.subarray(0,pos*20));
+  return {op,sk,tr,gl};
+}
+function issue(pass,commands){
+  for(const c of commands){
+    const m=meshes[c.mesh];pass.setVertexBuffer(0,m.vb);pass.setIndexBuffer(m.ib,"uint32");
+    pass.drawIndexed(m.n,c.n,0,0,c.start);
+  }
+}
+const uniforms=new Float32Array(56);
+function render(){
+  resize();updateCamera(texW,texH);const b=biology();
+  beginScene();drawOrganelles(b);chromosomes(b);traffic(b);
+  const draw=packScene();
+  uniforms.set(vp,0);uniforms.set(lightVP,16);uniforms.set([...eye,time],32);uniforms.set([...sun,0],36);
+  uniforms.set([b.k,b.gap,selected||-1,cut?1:0],40);uniforms.set([...right,0],44);uniforms.set([...up,0],48);
+  uniforms.set([b.traffic,0,0,0],52);device.queue.writeBuffer(sceneBuf,0,uniforms);
+  const enc=device.createCommandEncoder(),moving=particles&&b.traffic>.008;
+  // Pass 1: GPU computes independent diffusion/production particle instances.
+  if(moving){
+    const cp=enc.beginComputePass();cp.setPipeline(pipelines.compute);cp.setBindGroup(0,sceneBG);cp.setBindGroup(1,computeBG);
+    cp.dispatchWorkgroups(Math.ceil(particleCount/64));cp.end();
+  }
+  // Pass 2: opaque geometry casts real directional shadows. Translucent
+  // envelopes deliberately do not black out their own contents.
+  const sh=enc.beginRenderPass({colorAttachments:[],depthStencilAttachment:{
+    view:shadowTex.createView(),depthClearValue:1,depthLoadOp:"clear",depthStoreOp:"store"
+  }});
+  sh.setPipeline(pipelines.shadow);sh.setBindGroup(0,sceneBG);sh.setVertexBuffer(1,instanceBuf);issue(sh,draw.op);sh.end();
+  // Pass 3: 4x MSAA background and opaque anatomy, back membrane, sorted
+  // transparent interiors, depth-tested additive particles, front membrane.
+  const p=enc.beginRenderPass({colorAttachments:[{
+    view:msColor.createView(),resolveTarget:ctx.getCurrentTexture().createView(),clearValue:{r:0,g:0,b:0,a:1},loadOp:"clear",storeOp:"discard"
+  }],depthStencilAttachment:{view:depthTex.createView(),depthClearValue:1,depthLoadOp:"clear",depthStoreOp:"discard"}});
+  p.setPipeline(pipelines.bg);p.draw(3);
+  p.setPipeline(pipelines.opaque);p.setBindGroup(0,sceneBG);p.setBindGroup(1,shadowBG);p.setVertexBuffer(1,instanceBuf);issue(p,draw.op);
+  p.setPipeline(pipelines.skinBack);issue(p,draw.sk);
+  p.setPipeline(pipelines.glass);issue(p,draw.tr);
+  p.setPipeline(pipelines.glow);issue(p,draw.gl);
+  if(moving){
+    const m=meshes.quad;p.setVertexBuffer(0,m.vb);p.setVertexBuffer(1,particleBuffer);p.setIndexBuffer(m.ib,"uint32");
+    p.drawIndexed(m.n,particleCount);
+  }
+  p.setVertexBuffer(1,instanceBuf);p.setPipeline(pipelines.skinFront);issue(p,draw.sk);
+  p.end();device.queue.submit([enc.finish()]);
+}
+
+function updateLabels(){
+  const w=stageBox.clientWidth,h=stageBox.clientHeight,used=[];
+  // Give a selected structure first choice of label position. Leader lines
+  // retain the true 3D anchor even if a label is moved to avoid a collision.
+  const order=[...new Set([selected,MEM,NUC,MIT,ER,GOL,DNA,CEN,MT,LYS,VES,NOL,RIB])].filter(Boolean);
+  let count=0;
+  for(const id of order){
+    const tag=tags[id],line=lines[id],p=project(anchors[id],w,h);
+    if(!labelsOn||!shown[id]||!p||p[0]<0||p[0]>w||p[1]<0||p[1]>h||count>=(w<510?6:12)){
+      tag.hidden=true;line.style.display="none";continue;
+    }
+    const tw=info[id][0].length*(w<780?5.55:6.04)+21,th=20,s=p[0]>w*.5?1:-1;
+    let best=null;
+    for(const dy of [-15,12,-36,34,-58,56,-80,77])for(const side of [s,-s]){
+      if(best)continue;
+      let x=clamp(side>0?p[0]+17:p[0]-tw-17,6,Math.max(6,w-tw-6));
+      let y=clamp(p[1]+dy,7,Math.max(7,h-th-50));
+      if(y<83&&x<Math.min(308,w*.58))continue;
+      if(w>520&&y<46&&x+tw>w-205)continue;
+      if(used.some(r=>x<r.x+r.w+4&&x+tw>r.x-4&&y<r.y+r.h+3&&y+th>r.y-3))continue;
+      best={x,y,w:tw,h:th};
+    }
+    if(!best){tag.hidden=true;line.style.display="none";continue}
+    used.push(best);count++;tag.hidden=false;tag.style.left=best.x+"px";tag.style.top=best.y+"px";
+    line.style.display="";line.setAttribute("x1",p[0]);line.setAttribute("y1",p[1]);
+    line.setAttribute("x2",clamp(p[0],best.x,best.x+best.w));line.setAttribute("y2",best.y+th*.48);
+  }
+  const t=project(tracked,w,h),probe=$("#probe");probe.style.display=t&&particles?"block":"none";
+  if(t){probe.style.left=t[0]+"px";probe.style.top=t[1]+"px"}
+}
+function fail(message){
+  const s=$("#status");s.hidden=false;s.querySelector("strong").textContent="WebGPU could not continue";
+  s.querySelector("p").textContent=message;console.error(message);
+}
+let previous=0,lastUI=0,frames=0,fpsStamp=0;
+function frame(now){
+  if(!alive)return;
+  // One clock drives materials, GPU diffusion paths, mitosis and the timeline.
+  // Clamp elapsed time after backgrounding the tab; paused cameras still orbit.
+  const dt=previous?Math.min((now-previous)*.001,.08):0;previous=now;
+  if(playing){
+    time+=dt*speed;
+    if(mode==="mit"&&time>=72){time=72;playState(false)}
+  }
+  try{
+    render();
+    if(now-lastUI>32){syncClock();updateLabels();lastUI=now}
+    frames++;
+    if(now-fpsStamp>=1200){
+      $("#perf").textContent=`WEBGPU · ${Math.round(frames*1000/(now-fpsStamp))} FPS`;fpsStamp=now;frames=0;
+    }
+    requestAnimationFrame(frame);
+  }catch(e){alive=false;fail(e.message||String(e))}
+}
+try{
+  await initGPU();
+  if(alive){$("#status").hidden=true;fpsStamp=performance.now();requestAnimationFrame(frame)}
+}catch(e){alive=false;fail(e.message||String(e))}
+</script>
+</body>
+</html>

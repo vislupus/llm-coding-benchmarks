@@ -1,0 +1,567 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mystery Nonogram — 20 × 20</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #203c4c;
+      --muted: #506874;
+      --accent: #116b60;
+      --line: #cad8d6;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #f1f5f3;
+      color: var(--ink);
+      line-height: 1.5;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: clamp(12px, 3vw, 28px);
+    }
+    .eyebrow {
+      margin: 0;
+      color: var(--accent);
+      font-size: .74rem;
+      font-weight: 750;
+      letter-spacing: .15em;
+      text-transform: uppercase;
+    }
+    h1 {
+      margin: .12em 0;
+      font-size: clamp(1.9rem, 5vw, 2.7rem);
+      line-height: 1.15;
+    }
+    #rules { margin: .6em 0 1.1em; color: var(--muted); }
+    .card {
+      padding: clamp(10px, 2.3vw, 20px);
+      background: white;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow: 0 6px 24px #203c4c0c;
+    }
+    .toolbar, .actions, .feedback, footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .toolbar, .feedback, footer { justify-content: space-between; }
+    .tools {
+      display: inline-flex;
+      gap: 3px;
+      padding: 3px;
+      border-radius: 10px;
+      background: #eaf1ef;
+    }
+    button {
+      padding: .52em .85em;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: white;
+      color: var(--ink);
+      font: inherit;
+      font-size: .9rem;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { filter: brightness(.96); }
+    button:disabled { opacity: .45; cursor: default; }
+    button:focus-visible, summary:focus-visible {
+      outline: 3px solid #bf791e;
+      outline-offset: 2px;
+    }
+    .tools button { background: transparent; border-color: transparent; }
+    .tools button[aria-pressed="true"] { background: var(--ink); color: white; }
+    #check { background: var(--accent); border-color: var(--accent); color: white; }
+    #help { margin: .8em 0; color: var(--muted); font-size: .89rem; }
+
+    #board {
+      overflow: auto;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: white;
+    }
+    #board.solved { box-shadow: 0 0 0 2px #60ad94; }
+    #board svg {
+      display: block;
+      width: 100%;
+      min-width: 590px; /* Scroll on narrow screens rather than shrink tap targets. */
+      height: auto;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+    }
+    #board [role="gridcell"] { cursor: crosshair; outline: none; }
+    #board [role="gridcell"]:focus-visible { stroke: #a65b11; stroke-width: 2px; }
+
+    .feedback { margin-top: .8rem; font-size: .9rem; }
+    #message { font-weight: 600; }
+    #message.success { color: var(--accent); }
+    #count {
+      color: var(--muted);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    footer { align-items: flex-start; margin-top: .85rem; color: var(--muted); }
+    details { flex: 1 1 240px; font-size: .9rem; }
+    summary { cursor: pointer; font-weight: 650; }
+    details p { margin: .5em 0; max-width: 56ch; }
+    kbd {
+      padding: 0 .28em;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      background: white;
+    }
+    #download { font-size: .8rem; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">Logic workshop · Puzzle 01</p>
+    <h1>Mystery nonogram</h1>
+    <p id="rules">
+      Each number is the length of a run of filled squares. Read row clues
+      from left to right and column clues from top to bottom. Leave at least
+      one empty square between runs.
+    </p>
+  </header>
+
+  <section class="card" aria-label="Nonogram puzzle">
+    <div class="toolbar">
+      <div class="tools" role="group" aria-label="Tool for left-clicks and taps">
+        <button type="button" id="fill" aria-pressed="true">Fill</button>
+        <button type="button" id="mark" aria-pressed="false">Mark X</button>
+      </div>
+      <div class="actions">
+        <button type="button" id="undo" disabled>Undo</button>
+        <button type="button" id="clear" disabled>Clear</button>
+        <button type="button" id="check">Check solution</button>
+      </div>
+    </div>
+
+    <p id="help">
+      Click or tap to use the selected tool. Right-click always marks an X.
+      Use the same tool on a square again to erase it.
+    </p>
+
+    <div id="board"></div>
+
+    <div class="feedback">
+      <span id="message" role="status" aria-live="polite" aria-atomic="true">
+        Loading puzzle…
+      </span>
+      <span id="count"></span>
+    </div>
+  </section>
+
+  <footer>
+    <details>
+      <summary>Clue guide &amp; keyboard controls</summary>
+      <p>
+        For example, <strong>3 1</strong> means three filled squares together,
+        a gap of one or more squares, then one filled square. A line’s clues
+        turn teal when its current runs match their lengths and order.
+      </p>
+      <p id="keys">
+        <kbd>Tab</kbd> to the board. Move with the arrow keys.
+        <kbd>Space</kbd> or <kbd>Enter</kbd> uses the selected tool,
+        <kbd>X</kbd> marks a square, and <kbd>Delete</kbd> erases it.
+        On small screens, scroll the board sideways.
+      </p>
+    </details>
+    <button type="button" id="download">Save offline copy</button>
+  </footer>
+  <noscript>This puzzle requires JavaScript to run.</noscript>
+</main>
+
+<script id="svgjs" src="https://cdn.jsdelivr.net/npm/@svgdotjs/svg.js@3.2.4/dist/svg.min.js"></script>
+<script>
+(() => {
+  "use strict";
+
+  const $ = id => document.getElementById(id);
+
+  if (typeof window.SVG !== "function") {
+    $("message").textContent =
+      "SVG.js could not load. Check your connection and reload the page.";
+    document.querySelectorAll("button").forEach(b => { b.disabled = true; });
+    return;
+  }
+
+  // Capture the clean page before generating the board, for offline export.
+  const cleanPage = $("svgjs").hasAttribute("src")
+    ? document.documentElement.cloneNode(true)
+    : null;
+
+  const N = 20;
+  const EMPTY = 0, FILL = 1, MARK = 2;
+
+  // '#' is filled; '.' is empty. Clues are derived from this pattern.
+  const picture = [
+    ".........##.........",
+    "........####........",
+    ".......######.......",
+    "......########......",
+    "......###..###......",
+    ".....###....###.....",
+    ".....##......##.....",
+    ".....##......##.....",
+    ".....###....###.....",
+    ".....####..####.....",
+    "....############....",
+    "...##############...",
+    "..################..",
+    ".##################.",
+    "####################",
+    "###...########...###",
+    "##.....######.....##",
+    ".......##..##.......",
+    "........####........",
+    ".........##........."
+  ];
+
+  if (picture.length !== N ||
+      picture.some(row => row.length !== N || /[^.#]/.test(row))) {
+    throw new Error("The puzzle pattern must be 20 rows of 20 cells.");
+  }
+
+  const goal = Uint8Array.from(picture.join(""), ch => ch === "#" ? FILL : EMPTY);
+  const cells = new Uint8Array(N * N);
+  const totalToFill = goal.reduce((sum, v) => sum + v, 0);
+  const indices = Array.from({ length: N }, (_, i) => i);
+  const history = [];
+  let tool = FILL;
+
+  function runs(board, index, vertical) {
+    const result = [];
+    let length = 0;
+    for (let k = 0; k < N; k++) {
+      const i = vertical ? k * N + index : index * N + k;
+      if (board[i] === FILL) {
+        length++;
+      } else if (length) {
+        result.push(length);
+        length = 0;
+      }
+    }
+    if (length) result.push(length);
+    return result.length ? result : [0];
+  }
+
+  const rows = indices.map(r => runs(goal, r, false));
+  const cols = indices.map(c => runs(goal, c, true));
+  const sameRuns = (a, b) =>
+    a.length === b.length && a.every((v, i) => v === b[i]);
+
+  // SVG layout: size both clue gutters to fit the longest clue lists.
+  const CELL = 28, STEP = 21, PAD = 8;
+  const LEFT = PAD + 10 + STEP * Math.max(...rows.map(a => a.length));
+  const TOP  = PAD + 10 + STEP * Math.max(...cols.map(a => a.length));
+  const SIDE = N * CELL;
+  const W = LEFT + SIDE + PAD, H = TOP + SIDE + PAD;
+
+  const svg = SVG().addTo($("board")).size(W, H).viewbox(0, 0, W, H);
+  svg.attr({
+    role: "grid",
+    "aria-label": "20 by 20 nonogram",
+    "aria-rowcount": N,
+    "aria-colcount": N,
+    "aria-describedby": "rules help keys"
+  });
+
+  // Visual layers are separate from the accessible, clickable cell layer.
+  const art = svg.group().attr({ "aria-hidden": "true", "pointer-events": "none" });
+  art.rect(W - 2 * PAD, H - 2 * PAD).move(PAD, PAD).fill("#f0f5f3");
+  art.rect(SIDE, SIDE).move(LEFT, TOP).fill("#ffffff");
+
+  const rowGuide = art.rect(W - 2 * PAD, CELL).fill("#e1f0ec").hide();
+  const colGuide = art.rect(CELL, H - 2 * PAD).fill("#e1f0ec").hide();
+  const paintLayer = art.group();
+
+  for (let k = 0; k <= N; k++) {
+    const x = LEFT + k * CELL, y = TOP + k * CELL;
+    const major = k % 5 === 0;
+    const gridPen = { color: major ? "#55727c" : "#c1cfd1", width: major ? 2 : .8 };
+    const cluePen = { color: "#cedbd8", width: major ? 1.3 : .65 };
+
+    art.line(x, PAD, x, TOP).stroke(cluePen);
+    art.line(PAD, y, LEFT, y).stroke(cluePen);
+    art.line(x, TOP, x, TOP + SIDE).stroke(gridPen);
+    art.line(LEFT, y, LEFT + SIDE, y).stroke(gridPen);
+  }
+
+  function label(parent, value, x, y, size = 15) {
+    return parent.plain(String(value)).attr({
+      x, y,
+      "text-anchor": "middle",
+      "dominant-baseline": "central",
+      "font-family": "system-ui, sans-serif",
+      "font-size": size,
+      "font-weight": 650
+    });
+  }
+
+  label(art, "20 × 20", (LEFT + PAD) / 2, (TOP + PAD) / 2 - 7, 14)
+    .fill("#244759");
+  label(art, "PICROSS", (LEFT + PAD) / 2, (TOP + PAD) / 2 + 10, 9)
+    .attr("letter-spacing", 1).fill("#526e72");
+
+  const rowLabels = rows.map((clues, r) => {
+    const group = art.group();
+    clues.forEach((n, j) => label(group, n,
+      LEFT - 3 - (clues.length - j - .5) * STEP,
+      TOP + (r + .5) * CELL));
+    return group;
+  });
+
+  const colLabels = cols.map((clues, c) => {
+    const group = art.group();
+    clues.forEach((n, j) => label(group, n,
+      LEFT + (c + .5) * CELL,
+      TOP - 3 - (clues.length - j - .5) * STEP));
+    return group;
+  });
+
+  const cursor = art.rect(CELL - 4, CELL - 4).radius(2).fill("none")
+    .stroke({ color: "#b96a17", width: 2.3 }).hide();
+
+  const hitLayer = svg.group().attr("role", "rowgroup");
+  const hits = [];
+  for (const r of indices) {
+    const row = hitLayer.group().attr({ role: "row", "aria-rowindex": r + 1 });
+    for (const c of indices) {
+      const i = r * N + c;
+      hits[i] = row.rect(CELL, CELL)
+        .move(LEFT + c * CELL, TOP + r * CELL)
+        .fill("transparent")
+        .attr({
+          role: "gridcell",
+          "aria-colindex": c + 1,
+          "data-cell": i,
+          "pointer-events": "all",
+          tabindex: i === 0 ? 0 : -1
+        });
+    }
+  }
+
+  // Only replace SVG symbols for cells whose state actually changed.
+  const displayed = new Int8Array(N * N).fill(-1);
+  const symbols = new Array(N * N);
+  const stateNames = ["blank", "filled", "marked X"];
+
+  function paintCell(i) {
+    const value = cells[i];
+    if (displayed[i] === value) return;
+    displayed[i] = value;
+
+    const r = Math.floor(i / N), c = i % N;
+    const x = LEFT + c * CELL, y = TOP + r * CELL;
+    if (symbols[i]) symbols[i].remove();
+    symbols[i] = null;
+
+    if (value === FILL) {
+      symbols[i] = paintLayer.rect(CELL - 2, CELL - 2)
+        .move(x + 1, y + 1).radius(1.5).fill("#26485e");
+    } else if (value === MARK) {
+      const a = 8, b = CELL - 8;
+      symbols[i] = paintLayer.path(
+        `M ${x+a} ${y+a} L ${x+b} ${y+b} M ${x+b} ${y+a} L ${x+a} ${y+b}`
+      ).fill("none").stroke({ color: "#637782", width: 2.2, linecap: "round" });
+    }
+
+    hits[i].attr("aria-label",
+      `Row ${r+1}, column ${c+1}: ${stateNames[value]}. ` +
+      `Row clues: ${rows[r].join(", ")}. Column clues: ${cols[c].join(", ")}.`);
+  }
+
+  function render(note = "") {
+    let filled = 0, misplaced = 0, missing = 0;
+
+    for (let i = 0; i < cells.length; i++) {
+      paintCell(i);
+      if (cells[i] === FILL) {
+        filled++;
+        if (goal[i] !== FILL) misplaced++;
+      } else if (goal[i] === FILL) {
+        missing++;
+      }
+    }
+
+    for (const i of indices) {
+      rowLabels[i].fill(sameRuns(runs(cells, i, false), rows[i]) ? "#087567" : "#203c4c");
+      colLabels[i].fill(sameRuns(runs(cells, i, true), cols[i])  ? "#087567" : "#203c4c");
+    }
+
+    $("count").textContent = `${filled} / ${totalToFill} filled`;
+    $("undo").disabled = history.length === 0;
+    $("clear").disabled = !cells.some(v => v !== EMPTY);
+
+    // Both blank and X count as unfilled. Every filled position must match.
+    const solved = misplaced === 0 && missing === 0;
+    let text = note || "In progress. X marks are optional.";
+    if (solved) {
+      text = "Solved! You uncovered the rocket. Great work!";
+    } else if (note === "check") {
+      text = misplaced
+        ? `${misplaced} filled square${misplaced === 1 ? " is" : "s are"} out of place.`
+        : `No misplaced fills. Squares still to fill: ${missing}.`;
+    }
+
+    $("board").classList.toggle("solved", solved);
+    $("message").classList.toggle("success", solved);
+    if ($("message").textContent !== text) $("message").textContent = text;
+  }
+
+  function remember() {
+    history.push(cells.slice());
+    if (history.length > 500) history.shift();
+  }
+
+  function useTool(i, kind) {
+    const next = cells[i] === kind ? EMPTY : kind;
+    if (cells[i] === next) return;
+    remember();
+    cells[i] = next;
+    render();
+  }
+
+  function chooseTool(kind) {
+    tool = kind;
+    $("fill").setAttribute("aria-pressed", String(kind === FILL));
+    $("mark").setAttribute("aria-pressed", String(kind === MARK));
+  }
+
+  $("fill").onclick = () => chooseTool(FILL);
+  $("mark").onclick = () => chooseTool(MARK);
+  $("check").onclick = () => render("check");
+  $("undo").onclick = () => {
+    if (!history.length) return;
+    cells.set(history.pop());
+    render("Last change undone.");
+  };
+  $("clear").onclick = () => {
+    remember();
+    cells.fill(EMPTY);
+    render("Board cleared. Undo restores your previous board.");
+  };
+
+  function guide(i) {
+    if (i < 0) {
+      rowGuide.hide();
+      colGuide.hide();
+      cursor.hide();
+      return;
+    }
+    const x = LEFT + (i % N) * CELL;
+    const y = TOP + Math.floor(i / N) * CELL;
+    rowGuide.move(PAD, y).show();
+    colGuide.move(x, PAD).show();
+    cursor.move(x + 2, y + 2).show();
+  }
+
+  const layer = hitLayer.node;
+  const cellIndex = el => el && el.hasAttribute("data-cell")
+    ? Number(el.getAttribute("data-cell")) : -1;
+
+  function activate(event, kind) {
+    const i = cellIndex(event.target);
+    if (i < 0) return;
+    event.preventDefault();
+    hits[i].node.focus({ preventScroll: true });
+    useTool(i, kind);
+  }
+
+  layer.addEventListener("click", e => {
+    if (e.button === 0 && !e.ctrlKey) activate(e, tool);
+  });
+  layer.addEventListener("contextmenu", e => activate(e, MARK));
+  layer.addEventListener("pointerover", e => guide(cellIndex(e.target)));
+  layer.addEventListener("pointerleave", () => guide(cellIndex(document.activeElement)));
+
+  // A single tab stop enters the grid; arrows navigate its cells.
+  let tabCell = 0;
+  layer.addEventListener("focusin", e => {
+    const i = cellIndex(e.target);
+    if (i < 0) return;
+    hits[tabCell].attr("tabindex", -1);
+    hits[i].attr("tabindex", 0);
+    tabCell = i;
+    guide(i);
+  });
+  layer.addEventListener("focusout", () => guide(-1));
+  layer.addEventListener("keydown", e => {
+    const i = cellIndex(e.target);
+    if (i < 0 || e.altKey || e.ctrlKey || e.metaKey) return;
+    const r = Math.floor(i / N), c = i % N;
+    let dest = i, kind = null;
+
+    switch (e.key) {
+      case "ArrowLeft":  if (c > 0) dest--; break;
+      case "ArrowRight": if (c < N - 1) dest++; break;
+      case "ArrowUp":    if (r > 0) dest -= N; break;
+      case "ArrowDown":  if (r < N - 1) dest += N; break;
+      case " ":
+      case "Enter":      kind = tool; break;
+      case "x":
+      case "X":          kind = MARK; break;
+      case "Backspace":
+      case "Delete":     kind = EMPTY; break;
+      default: return;
+    }
+
+    e.preventDefault();
+    if (kind === null) hits[dest].node.focus();
+    else if (!e.repeat) useTool(i, kind);
+  });
+
+  render();
+
+  // The exported HTML starts a fresh game and needs no network requests.
+  if (!cleanPage) {
+    $("download").hidden = true;
+  } else {
+    $("download").onclick = async () => {
+      const button = $("download");
+      button.disabled = true;
+      button.textContent = "Preparing file…";
+      try {
+        const response = await fetch($("svgjs").src);
+        if (!response.ok) throw new Error("Library download failed");
+
+        const page = cleanPage.cloneNode(true);
+        const library = page.querySelector("#svgjs");
+        library.removeAttribute("src");
+        library.textContent = (await response.text()).replace(/<\/script/gi, "<\\/script");
+
+        const blob = new Blob(["<!doctype html>\n", page.outerHTML],
+          { type: "text/html;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "nonogram-offline.html";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        button.textContent = "Save offline copy";
+      } catch {
+        button.textContent = "Download failed — retry";
+      } finally {
+        button.disabled = false;
+      }
+    };
+  }
+})();
+</script>
+</body>
+</html>

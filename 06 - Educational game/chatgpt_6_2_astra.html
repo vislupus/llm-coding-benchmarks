@@ -1,0 +1,1168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101c24">
+<title>Mothmail — The Nocturne Postal Game</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    background: #101c24;
+    color: #f5efdf;
+    font-family: system-ui, sans-serif;
+  }
+  #stage {
+    width: 100%;
+    max-width: 1180px;
+    margin: 0 auto;
+  }
+  #stage > svg, #veil > svg {
+    display: block;
+    width: 100%;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+  #stage > svg { height: auto; }
+  #veil {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    overscroll-behavior: contain;
+  }
+  #veil[hidden] { display: none; }
+  #veil > svg { height: 100%; }
+  svg .control { cursor: pointer; }
+  svg .unavailable { cursor: default; }
+  svg .control:hover > .face { stroke-width: 2; }
+  svg .control:focus { outline: none; }
+  svg .control:focus-visible > .face {
+    stroke: #df7948 !important;
+    stroke-width: 3.5 !important;
+    stroke-dasharray: 5 2;
+  }
+  svg text { pointer-events: none; }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  @media (min-width: 900px) and (min-height: 600px) {
+    #stage { max-width: min(1180px, 146vh); }
+  }
+  @media (max-width: 899px) {
+    #stage { max-width: 620px; }
+  }
+</style>
+</head>
+<body>
+<main id="main">
+  <h1 class="sr-only">Mothmail: a moonlit vector board game</h1>
+  <p class="sr-only" id="instructions">
+    Deliver letters to numbered lanterns in order. Each flight adds the wind
+    to one chosen wingbeat. Right and up are positive. Land on the chart,
+    never on thorns. Arrow keys select a wingbeat, zero folds your wings,
+    F flies, U undoes, H gives a hint, and question mark opens the field guide.
+  </p>
+  <div id="stage"></div>
+</main>
+<div id="veil" role="dialog" aria-modal="true" aria-label="Field guide" hidden></div>
+<div id="announce" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+<noscript>This game needs JavaScript enabled. It does not need an internet connection.</noscript>
+
+<script>
+/*!
+ * Embedded SVG.js core, derived from SVG.js 2.x.
+ * https://github.com/svgdotjs/svg.js
+ * Copyright (c) 2012-2018 Wout Fierens and the SVG.js contributors.
+ *
+ * This locally adapted build retains the SVG.js element factory, inheritance
+ * system, containers, and shape constructors. Unused modules are omitted.
+ * The FX driver is reduced to the during/after animation path used here.
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a
+ * copy of this software and associated documentation files (the "Software"),
+ * to deal in the Software without restriction, including without limitation
+ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
+ * and/or sell copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+ * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+ * IN THE SOFTWARE.
+ */
+(function (window, document) {
+  'use strict';
+
+  var SVG = window.SVG = function (element) { return new SVG.Doc(element); };
+  SVG.ns = 'http://www.w3.org/2000/svg';
+  SVG.did = 1000;
+  SVG.eid = function (name) {
+    return 'Svgjs' + name.charAt(0).toUpperCase() + name.slice(1) + SVG.did++;
+  };
+  SVG.create = function (name) {
+    var element = document.createElementNS(this.ns, name);
+    element.setAttribute('id', this.eid(name));
+    return element;
+  };
+  SVG.extend = function () {
+    var modules, methods, key, i;
+    modules = [].slice.call(arguments);
+    methods = modules.pop();
+    for (i = modules.length - 1; i >= 0; i--)
+      if (modules[i])
+        for (key in methods)
+          modules[i].prototype[key] = methods[key];
+  };
+  SVG.invent = function (config) {
+    var initializer = typeof config.create === 'function'
+      ? config.create
+      : function () { this.constructor.call(this, SVG.create(config.create)); };
+    if (config.inherit) initializer.prototype = new config.inherit();
+    if (config.extend) SVG.extend(initializer, config.extend);
+    if (config.construct) SVG.extend(config.parent || SVG.Container, config.construct);
+    return initializer;
+  };
+
+  SVG.Element = SVG.invent({
+    create: function (node) {
+      if ((this.node = node)) {
+        this.type = node.nodeName;
+        node.instance = this;
+      }
+    },
+    extend: {
+      attr: function (a, v) {
+        if (typeof a === 'object') {
+          for (var k in a) this.attr(k, a[k]);
+        } else if (v === undefined) {
+          return this.node.getAttribute(a);
+        } else if (v === null) {
+          this.node.removeAttribute(a);
+        } else {
+          this.node.setAttribute(a, String(v));
+        }
+        return this;
+      },
+      move: function (x, y) { return this.attr({x:x, y:y}); },
+      size: function (w, h) { return this.attr({width:w, height:h == null ? w : h}); },
+      fill: function (v) { return this.attr('fill', v); },
+      opacity: function (v) { return this.attr('opacity', v); },
+      on: function (name, fn) { this.node.addEventListener(name, fn); return this; },
+      remove: function () {
+        if (this.node.parentNode) this.node.parentNode.removeChild(this.node);
+        return this;
+      }
+    }
+  });
+  SVG.Parent = SVG.invent({
+    create: function (element) { this.constructor.call(this, element); },
+    inherit: SVG.Element,
+    extend: {
+      add: function (element, i) {
+        this.node.insertBefore(element.node, this.node.childNodes[i] || null);
+        return this;
+      },
+      put: function (element, i) { this.add(element, i); return element; },
+      clear: function () {
+        while (this.node.lastChild) this.node.removeChild(this.node.lastChild);
+        return this;
+      }
+    }
+  });
+  SVG.Container = SVG.invent({
+    create: function (element) { this.constructor.call(this, element); },
+    inherit: SVG.Parent,
+    extend: {
+      element: function (name) { return this.put(new SVG.Container(SVG.create(name))); }
+    }
+  });
+  SVG.Doc = SVG.invent({
+    create: function (element) {
+      if (typeof element === 'string') element = document.getElementById(element);
+      if (element.nodeName.toLowerCase() === 'svg') {
+        this.constructor.call(this, element);
+      } else {
+        this.constructor.call(this, SVG.create('svg'));
+        element.appendChild(this.node);
+      }
+      this.attr({xmlns:SVG.ns, version:'1.1'});
+    },
+    inherit: SVG.Container,
+    extend: {
+      viewbox: function (x, y, w, h) { return this.attr('viewBox', [x,y,w,h].join(' ')); }
+    }
+  });
+  SVG.G = SVG.invent({
+    create:'g', inherit:SVG.Container,
+    construct:{group:function () { return this.put(new SVG.G()); }}
+  });
+  SVG.Shape = SVG.invent({
+    create:function (element) { this.constructor.call(this, element); },
+    inherit:SVG.Element
+  });
+  SVG.Rect = SVG.invent({
+    create:'rect', inherit:SVG.Shape,
+    construct:{rect:function (w,h) { return this.put(new SVG.Rect()).size(w,h); }}
+  });
+  SVG.Circle = SVG.invent({
+    create:'circle', inherit:SVG.Shape,
+    construct:{circle:function (s) { return this.put(new SVG.Circle()).attr('r',s/2); }}
+  });
+  SVG.Ellipse = SVG.invent({
+    create:'ellipse', inherit:SVG.Shape,
+    construct:{ellipse:function (w,h) {
+      return this.put(new SVG.Ellipse()).attr({rx:w/2,ry:h/2});
+    }}
+  });
+  SVG.Line = SVG.invent({
+    create:'line', inherit:SVG.Shape,
+    construct:{line:function (x1,y1,x2,y2) {
+      return this.put(new SVG.Line()).attr({x1:x1,y1:y1,x2:x2,y2:y2});
+    }}
+  });
+  SVG.Path = SVG.invent({
+    create:'path', inherit:SVG.Shape,
+    construct:{path:function (d) { return this.put(new SVG.Path()).attr('d',d || 'M0 0'); }}
+  });
+  SVG.Text = SVG.invent({
+    create:'text', inherit:SVG.Shape,
+    extend:{plain:function (s) { this.node.textContent=s; return this; }},
+    construct:{plain:function (s) { return this.put(new SVG.Text()).plain(s); }}
+  });
+  SVG.FX = function (element, duration, ease) {
+    var self = this, start = null;
+    this.duringFn = this.afterFn = null;
+    function tick(now) {
+      if (start === null) start = now;
+      var p = duration <= 0 ? 1 : Math.min(1, (now-start)/duration);
+      var e = ease === '<>' ? (1-Math.cos(Math.PI*p))/2 : p;
+      if (self.duringFn) self.duringFn.call(element, p, function(a,b){return a+(b-a)*e;}, e);
+      if (p < 1) self.frame = requestAnimationFrame(tick);
+      else if (self.afterFn) self.afterFn.call(element);
+    }
+    this.frame = requestAnimationFrame(tick);
+  };
+  SVG.extend(SVG.FX, {
+    during:function (fn) { this.duringFn=fn; return this; },
+    after:function (fn) { this.afterFn=fn; return this; }
+  });
+  SVG.extend(SVG.Element, {
+    animate:function (duration,ease) {
+      return new SVG.FX(this, duration == null ? 400 : duration, ease);
+    }
+  });
+})(window, document);
+</script>
+
+<script>
+(() => {
+  'use strict';
+
+  // ── The printed charts and their rules ──────────────────────────────────
+  const CHARTS = [
+    {
+      name:'The Sill Garden', lesson:'Vector sums', n:5, start:[0,0],
+      winds:[[1,0],[0,1],[-1,0],[0,-1]],
+      lamps:[[1,1,'Clover Wick'],[3,3,'The Attic Lamp']],
+      thorns:[[0,3],[2,2],[3,0]],
+      ink:'#efc37a',
+      note:'One push east and one push north make a diagonal flight: (+1, 0) + (0, +1) = (+1, +1).'
+    },
+    {
+      name:'Clockflower Marsh', lesson:'Zero & cancellation', n:6, start:[1,0],
+      winds:[[0,1],[-1,0],[0,0],[1,0]],
+      lamps:[[3,2,'Bellflower'],[0,4,'Moss Chapel'],[5,4,'Willow Watch']],
+      thorns:[[2,1],[3,3],[1,4],[4,2],[2,5],[0,2]],
+      ink:'#a3dbc0',
+      note:'A wingbeat opposite the wind makes a zero vector. Your moth stays on its perch, but the wind dial still advances.'
+    },
+    {
+      name:'The Velvet Canopy', lesson:'Diagonal winds', n:7, start:[0,1],
+      winds:[[1,1],[0,-1],[-1,0],[1,0],[-1,1]],
+      lamps:[[3,4,'Foxfire Fold'],[5,1,'Ember Ferry'],[2,6,'Moon Archive']],
+      thorns:[[1,1],[2,3],[4,4],[5,3],[3,0],[3,5],[0,4],[6,2]],
+      ink:'#c7b5ea',
+      note:'A diagonal wind has two nonzero components. With wind (+1, +1), a west wingbeat cancels only x, leaving a flight of (0, +1).'
+    }
+  ];
+  const WINGS = [
+    {name:'North', d:[0,1]}, {name:'East', d:[1,0]},
+    {name:'South', d:[0,-1]}, {name:'West', d:[-1,0]},
+    {name:'Fold', d:[0,0]}
+  ];
+  const startOf = c => ({x:c.start[0], y:c.start[1], t:0, k:0});
+  const windOf = (c,s) => c.winds[s.t % c.winds.length];
+  const complete = (c,s) => s.k === c.lamps.length;
+  CHARTS.forEach(c => { c.blocked = new Set(c.thorns.map(p=>p.join(','))); });
+
+  function forecast(c,s,i) {
+    const w=windOf(c,s), a=WINGS[i].d;
+    const dx=w[0]+a[0], dy=w[1]+a[1], x=s.x+dx, y=s.y+dy;
+    const reason = x<0 || y<0 || x>=c.n || y>=c.n ? 'edge'
+      : c.blocked.has(x+','+y) ? 'thorn' : '';
+    return {x,y,dx,dy,reason};
+  }
+  function step(c,s,i) {
+    if (complete(c,s)) return null;
+    const p=forecast(c,s,i);
+    if (p.reason) return null;
+    const lamp=c.lamps[s.k];
+    return {x:p.x, y:p.y, t:s.t+1, k:s.k+Number(p.x===lamp[0] && p.y===lamp[1])};
+  }
+
+  // A shortest-path search over position, wind phase, AND delivery progress.
+  // Waiting is a real turn. Returning to a perch in a new wind is a new state.
+  function shortest(c,start) {
+    if (complete(c,start)) return {length:0,first:-1};
+    const key=s=>[s.x,s.y,s.t%c.winds.length,s.k].join('/');
+    const seen=new Set([key(start)]);
+    const queue=[{s:start,length:0,first:-1}];
+    for (let head=0; head<queue.length; head++) {
+      const q=queue[head];
+      for (let i=0;i<WINGS.length;i++) {
+        const s=step(c,q.s,i);
+        if (!s) continue;
+        const first=q.length ? q.first : i, length=q.length+1;
+        if (complete(c,s)) return {first,length};
+        const id=key(s);
+        if (!seen.has(id)) {
+          seen.add(id);
+          queue.push({s,first,length});
+        }
+      }
+    }
+    return null;
+  }
+  CHARTS.forEach(c=>{ c.par=shortest(c,startOf(c)).length; });
+
+  const STORAGE='mothmail.postmarks.v1';
+  let best=[null,null,null];
+  try {
+    const saved=JSON.parse(localStorage.getItem(STORAGE));
+    if (Array.isArray(saved)) best=best.map((_,i)=>
+      Number.isSafeInteger(saved[i]) && saved[i]>=CHARTS[i].par ? saved[i] : null);
+  } catch (_) { /* Storage is optional, including for local files. */ }
+
+  let level=0, history=[startOf(CHARTS[0])], selection=-1;
+  let note='Try North: the first lantern is one flight away.';
+  let flying=false, modal=null, returnFocus=null;
+  let geo, layout, rig, fxLayer, flightLabel, previewLayer;
+  const chart=()=>CHARTS[level], state=()=>history[history.length-1];
+  const done=()=>complete(chart(),state());
+  const reduced=()=>window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const two=n=>String(n).padStart(2,'0');
+  const signed=n=>n>0?'+'+n:n<0?'−'+Math.abs(n):'0';
+  const vector=(a,b)=>'('+signed(a)+', '+signed(b)+')';
+  const coord=(x,y)=>'('+x+', '+y+')';
+  const windName=w=>({
+    '1,0':'east','-1,0':'west','0,1':'north','0,-1':'south',
+    '1,1':'northeast','-1,1':'northwest','1,-1':'southeast',
+    '-1,-1':'southwest','0,0':'calm'
+  })[w.join(',')];
+
+  // ── SVG drawing tools ────────────────────────────────────────────────────
+  const C={
+    bg:'#101c24', card:'#182c35', edge:'#3b555e', pale:'#f6efdb',
+    pale2:'#ccd6cf', mute:'#9cb1b3', gold:'#f1c577', mint:'#8de2c9',
+    rose:'#eaa58d', ink:'#233c40', soft:'#52645f', paper:'#f1ead6',
+    rule:'#b9bdab', green:'#225e51', deep:'#142b33'
+  };
+  const SERIF="Georgia, 'Times New Roman', serif";
+  const SANS="system-ui, -apple-system, 'Segoe UI', sans-serif";
+  const MONO="ui-monospace, 'SFMono-Regular', Consolas, monospace";
+  const main=document.getElementById('main'), veil=document.getElementById('veil');
+  const stage=document.getElementById('stage'), live=document.getElementById('announce');
+  const draw=SVG('stage').attr({role:'group','aria-label':'Mothmail game board','aria-describedby':'instructions'});
+  const overlay=SVG('veil');
+  const G=(g,x=0,y=0,s=1)=>g.group().attr('transform',`translate(${x} ${y}) scale(${s})`);
+  function box(g,x,y,w,h,r,fill,stroke='none',sw=1) {
+    return g.rect(w,h).move(x,y).attr({rx:r,ry:r,fill,stroke,'stroke-width':sw});
+  }
+  function dot(g,x,y,r,fill,stroke='none',sw=1) {
+    return g.circle(r*2).attr({cx:x,cy:y,fill,stroke,'stroke-width':sw});
+  }
+  function line(g,x1,y1,x2,y2,color,width=1,dash='') {
+    const a=g.line(x1,y1,x2,y2).attr({stroke:color,'stroke-width':width,'stroke-linecap':'round'});
+    if(dash) a.attr('stroke-dasharray',dash);
+    return a;
+  }
+  function path(g,d,fill='none',stroke='none',sw=1) {
+    return g.path(d).attr({fill,stroke,'stroke-width':sw,'stroke-linecap':'round','stroke-linejoin':'round'});
+  }
+  function text(g,str,x,y,size,color,opt={}) {
+    return g.plain(str).attr({
+      x,y,fill:color,'font-family':opt.font||SANS,'font-size':size,
+      'font-weight':opt.weight||400,'text-anchor':opt.anchor||'start',
+      'letter-spacing':opt.space||0,'font-style':opt.italic?'italic':'normal'
+    });
+  }
+  function cap(g,str,x,y,color,size=10,anchor='start') {
+    return text(g,str,x,y,size,color,{font:MONO,weight:650,space:1.25,anchor});
+  }
+  function para(g,str,x,y,w,size,leading,color,opt={}) {
+    let row=text(g,'',x,y,size,color,opt), acc='';
+    for (const word of str.split(/\s+/)) {
+      const test=acc?acc+' '+word:word;
+      row.plain(test);
+      const width=row.node.getComputedTextLength ? row.node.getComputedTextLength() : test.length*size*.54;
+      if (width>w && acc) {
+        row.plain(acc); y+=leading; acc=word; row=text(g,word,x,y,size,color,opt);
+      } else acc=test;
+    }
+    return y;
+  }
+  function spark(g,x,y,r,col) {
+    return path(G(g,x,y),`M0 ${-r} Q${r*.15} ${-r*.15} ${r} 0 Q${r*.15} ${r*.15} 0 ${r} Q${-r*.15} ${r*.15} ${-r} 0 Q${-r*.15} ${-r*.15} 0 ${-r}Z`,col);
+  }
+  function arrow(g,x,y,dx,dy,size,col) {
+    if (!dx && !dy) {
+      dot(g,x,y,size*.23,'none',col,1.8);
+      dot(g,x,y,1.7,col);
+      return;
+    }
+    const a=G(g,x,y);
+    const b=a.group().attr('transform',`rotate(${Math.atan2(-dy,dx)*180/Math.PI})`);
+    const r=size/2;
+    path(b,`M${-r} 0 H${r} M${r*.32} ${-r*.63} L${r} 0 L${r*.32} ${r*.63}`,'none',col,2.3);
+  }
+  function segment(g,a,b,col,width=3,trim=9,dashed=false) {
+    const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);
+    if(len<1) return;
+    const ux=dx/len,uy=dy/len,cut=Math.min(trim,len*.15);
+    const x1=a.x+ux*cut,y1=a.y+uy*cut,x2=b.x-ux*cut,y2=b.y-uy*cut;
+    line(g,x1,y1,x2-ux*4,y2-uy*4,col,width,dashed?'6 5':'');
+    const r=width+4;
+    path(g,`M${x2} ${y2} L${x2-ux*r-uy*r*.52} ${y2-uy*r+ux*r*.52}
+      L${x2-ux*r+uy*r*.52} ${y2-uy*r-ux*r*.52}Z`,col);
+  }
+  const icons={
+    book:'M0 -6 Q-5 -10 -10 -7 V7 Q-5 4 0 8 Q5 4 10 7 V-7 Q5 -10 0 -6Z M0 -6 V8',
+    atlas:'M-10 -6 L-4 -9 L4 -6 L10 -9 V6 L4 9 L-4 6 L-10 9Z M-4 -9 V6 M4 -6 V9',
+    undo:'M-9 -2 H2 C11 -2 11 8 2 8 H-2 M-4 -7 L-9 -2 L-4 3',
+    restart:'M-7 -4 A8 8 0 1 1 -8 4 M-8 -10 V-3 H-1',
+    hint:'M0 -10 Q1 -2 8 0 Q1 2 0 10 Q-1 2 -8 0 Q-1 -2 0 -10Z M7 -7 H11 M9 -9 V-5',
+    fly:'M-10 -1 L10 -8 L4 10 L0 2Z M0 2 L10 -8',
+    close:'M-6 -6 L6 6 M6 -6 L-6 6',
+    next:'M-9 0 H8 M2 -6 L8 0 L2 6',
+    letter:'M-10 -7 H10 V7 H-10Z M-10 -7 L0 1 L10 -7',
+    check:'M-8 0 L-2 6 L9 -7'
+  };
+  function icon(g,key,x,y,size,color) {
+    return path(G(g,x,y,size/24),icons[key],'none',color,1.9);
+  }
+  function act(g,key,label,fn,enabled=true,tab=true) {
+    g.attr({
+      class:enabled?'control':'unavailable',role:'button',
+      tabindex:enabled&&tab?0:-1,focusable:enabled?'true':'false',
+      'aria-label':label,'aria-disabled':enabled?'false':'true','data-key':key
+    });
+    if(enabled) {
+      g.on('click',e=>{e.stopPropagation();fn();});
+      g.on('keydown',e=>{
+        if(e.key==='Enter'||e.key===' ') {
+          e.preventDefault(); e.stopPropagation();
+          if(!e.repeat) fn();
+        }
+      });
+    }
+    return g;
+  }
+  function button(g,x,y,w,h,label,fn,o={}) {
+    const q=G(g,x,y), fg=o.fg||C.ink, fs=o.fs||14, is=o.icon?o.is||18:0;
+    box(q,0,0,w,h,o.r||8,o.bg||'#fbf7ea',o.stroke||C.rule,o.sw||1).attr('class','face');
+    const wt=label.length*fs*.52;
+    if(is) icon(q,o.icon,label?Math.max(13,(w-wt-is-6)/2+is/2):w/2,h/2,is,fg);
+    const labelEl=text(q,label,w/2+(label&&is?(is+6)/2:0),h/2+fs*.35,fs,fg,{anchor:'middle',weight:650});
+    act(q,o.key||label,o.aria||label,fn,o.enabled!==false);
+    return {g:q,label:labelEl};
+  }
+  function safeFocus(el) {
+    if(el && typeof el.focus==='function') {
+      try { el.focus({preventScroll:true}); } catch(_) { el.focus(); }
+    }
+  }
+  function focusKey(parent,key) {
+    if(!key) return;
+    safeFocus(parent.querySelector(`[data-key="${key}"][tabindex="0"]`));
+  }
+  function speak(s) { live.textContent=s; }
+
+  // ── Illustrated pieces: moth, lanterns, briars, postal stamps ────────────
+  function moth(g) {
+    const fans=g.group();
+    for (const sign of [1,-1]) {
+      const w=fans.group().attr('transform',`scale(${sign} 1)`);
+      path(w,'M-2 -4 C-9 -13 -22 -24 -29 -19 C-32 -10 -26 -2 -17 3 C-23 3 -19 13 -12 15 C-6 16 -5 7 -2 3Z','#f4e5bc','#283d40',1.4);
+      path(w,'M-3 -3 Q-16 -13 -27 -16 M-4 0 Q-14 -5 -24 -7 M-4 3 Q-10 5 -15 12','none','#a98e63',.9);
+      path(w,'M-12 -8 Q-18 -16 -23 -13 Q-23 -7 -15 -6Z','#a85e47');
+      dot(w,-19,-10.5,2.2,'#253e42');
+      dot(w,-18.6,-11,0.8,'#f8e4ae');
+      path(w,'M-7 7 Q-13 4 -16 7 Q-14 11 -8 10Z','#c6a56c');
+    }
+    path(g,'M-2 -7 Q-4 -16 -10 -17 M2 -7 Q5 -17 10 -17','none','#f1d39a',1.4);
+    dot(g,-10,-17,1.4,C.gold); dot(g,10,-17,1.4,C.gold);
+    g.ellipse(8,23).attr({cx:0,cy:2,fill:'#b69058',stroke:'#253c3f','stroke-width':1.2});
+    dot(g,0,-7,4.7,'#e4bf7e','#293f42',1);
+    const mail=g.group().attr('transform','translate(1 6) rotate(-12)');
+    box(mail,-6,-4,12,8,1,'#da8c72','#493e35',1);
+    path(mail,'M-6 -4 L0 1 L6 -4','none','#563f37',1);
+    return fans;
+  }
+  function lantern(g,x,y,s,kind,num) {
+    const q=G(g,x,y,s);
+    const color=kind==='next'?C.gold:kind==='past'?C.mint:'#9aaeb9';
+    if(kind==='next') {
+      dot(q,0,0,31,'url(#lamp-glow)');
+      dot(q,0,0,21,'none',color,.9).attr('stroke-dasharray','2 5');
+    }
+    path(q,'M-5 -10 V-13 Q0 -21 5 -13 V-10','none',color,1.7);
+    path(q,'M-10 -9 H10 L8 7 L3 12 H-3 L-8 7Z',kind==='next'?'#f6cb7b':'#304952',color,1.8);
+    path(q,'M-11 -10 H11 M-7 7 H7 M-3 13 H3','none',color,2);
+    if(kind==='past') icon(q,'check',0,-1,13,C.mint);
+    else path(q,'M0 -6 Q1 -1 4 1 Q3 5 0 5 Q-4 5 -4 2 Q-3 0 0 -6Z',kind==='next'?'#a96337':'#8095a0');
+    dot(q,13,-12,7.7,kind==='next'?C.gold:'#213841',color,1);
+    text(q,String(num),13,-9,9.5,kind==='next'?C.ink:color,{font:MONO,anchor:'middle',weight:750});
+  }
+  function briar(g,x,y,s) {
+    const q=G(g,x,y,s);
+    dot(q,0,0,14.5,'#332f36','#705754',1);
+    path(q,'M-9 10 Q-2 3 -1 -11 M-6 5 L-11 0 M-3 0 L3 -6 M1 10 Q6 5 9 -5 M5 5 L2 0 M8 -1 L12 -2','none','#e2a18b',1.8);
+    path(q,'M-5 -4 L-1 -1 L-1 -7Z M4 8 L9 5 L6 4Z','#e2a18b');
+  }
+  function sprig(g,x,y,rot,s,col) {
+    const q=G(g,x,y,s).group().attr('transform',`rotate(${rot})`);
+    path(q,'M0 0 Q-8 -42 5 -89','none',col,1.4);
+    for(let i=0;i<6;i++) {
+      const y0=-8-i*12,k=i%2?-1:1, xx=-2+Math.max(0,i-2);
+      path(q,`M${xx} ${y0} q${k*15} -3 ${k*22} -17 q${-k*17} 2 ${-k*22} 17Z`,'none',col,1);
+    }
+  }
+  function stamp(g,x,y,s,id,filed=true) {
+    const q=G(g,x,y,s), color=filed?CHARTS[id].ink:'#a4afaa';
+    box(q,-23,-29,46,58,2,color);
+    box(q,-20,-26,40,52,1,'none','#40514b',.9).attr('stroke-dasharray','2 2');
+    box(q,-16,-22,32,35,1,'none','#40514b',1);
+    if(id===0) {
+      const f=G(q,0,-6);
+      for(let i=0;i<3;i++) {
+        path(f.group().attr('transform',`rotate(${i*120})`),'M0 1 C-14 -5 -7 -15 -1 -9 C5 -17 13 -7 0 1Z','#355f50');
+      }
+      path(f,'M0 0 Q3 9 8 13','none','#355f50',1.8);
+    } else if(id===1) {
+      const f=G(q,0,-5);
+      for(let i=0;i<8;i++)
+        path(f.group().attr('transform',`rotate(${i*45})`),'M-2 -6 Q-5 -15 0 -15 Q5 -13 2 -6Z','#45695b');
+      dot(f,0,0,7,'#e4dcb6','#45695b',1.3);
+      path(f,'M0 -5 V0 L3 2','none','#45695b',1.4);
+    } else {
+      path(q,'M4 -18 A13 13 0 1 0 10 4 A12 12 0 0 1 4 -18Z','#4d4766');
+      spark(q,8,-9,3,'#4d4766'); spark(q,1,5,2,'#4d4766');
+    }
+    text(q,'N·P '+two(id+1),0,22,7,'#3c4a46',{font:MONO,anchor:'middle',weight:750,space:1});
+  }
+
+  function addDefs(root) {
+    const d=root.element('defs');
+    const grad=(name,type,attrs,stops)=>{
+      const g=d.element(type).attr(Object.assign({id:name},attrs));
+      stops.forEach(([offset,color,opacity=1])=>{
+        g.element('stop').attr({offset,'stop-color':color,'stop-opacity':opacity});
+      });
+    };
+    grad('night-ink','linearGradient',{x1:'0%',y1:'0%',x2:'100%',y2:'100%'},[
+      ['0%','#203b44'],['50%','#172e38'],['100%','#252e40']
+    ]);
+    grad('desk-stock','linearGradient',{x1:'0%',y1:'0%',x2:'90%',y2:'100%'},[
+      ['0%','#f8f2e1'],['100%','#e9e1c9']
+    ]);
+    grad('lamp-glow','radialGradient',{},[
+      ['0%','#f4c77a',.55],['58%','#f4c77a',.14],['100%','#f4c77a',0]
+    ]);
+    return d;
+  }
+  function metrics() {
+    const vw=document.documentElement.clientWidth||innerWidth;
+    const small=vw<900;
+    const W=small?Math.max(340,Math.min(590,vw)):1120;
+    const pad=small?12:24, mw=small?W-2*pad:598;
+    const dw=small?mw:W-2*pad-mw-18;
+    const span=small?Math.min(397,mw-70):430;
+    const gy=small?87:102, mh=small?gy+span+83:610;
+    const top=small?79:109, dy=small?top+mh+12:top;
+    const dh=small?438:610;
+    return {small,W,pad,mw,dw,span,gy,mh,top,dy,dh,H:dy+dh+(small?41:48)};
+  }
+
+  // ── Masthead and chart ────────────────────────────────────────────────────
+  function header(g,L) {
+    const {small,W,pad}=L;
+    const logo=G(g,pad+24,small?36:49,small?.72:.94);
+    box(logo,-25,-28,50,56,3,'#e8dcb7');
+    box(logo,-21,-24,42,48,1,'none','#53685c',1).attr('stroke-dasharray','2 2');
+    moth(G(logo,0,-1,.60));
+    cap(logo,'N · P',0,18,'#415751',6.5,'middle');
+    const tx=pad+(small?52:64);
+    if(!small) cap(g,'NOCTURNE POSTAL SERVICE',tx,28,C.gold,9.5);
+    text(g,'Mothmail',tx,small?44:68,small?34:45,C.pale,{font:SERIF,italic:true});
+    cap(g,small?'A VECTOR BOARD GAME':'A MOONLIT VECTOR BOARD GAME',tx,small?61:88,C.mute,small?8:9);
+    const opts={bg:'#1a2d35',stroke:C.edge,fg:C.pale,fs:13,r:8};
+    if(small) {
+      for(const [j,key,lab] of [[0,'atlas','Atlas'],[1,'guide','Guide']]) {
+        const x=W-pad-99+j*51;
+        const b=G(g,x,17);
+        box(b,0,0,47,45,8,'#1a2d35',C.edge).attr('class','face');
+        icon(b,key==='atlas'?'atlas':'book',23.5,14,18,C.pale);
+        text(b,lab,23.5,35,10.5,C.pale,{anchor:'middle',weight:600});
+        act(b,key,lab,()=>openModal(key));
+      }
+    } else {
+      const xx=W-pad-252;
+      button(g,xx,32,119,39,'Route atlas',()=>openModal('atlas'),
+        {...opts,icon:'atlas',key:'atlas'});
+      button(g,xx+128,32,124,39,'Field guide',()=>openModal('guide'),
+        {...opts,icon:'book',key:'guide'});
+      const mid=xx-69;
+      for(let i=0;i<3;i++) {
+        const q=G(g,mid+i*13,52);
+        path(q,'M0 -4 L4 0 L0 4 L-4 0Z',best[i]!==null?CHARTS[i].ink:'none',i===level?C.gold:C.edge,1);
+      }
+    }
+    line(g,pad,L.top-10,W-pad,L.top-10,C.edge,.8);
+  }
+
+  function chartArt(p,L,c) {
+    const fieldY=L.small?65:76, bottom=L.gy+L.span+28;
+    let seed=47219+level*1783;
+    const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+    for(let i=0;i<62;i++) {
+      const x=14+rnd()*(L.mw-28),y=fieldY+rnd()*(bottom-fieldY);
+      if(i%13===0) spark(p,x,y,2+rnd()*1.6,'#bed0b7').opacity(.43);
+      else dot(p,x,y,.45+rnd()*.8,'#c6d5cc').opacity(.18+rnd()*.3);
+    }
+    const herbs=p.group().opacity(.32);
+    sprig(herbs,16,bottom+10,21,1.1,'#799984');
+    sprig(herbs,36,bottom+7,48,.8,'#799984');
+    sprig(herbs,L.mw-17,fieldY-7,198,1.08,'#a6a18e');
+    for(let i=0;i<4;i++) {
+      path(p,`M${L.mw*.58+i*10} ${bottom+6}
+        Q${L.mw*.68+i*7} ${bottom-36-i*6} ${L.mw*.86} ${bottom-20-i*7}
+        T${L.mw+15} ${bottom-75-i*7}`,'none','#7c8194',.8).opacity(.25);
+    }
+    // Thin grid lines and small brass perch studs.
+    for(let i=0;i<c.n;i++) {
+      const a=geo.pt(i,0),b=geo.pt(0,i);
+      line(p,a.x,L.gy-7,a.x,L.gy+L.span+7,'#587079',.85).opacity(.72);
+      line(p,geo.left-7,b.y,geo.left+L.span+7,b.y,'#587079',.85).opacity(.72);
+      text(p,String(i),a.x,L.gy+L.span+20,11,C.mute,{font:MONO,anchor:'middle'});
+      text(p,String(i),geo.left-20,b.y+4,11,C.mute,{font:MONO,anchor:'middle'});
+    }
+    for(let x=0;x<c.n;x++) for(let y=0;y<c.n;y++) {
+      const a=geo.pt(x,y);
+      dot(p,a.x,a.y,2.8,'#9aafa7','#2c454a',.8);
+    }
+    if(!L.small) {
+      cap(p,'Y ↑',23,fieldY+22,C.mute,9);
+      cap(p,'X →',L.mw-24,bottom-9,C.mute,9,'end');
+    }
+  }
+
+  function drawMap(g,L,defs) {
+    const c=chart(),s=state(),small=L.small, w=L.mw,h=L.mh;
+    box(g,0,0,w,h,15,C.card,C.edge,1.2);
+    cap(g,`NIGHT CHART ${two(level+1)}  /  ${c.lesson.toUpperCase()}`,18,small?21:25,c.ink,small?8.6:10);
+    text(g,c.name,18,small?49:58,small?23:29,C.pale,{font:SERIF});
+    const progX=w-21-(c.lamps.length-1)*16;
+    c.lamps.forEach((_,i)=>{
+      const x=progX+i*16,y=small?41:47;
+      dot(g,x,y,5.2,i<s.k?C.mint:i===s.k?c.ink:'none',i<s.k?C.mint:i===s.k?c.ink:C.mute,1);
+      if(i<s.k) icon(g,'check',x,y,7,C.deep);
+    });
+
+    const fieldY=small?65:76, bottom=L.gy+L.span+28;
+    box(g,12,fieldY,w-24,bottom-fieldY,9,'url(#night-ink)','#50636a',.9);
+    const clip=defs.element('clipPath').attr('id','chart-print');
+    box(clip,12,fieldY,w-24,bottom-fieldY,9,'white');
+    const p=g.group().attr('clip-path','url(#chart-print)');
+    const left=(w-L.span)/2+3, gap=L.span/(c.n-1);
+    geo={left,gap,pt:(x,y)=>({x:left+x*gap,y:L.gy+(c.n-1-y)*gap})};
+    chartArt(p,L,c);
+
+    // The dashed ink trace is the route actually flown, not the forecast.
+    const recent=history.slice(-18).map(q=>geo.pt(q.x,q.y));
+    if(recent.length>1)
+      path(p,recent.map((q,i)=>(i?'L':'M')+q.x+' '+q.y).join(' '),'none','#a4d3bc',2)
+        .attr('stroke-dasharray','2 6').opacity(.48);
+
+    const unit=Math.max(.66,Math.min(1.13,gap/67));
+    c.thorns.forEach(([x,y])=>{const a=geo.pt(x,y);briar(p,a.x,a.y,unit);});
+    c.lamps.forEach(([x,y],i)=>{
+      const a=geo.pt(x,y);
+      lantern(p,a.x,a.y,unit,i<s.k?'past':i===s.k?'next':'later',i+1);
+    });
+
+    const here=geo.pt(s.x,s.y), wind=windOf(c,s);
+    const elbow=geo.pt(s.x+wind[0],s.y+wind[1]);
+    const legal=[];
+    if(!done()) {
+      for(let i=0;i<5;i++) {
+        const dest=forecast(c,s,i);
+        if(dest.reason) continue;
+        const a=geo.pt(dest.x,dest.y);
+        legal.push({a,i});
+        dot(p,a.x,a.y,19*unit,'none',C.mint,i===selection?2:1.35)
+          .attr('stroke-dasharray',i===selection?'1 0':'3 5').opacity(i===selection?.95:.67);
+      }
+    }
+    previewLayer=p.group().attr('pointer-events','none');
+    if(!done()) {
+      if(selection<0) {
+        segment(previewLayer,here,elbow,C.gold,2.2,13,true);
+        previewLayer.opacity(.68);
+      } else {
+        const f=forecast(c,s,selection), end=geo.pt(f.x,f.y);
+        const color=f.reason?C.rose:C.mint;
+        // Parallel offsets keep cancelling vectors visible rather than
+        // painting the second arrow directly on top of the first.
+        const cancels=f.dx===0 && f.dy===0 && (wind[0]||wind[1]);
+        const off=cancels?{x:wind[1]*3,y:wind[0]*3}:{x:0,y:0};
+        segment(previewLayer,{x:here.x+off.x,y:here.y+off.y},
+          {x:elbow.x+off.x,y:elbow.y+off.y},C.gold,3,11,true);
+        segment(previewLayer,{x:elbow.x-off.x,y:elbow.y-off.y},
+          {x:end.x-off.x,y:end.y-off.y},color,3.2,11);
+        if(wind[0]||wind[1]) dot(previewLayer,elbow.x,elbow.y,3.6,C.gold,C.deep,1);
+        dot(previewLayer,end.x,end.y,22*unit,'none',color,2);
+        if(f.reason==='thorn') icon(previewLayer,'close',end.x,end.y,24,C.rose);
+      }
+    }
+
+    const pawn=G(p,here.x,here.y);
+    dot(pawn,0,1,22*unit,'#153c40',C.mint,1.5);
+    dot(pawn,0,1,18.5*unit,'none','#5e9b8d',.8);
+    const fans=moth(G(pawn,0,-1,unit*.91));
+    rig={pawn,fans};
+    fxLayer=p.group().attr('pointer-events','none');
+
+    for(const {a,i} of legal) {
+      const hit=p.group();
+      dot(hit,a.x,a.y,Math.min(gap*.44,Math.max(21,24*unit)),'transparent');
+      act(hit,'perch-'+i,`Plot ${WINGS[i].name}; activate again to fly`,()=>{
+        if(selection===i) fly(); else choose(i);
+      },true,false);
+    }
+
+    if(!small) {
+      const yy=h-25;
+      lantern(g,29,yy,.55,'later',1);
+      text(g,'Numbered lamp',45,yy+4,11.5,C.pale2);
+      briar(g,184,yy,.57); text(g,'Thorns',198,yy+4,11.5,C.pale2);
+      dot(g,288,yy,7,'none',C.mint,1.3).attr('stroke-dasharray','2 3');
+      text(g,'Possible landing',301,yy+4,11.5,C.pale2);
+      cap(g,'x →   y ↑',w-19,yy+4,C.mute,10,'end');
+    } else {
+      const f=selection<0?null:forecast(c,s,selection);
+      const y=h-31;
+      text(g,done()?'All letters delivered.':`Wind ${vector(...wind)}${f?'  +  wing '+vector(...WINGS[selection].d):''}`,
+        17,y,11.5,C.gold,{font:MONO,weight:650});
+      text(g,done()?'Your postmark is ready.':!f?'Tap a mint ring to plot a flight.':
+        f.reason?'Unsafe landing. Choose another ring.':`Net ${vector(f.dx,f.dy)}  →  ${coord(f.x,f.y)}`,
+        17,y+18,11.5,C.pale2);
+      const yes=done()||(f&&!f.reason);
+      button(g,w-77,h-45,61,33,done()?'Seal':'Fly',fly,{
+        key:'map-fly',icon:done()?'check':'fly',fs:12,is:15,
+        bg:yes?C.mint:'#263d46',fg:yes?C.deep:C.mute,stroke:yes?C.mint:C.edge,enabled:!!yes
+      });
+    }
+  }
+
+  // ── Flight desk ───────────────────────────────────────────────────────────
+  function message() {
+    if(done()) return 'The manifest is complete. Your postmark is ready.';
+    if(note) return note;
+    if(selection<0) return 'Choose a wingbeat, then check where the two arrows land.';
+    const f=forecast(chart(),state(),selection),lamp=chart().lamps[state().k];
+    if(f.reason==='edge') return 'Off the chart. Try a wingbeat that brings you back.';
+    if(f.reason==='thorn') return 'Thorns! You can cross them, but cannot land here.';
+    if(f.x===lamp[0]&&f.y===lamp[1]) return 'Right on address! Fly to deliver this letter.';
+    if(!f.dx&&!f.dy) return 'Zero net flight: stay here and advance the wind.';
+    if(selection===4) return 'Fold adds zero. The wind supplies your whole flight.';
+    return 'Add x to x and y to y. The bright ring is your landing.';
+  }
+
+  function drawDesk(g,L) {
+    const sm=L.small,w=L.dw,h=L.dh,p=sm?16:22,uw=w-2*p;
+    const c=chart(),s=state(),wind=windOf(c,s),fin=done();
+    const f=selection>=0?forecast(c,s,selection):null;
+    box(g,0,0,w,h,14,'url(#desk-stock)','#bdbfae',1.1);
+    for(let x=17,i=0;x<w-17;x+=17,i++)
+      line(g,x,5,x+7,5,i%2?'#ba7868':'#699085',3).opacity(.76);
+    cap(g,`DISPATCH  /  ${fin?'FILED':two(s.k+1)+' OF '+two(c.lamps.length)}`,p,sm?25:31,C.soft,sm?9:10);
+    cap(g,`${s.t} FLIGHTS  ·  PAR ${c.par}`,w-p,sm?25:31,C.soft,sm?8.5:9.6,'end');
+    const lamp=fin?c.lamps[c.lamps.length-1]:c.lamps[s.k];
+    text(g,fin?'Manifest sealed':lamp[2],p,sm?51:66,sm?23:29,C.ink,{font:SERIF});
+    const cw=sm?69:80,cy=sm?33:43;
+    box(g,w-p-cw,cy,cw,sm?23:27,12,'#dbe3d0','#aebdad',.8);
+    text(g,fin?'FILED':coord(lamp[0],lamp[1]),w-p-cw/2,cy+(sm?16:18),sm?12:14,C.green,{font:MONO,anchor:'middle',weight:700});
+    if(!sm) {
+      text(g,'Deliver to the numbered lanterns in order.',p,88,13,C.soft);
+      line(g,p,102,w-p,102,C.rule,.85);
+      cap(g,'01  /  READ THE WIND',p,124,C.soft);
+    }
+    const wy=sm?65:137,wh=sm?55:67,mid=wy+wh/2;
+    box(g,p,wy,uw,wh,9,'#e1dfca','#bec5b2',.9);
+    dot(g,p+(sm?25:32),mid,sm?16:21,C.deep);
+    arrow(g,p+(sm?25:32),mid,...wind,sm?18:23,C.gold);
+    const tx=p+(sm?49:62);
+    text(g,wind[0]||wind[1]?'Push '+windName(wind):'Calm air',tx,mid-2,sm?15:18,C.ink,{weight:650});
+    text(g,vector(...wind),tx,mid+16,sm?12:14,C.soft,{font:MONO});
+    const rx=w-p-(sm?75:99);
+    line(g,rx-8,wy+10,rx-8,wy+wh-10,'#b9bfac',1);
+    cap(g,'UP NEXT',rx+(sm?29:40),mid-8,C.soft,sm?8:9,'middle');
+    for(let j=1;j<=2;j++) {
+      const a=c.winds[(s.t+j)%c.winds.length],xx=rx+(sm?9:16)+(j-1)*(sm?29:35);
+      dot(g,xx,mid+9,10,'#f4eddc','#a9b5a7',.8);
+      arrow(g,xx,mid+9,...a,11,C.soft);
+    }
+
+    cap(g,'02  /  CHOOSE A WINGBEAT',p,sm?141:228,C.soft,sm?9:10);
+    const cardY=sm?151:240,cardH=sm?55:69, gap=sm?5:7, cardW=(uw-gap*4)/5;
+    WINGS.forEach((a,i)=>{
+      const b=G(g,p+i*(cardW+gap),cardY),active=i===selection,bad=!!forecast(c,s,i).reason;
+      const bg=active?(bad?'#7f4d42':C.green):bad?'#e5dfd0':'#fbf7e9';
+      const fg=active?'#fff6df':bad?'#7b7469':C.ink;
+      box(b,0,2,cardW,cardH,7,'#c3c2ad');
+      box(b,0,0,cardW,cardH-1,7,bg,active?fg:'#b6bfad',active?1.75:1).attr('class','face');
+      arrow(b,cardW/2,sm?19:25,...a.d,sm?16:20,fg);
+      text(b,a.name,cardW/2,cardH-10,sm?11:13,fg,{anchor:'middle',weight:650});
+      if(active) dot(b,cardW-8,8,2.3,bad?C.rose:C.mint);
+      else if(bad) path(b,`M${cardW-10} 6 l4 4 m-4 0 l4 -4`,'none','#9c8276',1);
+      act(b,'wing-'+i,a.name+' wingbeat '+vector(...a.d)+(bad?', unsafe landing; preview':''),
+        ()=>choose(i),!fin);
+      b.attr('aria-pressed',active?'true':'false');
+    });
+
+    const sy=sm?218:326,sh=sm?78:110;
+    const calc=G(g,p,sy);
+    box(calc,0,0,uw,sh,9,C.deep);
+    const columns=[uw*.17,uw*.50,uw*.83];
+    const vals=[vector(...wind),f?vector(...WINGS[selection].d):'(?, ?)',f?vector(f.dx,f.dy):'(?, ?)'];
+    const cs=[C.gold,C.mint,C.pale];
+    ['WIND','WING','NET FLIGHT'].forEach((label,i)=>{
+      cap(calc,label,columns[i],sm?17:24,cs[i],sm?8:9,'middle');
+      text(calc,vals[i],columns[i],sm?38:52,sm?14:19,cs[i],{font:MONO,anchor:'middle',weight:650});
+    });
+    text(calc,'+',uw*.335,sm?37:51,sm?13:17,C.mute,{anchor:'middle'});
+    text(calc,'=',uw*.665,sm?37:51,sm?13:17,C.mute,{anchor:'middle'});
+    line(calc,12,sm?47:65,uw-12,sm?47:65,'#52676b',.8,'2 4');
+    text(calc,'FROM '+coord(s.x,s.y),13,sm?66:91,sm?10.5:12.5,C.pale2,{font:MONO});
+    arrow(calc,uw/2,sm?62:86,1,0,sm?14:20,C.mute);
+    text(calc,'LAND '+(f?coord(f.x,f.y):'—'),uw-13,sm?66:91,sm?10.5:12.5,f&&f.reason?C.rose:C.pale2,
+      {font:MONO,anchor:'end'});
+    para(g,message(),p,sm?315:460,uw,sm?12:13.2,sm?15:17,C.soft);
+
+    const can=fin||(f&&!f.reason);
+    const label=fin?'View postmark':!f?'Choose a wingbeat':f.reason?'Choose a safe landing':'Fly to '+coord(f.x,f.y);
+    flightLabel=button(g,p,sm?341:486,uw,sm?41:47,label,fly,{
+      key:'fly',icon:fin?'letter':can?'fly':null,
+      bg:can?C.green:'#d1d5c3',fg:can?'#fff5df':'#53655b',
+      stroke:can?'#19483f':'#bbc3b0',fs:sm?15:17,enabled:!!can
+    }).label;
+    const gap2=7,bw=(uw-2*gap2)/3;
+    const opts={bg:'#f4efdf',stroke:'#b3bca9',fg:C.ink,fs:sm?11.5:13,is:sm?15:17};
+    button(g,p,sm?391:549,bw,sm?33:36,'Undo',undo,{...opts,icon:'undo',key:'undo',enabled:history.length>1});
+    button(g,p+bw+gap2,sm?391:549,bw,sm?33:36,'Hint',hint,{...opts,icon:'hint',key:'hint',enabled:!fin});
+    button(g,p+2*(bw+gap2),sm?391:549,bw,sm?33:36,'Restart',()=>openModal('reset'),
+      {...opts,icon:'restart',key:'restart'});
+    if(!sm) cap(g,'N.P.  /  FLIGHT INSTRUMENTS',w/2,601,'#778379',8,'middle');
+  }
+
+  function render(restore=true) {
+    const key=restore&&document.activeElement?document.activeElement.getAttribute('data-key'):null;
+    layout=metrics();
+    const L=layout;
+    draw.clear().size(L.W,L.H).viewbox(0,0,L.W,L.H).attr('aria-busy','false');
+    const defs=addDefs(draw);
+    box(draw,0,0,L.W,L.H,0,C.bg);
+    header(draw,L);
+    drawMap(G(draw,L.pad,L.top),L,defs);
+    drawDesk(G(draw,L.small?L.pad:L.pad+L.mw+18,L.dy),L);
+    const fy=L.H-(L.small?18:18);
+    line(draw,L.pad,fy-15,L.W-L.pad,fy-15,C.edge,.75);
+    cap(draw,L.small?'NOCTURNE POST  /  NIGHT SHIFT':'NOCTURNE POST  /  ROUTE-FINDING DIVISION',L.pad,fy,C.mute,L.small?8:9);
+    if(!L.small)
+      text(draw,'Arrow keys: plot     0: fold     F: fly     U: undo     H: hint',L.W-L.pad,fy,10.5,C.mute,
+        {font:MONO,anchor:'end'});
+    else cap(draw,two(level+1)+' / 03',L.W-L.pad,fy,C.gold,8,'end');
+    if(key&&!modal) focusKey(stage,key);
+  }
+
+  // ── Play ──────────────────────────────────────────────────────────────────
+  function choose(i,fromHint=false) {
+    if(flying||modal||done()) return;
+    selection=i;
+    if(!fromHint) note='';
+    const p=forecast(chart(),state(),i);
+    render();
+    speak(`${WINGS[i].name}. Wind ${vector(...windOf(chart(),state()))} plus wing ${vector(...WINGS[i].d)}
+      equals ${vector(p.dx,p.dy)}. Landing ${coord(p.x,p.y)}. ${message()}`);
+  }
+  function hint() {
+    if(flying||modal||done()) return;
+    const sol=shortest(chart(),state());
+    if(!sol) {
+      note='No route from this perch. Undo a flight to try another path.';
+      selection=-1; render(); speak(note); return;
+    }
+    note=`Try ${WINGS[sol.first].name}: a shortest route has ${sol.length} flight${sol.length===1?'':'s'} left.`;
+    choose(sol.first,true);
+  }
+  function undo() {
+    if(flying||modal||history.length<2) return;
+    history.pop(); selection=-1;
+    note='Last flight undone. The previous wind is back on the dial.';
+    render(); speak(note+' Position '+coord(state().x,state().y)+'.');
+  }
+  function glimmer() {
+    if(reduced()) return;
+    const a=geo.pt(state().x,state().y),q=G(fxLayer,a.x,a.y);
+    const ring=dot(q,0,0,12,'none',C.gold,2);
+    const stars=Array.from({length:7},(_,i)=>spark(q,0,0,i%2?3.5:4.7,i%2?C.gold:C.mint));
+    q.animate(760).during(t=>{
+      const e=1-(1-t)*(1-t);
+      ring.attr('r',12+e*31).opacity(1-t);
+      stars.forEach((a,i)=>{
+        const angle=i*Math.PI*2/7,r=12+e*33;
+        a.attr('transform',`translate(${Math.cos(angle)*r} ${Math.sin(angle)*r}) scale(${1-t*.8})`).opacity(1-t);
+      });
+    }).after(()=>q.remove());
+  }
+  function fly() {
+    if(flying||modal) return;
+    if(done()) {openModal('finish');return;}
+    if(selection<0) return;
+    const c=chart(),s=state(),next=step(c,s,selection);
+    if(!next) return;
+    const from=geo.pt(s.x,s.y),to=geo.pt(next.x,next.y);
+    const oldKey=document.activeElement&&document.activeElement.getAttribute('data-key');
+    flying=true; draw.attr('aria-busy','true');
+    flightLabel.plain('In flight…');
+    previewLayer.opacity(.32);
+    const thisRig=rig;
+    thisRig.pawn.animate(reduced()?0:640,'<>').during((t,_,e)=>{
+      const arch=Math.sin(Math.PI*t);
+      const x=from.x+(to.x-from.x)*e+(from.x===to.x&&from.y===to.y?Math.sin(t*Math.PI*2)*5:0);
+      const y=from.y+(to.y-from.y)*e-arch*Math.min(15,geo.gap*.18);
+      thisRig.pawn.attr('transform',`translate(${x} ${y}) rotate(${arch*Math.sign(to.x-from.x)*12})`);
+      thisRig.fans.attr('transform',`scale(${1-.24*Math.sin(t*Math.PI*5)**2} 1)`);
+    }).after(()=>{
+      history.push(next); selection=-1; flying=false;
+      const delivered=next.k>s.k;
+      note=delivered?`Letter ${next.k} delivered! Read the wind for your next address.`:'';
+      if(done()) {
+        best[level]=best[level]===null?next.t:Math.min(best[level],next.t);
+        try {localStorage.setItem(STORAGE,JSON.stringify(best));}catch(_){}
+      } else if(!shortest(c,next)) {
+        note='This route is boxed in. Undo is free: try a different landing.';
+      }
+      render(false);
+      if(done()) {
+        speak(`All letters delivered in ${next.t} flights. Shortest route: ${c.par}.`);
+        openModal('finish');
+      } else {
+        if(delivered) glimmer();
+        if(oldKey) focusKey(stage,'wing-0');
+        const target=c.lamps[next.k];
+        speak(`${delivered?'Letter delivered. ':''}Position ${coord(next.x,next.y)}.
+          Next lamp: ${target[2]} at ${coord(target[0],target[1])}.
+          Wind ${vector(...windOf(c,next))}. ${note}`);
+      }
+    });
+  }
+  function loadChart(i) {
+    if(flying) return;
+    closeModal(false);
+    level=i; history=[startOf(chart())]; selection=-1;
+    note=i===0?'Try North: the first lantern is one flight away.':
+      i===1?'Watch for calm air: a zero wind leaves your wingbeat unchanged.':
+      'Diagonal winds change both coordinates. Check each component.';
+    render(false);
+    window.scrollTo(0,0);
+    speak(`${chart().name}. Deliver ${chart().lamps.length} letters in order. ${note}`);
+    focusKey(stage,'wing-0');
+  }
+
+  // ── Field guide, route atlas, and collectible postmarks ──────────────────
+  function openModal(which) {
+    if(flying) return;
+    if(!modal) returnFocus=document.activeElement&&document.activeElement.getAttribute('data-key');
+    modal=which; veil.hidden=false;
+    main.inert=true; main.setAttribute('aria-hidden','true');
+    document.body.style.overflow='hidden';
+    paintModal();
+  }
+  function closeModal(restore=true) {
+    modal=null; veil.hidden=true; overlay.clear();
+    main.inert=false; main.removeAttribute('aria-hidden');
+    document.body.style.overflow='';
+    if(restore) {
+      const el=returnFocus&&stage.querySelector(`[data-key="${returnFocus}"][tabindex="0"]`);
+      safeFocus(el||stage.querySelector('[data-key="guide"]'));
+    }
+  }
+  function paintModal() {
+    if(!modal) return;
+    const ww=window.innerWidth,hh=window.innerHeight;
+    const w=Math.max(320,Math.min(476,ww-26));
+    const h=modal==='guide'?535:modal==='atlas'?450:modal==='reset'?238:432;
+    const scale=Math.min(1,(ww-16)/w,(hh-16)/h);
+    overlay.clear().size('100%','100%').viewbox(0,0,ww,hh);
+    box(overlay,0,0,ww,hh,0,'#061018').opacity(.87).on('click',()=>closeModal());
+    const g=G(overlay,(ww-w*scale)/2,(hh-h*scale)/2,scale);
+    box(g,0,4,w,h,15,'#080f13');
+    box(g,0,0,w,h,15,C.paper,'#a8b5a4',1.2);
+    box(g,6,6,w-12,h-12,11,'none','#c2c8b5',.85);
+    const pad=23,uw=w-2*pad;
+    const names={guide:'Field guide',atlas:'Route atlas',reset:'Restart chart',finish:'Delivery postmark'};
+    veil.setAttribute('aria-label',names[modal]);
+    cap(g,'NOCTURNE POST  /  '+(modal==='finish'?'ARCHIVE':names[modal].toUpperCase()),pad,29,C.soft,9);
+    button(g,w-47,15,30,30,'',()=>closeModal(),{
+      key:'dialog-close',aria:'Close dialog',icon:'close',is:17,bg:'#e6e2d0',stroke:'#b9c2af'
+    });
+    const primary={bg:C.green,fg:'#fff7e6',stroke:'#19473e',fs:15};
+    let first='dialog-close';
+
+    if(modal==='guide') {
+      text(g,'Flight school',pad,68,33,C.ink,{font:SERIF});
+      text(g,'1. Find your lantern.',pad,104,18,C.ink,{weight:650});
+      para(g,'Land exactly on the gold lantern. Deliver the letters in number order, not just to any lamp.',
+        pad,126,uw,14,18,C.soft);
+      text(g,'2. Add wind and wing.',pad,185,18,C.ink,{weight:650});
+      para(g,'Pick a wingbeat card or tap a mint landing ring. Add x to x and y to y. Right and up are positive.',
+        pad,207,uw,14,18,C.soft);
+      const d=G(g,pad,255);
+      box(d,0,0,uw,84,9,C.deep);
+      const a={x:19,y:61},b={x:70,y:61},e={x:70,y:20};
+      line(d,a.x,a.y,e.x,e.y,C.mute,1,'2 4');
+      segment(d,a,b,C.gold,2.6,1); segment(d,b,e,C.mint,2.6,1);
+      dot(d,a.x,a.y,3,C.pale); dot(d,e.x,e.y,6,'none',C.pale,1.3);
+      cap(d,'EAST WIND + NORTH WING',87,22,C.gold,8);
+      text(d,'(+1, 0) + (0, +1)',87,43,13,C.pale,{font:MONO});
+      text(d,'= (+1, +1)',87,64,15,C.mint,{font:MONO,weight:700});
+      text(g,'3. Check the landing. Fly!',pad,372,18,C.ink,{weight:650});
+      para(g,'Only the landing counts: cross thorns freely, but never finish on thorns or off the chart. Fold adds zero. A cancelled flight waits in place and advances the wind.',
+        pad,395,uw,13.5,18,C.soft);
+      text(g,'Undo is free. Hints plot a shortest route.',pad,477,12,C.green,{weight:650});
+      button(g,pad,489,uw,33,'Back to the chart',()=>closeModal(),{...primary,key:'guide-back'});
+      first='guide-back';
+    } else if(modal==='atlas') {
+      text(g,'Route atlas',pad,68,33,C.ink,{font:SERIF});
+      para(g,'Three night routes. Collect a postmark for each.',pad,94,uw,13,17,C.soft);
+      CHARTS.forEach((c,i)=>{
+        const row=G(g,pad,120+i*90),saved=best[i]!==null;
+        box(row,0,0,uw,80,9,i===level?'#dfe6d3':'#f7f2e2',i===level?'#789b85':'#bac3af').attr('class','face');
+        stamp(row,31,39,.82,i,saved||i===level);
+        text(row,c.name,61,26,w<370?16:19,C.ink,{font:SERIF,weight:650});
+        text(row,`${c.n}×${c.n}  ·  ${c.lamps.length} letters  ·  par ${c.par}`,61,46,11.5,C.soft,{font:MONO});
+        const stat=saved?`BEST ${two(best[i])}${best[i]===c.par?'  /  GOLD SEAL':''}`:'NOT YET FILED';
+        cap(row,(i===level?'ON DESK  ·  ':'')+stat,61,66,C.green,w<370?7.4:8.2);
+        icon(row,'next',uw-15,39,15,C.green);
+        act(row,'chart-'+i,c.name+(i===level?', resume current chart':', start chart'),()=>{
+          if(i===level) closeModal(); else loadChart(i);
+        });
+      });
+      para(g,'Switching charts starts a fresh run. Your best postmarks stay filed on this device when storage is available.',
+        pad,410,uw,12,16,C.soft);
+      first='chart-'+level;
+    } else if(modal==='reset') {
+      text(g,'Rewind this chart?',pad,76,w<370?27:31,C.ink,{font:SERIF});
+      para(g,'Return the moth, wind, and letters to their starting positions. Your filed postmarks will not change.',
+        pad,112,uw,15,20,C.soft);
+      const bw=(uw-9)/2;
+      button(g,pad,180,bw,39,'Keep flying',()=>closeModal(),{key:'keep'});
+      button(g,pad+bw+9,180,bw,39,'Restart',()=>loadChart(level),{...primary,key:'confirm-reset',icon:'restart'});
+      first='keep';
+    } else {
+      const c=chart(),s=state(),gold=s.t===c.par;
+      text(g,'Letters delivered.',pad,74,w<370?29:34,C.ink,{font:SERIF});
+      stamp(g,pad+36,150,1.4,level,true);
+      const sx=pad+86;
+      cap(g,gold?'GOLD POSTMARK':'FILED POSTMARK',sx,123,C.green,9);
+      text(g,`${s.t} flights`,sx,158,30,C.ink,{font:SERIF});
+      text(g,`${c.lamps.length} letters delivered`,sx,182,13,C.soft);
+      line(g,pad,207,w-pad,207,C.rule,1,'3 4');
+      cap(g,`SHORTEST ${two(c.par)}   /   PERSONAL BEST ${two(best[level])}`,pad,231,C.green,9.2);
+      cap(g,'FIELD NOTE',pad,264,C.soft,9);
+      para(g,c.note,pad,287,uw,14,19,C.ink);
+      const last=level===CHARTS.length-1;
+      button(g,pad,350,uw,39,last?'Open route atlas':'Carry the next dispatch',
+        ()=>last?openModal('atlas'):loadChart(level+1),
+        {...primary,key:'next-chart',icon:last?'atlas':'next'});
+      button(g,pad,397,uw,25,'Fly this chart again',()=>loadChart(level),{
+        key:'again',bg:'#e9e5d3',stroke:'#bac2af',fg:C.soft,fs:12
+      });
+      first='next-chart';
+    }
+    focusKey(veil,first);
+  }
+
+  // All controls have keyboard equivalents. Keep focus in an open field card.
+  document.addEventListener('keydown',e=>{
+    if(e.ctrlKey||e.metaKey||e.altKey) return;
+    if(modal) {
+      if(e.key==='Escape') {e.preventDefault();closeModal();}
+      if(e.key==='Tab') {
+        const els=Array.from(veil.querySelectorAll('[tabindex="0"]'));
+        const first=els[0],last=els[els.length-1];
+        if(e.shiftKey && (document.activeElement===first||!veil.contains(document.activeElement))) {
+          e.preventDefault();safeFocus(last);
+        } else if(!e.shiftKey && (document.activeElement===last||!veil.contains(document.activeElement))) {
+          e.preventDefault();safeFocus(first);
+        }
+      }
+      return;
+    }
+    if(flying||e.repeat) return;
+    const k=e.key.toLowerCase();
+    const directions={arrowup:0,arrowright:1,arrowdown:2,arrowleft:3,'0':4};
+    if(Object.prototype.hasOwnProperty.call(directions,k)) {
+      e.preventDefault(); choose(directions[k]);
+    } else if(k==='f'||k==='enter') {e.preventDefault();fly();}
+    else if(k==='u') {e.preventDefault();undo();}
+    else if(k==='h') {e.preventDefault();hint();}
+    else if(k==='?') {e.preventDefault();openModal('guide');}
+  });
+
+  let resizeFrame=0,lastWidth=document.documentElement.clientWidth;
+  window.addEventListener('resize',()=>{
+    cancelAnimationFrame(resizeFrame);
+    resizeFrame=requestAnimationFrame(()=>{
+      const width=document.documentElement.clientWidth;
+      if(width!==lastWidth&&!flying) render();
+      lastWidth=width;
+      if(modal) paintModal();
+    });
+  });
+
+  render(false);
+  speak('The Sill Garden. Start at (0, 0). Deliver to Clover Wick at (1, 1). Wind pushes east. Choose a wingbeat.');
+})();
+</script>
+</body>
+</html>

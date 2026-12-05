@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Civitas World Simulator</title>
+<link href="https://fonts.googleapis.com/css2?family=IM+Fell+English+SC&family=IM+Fell+English:ital@0;1&family=Barlow+Semi+Condensed:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Design plan: a surveyor's night atlas. Ink-navy chrome that continues the map's open ocean,
+   bone-paper type, brass for interaction, vermilion kept for war. One screen: map left, ledger right. */
+:root{color-scheme:dark;--sea:#112642;--ink:#0d1c30;--panel:#132a45;--raised:#1b3654;--line:#2c4a6b;
+  --paper:#ece4cf;--muted:#9db0c4;--brass:#d6a84c;--verm:#e5604a;--verd:#5cc29b;--plague:#b990e6;
+  --display:"IM Fell English SC","IM Fell English",Georgia,serif;--body:"Barlow Semi Condensed","Arial Narrow",system-ui,sans-serif}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--ink);color:var(--paper);font:500 14px/1.35 var(--body);font-variant-numeric:tabular-nums;overflow:hidden}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--brass);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#app{height:100%;display:grid;grid-template-columns:minmax(0,1fr) 368px;grid-template-rows:auto minmax(0,1fr) auto}
+@media (max-width:900px){body{overflow:auto}#app{display:block;height:auto}}
+</style>
+</head>
+<body>
+<div id="app">
+
+<style>
+#top{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+.brand{font:400 24px/1 var(--display);letter-spacing:.06em;color:var(--paper)}
+.brand small{display:block;font:500 11px/1.2 var(--body);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-top:2px}
+.clock{display:flex;gap:14px;align-items:baseline}
+.clock b{font:400 22px/1 var(--display);color:var(--brass)}
+.clock span{color:var(--muted);font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+.grp{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.grp label{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.btn{background:var(--raised);border:1px solid var(--line);border-radius:4px;padding:6px 12px;cursor:pointer;font-weight:600;letter-spacing:.03em;white-space:nowrap}
+.btn:hover{border-color:var(--brass);color:var(--brass)}
+.btn.primary{background:var(--brass);border-color:var(--brass);color:#1a1405}
+.btn.primary:hover{color:#1a1405;filter:brightness(1.1)}
+select{background:var(--raised);border:1px solid var(--line);border-radius:4px;padding:6px 8px;cursor:pointer}
+input[type=range]{accent-color:var(--brass);width:110px;cursor:pointer}
+.val{min-width:44px;font-weight:700;color:var(--paper)}
+.val em{font-style:normal;font-weight:500;color:var(--verm);font-size:12px}
+.chips{display:flex;gap:4px;flex-wrap:wrap}
+.chip{background:transparent;border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer;color:var(--muted)}
+.chip[aria-pressed=true]{background:var(--raised);color:var(--paper);border-color:var(--muted)}
+</style>
+<header id="top">
+  <div class="brand">Civitas<small>agent-based world simulator</small></div>
+  <div class="clock"><div><b id="yr">Year 0</b></div><div><span>Population</span> <strong id="popTop">0</strong></div></div>
+  <div class="grp">
+    <button class="btn primary" id="pauseBtn" type="button">Pause</button>
+    <button class="btn" id="resetBtn" type="button" title="Generate a new world">New world</button>
+  </div>
+  <div class="grp"><label for="speed">Speed</label><input id="speed" type="range" min="1" max="20" step="1" value="3"><span class="val" id="speedVal">3×</span></div>
+  <div class="grp"><label for="maxPop">Max population</label><input id="maxPop" type="range" min="300" max="10000" step="100" value="3000"><span class="val" id="maxPopVal">3,000</span></div>
+  <div class="grp"><label for="view">Map view</label>
+    <select id="view">
+      <option value="terrain">Terrain</option><option value="political">Political</option><option value="climate">Temperature</option>
+      <option value="rain">Rainfall</option><option value="fertility">Food &amp; fertility</option><option value="resources">Land value</option>
+      <option value="population">Population density</option><option value="health">Disease</option>
+    </select>
+  </div>
+  <div class="chips" id="ovChips" role="group" aria-label="Map overlays"></div>
+</header>
+
+<style>
+#stage{position:relative;min-width:0;min-height:0;background:var(--sea);overflow:hidden}
+@media (max-width:900px){#stage{height:64vh;min-height:320px}.toast:nth-last-child(n+3){display:none}#top{padding:8px 16px;gap:6px 12px}}
+#map{position:absolute;inset:0}
+#map canvas{display:block;touch-action:none;cursor:grab}
+#map canvas.drag{cursor:grabbing}
+#toasts{position:absolute;left:16px;top:16px;display:flex;flex-direction:column;gap:6px;width:min(340px,calc(100% - 96px));pointer-events:none}
+.toast{pointer-events:auto;text-align:left;background:rgba(13,28,48,.92);border:1px solid var(--line);border-left:4px solid var(--brass);border-radius:4px;padding:7px 10px;cursor:pointer;font-size:13px;animation:tin .25s ease-out}
+.toast small{display:block;color:var(--muted);font-size:11px;letter-spacing:.1em;text-transform:uppercase}
+.toast.war{border-left-color:var(--verm)}.toast.plague{border-left-color:var(--plague)}.toast.peace,.toast.city{border-left-color:var(--verd)}.toast.climate{border-left-color:#6fb7e6}
+.toast.out{opacity:0;transition:opacity .6s}
+@keyframes tin{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
+#zoomer{position:absolute;right:16px;top:16px;display:flex;flex-direction:column;gap:4px}
+#zoomer .btn{width:36px;height:36px;padding:0;font-size:18px;background:rgba(13,28,48,.9)}
+#legend{position:absolute;left:16px;bottom:12px;background:rgba(13,28,48,.9);border:1px solid var(--line);border-radius:4px;padding:6px 10px;font-size:12px;max-width:calc(100% - 32px)}
+#legend .ramp{height:8px;width:180px;border-radius:2px;margin:4px 0 2px}
+#legend .ends{display:flex;justify-content:space-between;color:var(--muted)}
+#legend .keys{display:flex;flex-wrap:wrap;gap:2px 10px;max-width:420px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;border:1px solid rgba(0,0,0,.5);vertical-align:-1px}
+#tip{position:absolute;pointer-events:none;background:rgba(13,28,48,.95);border:1px solid var(--line);border-radius:4px;padding:5px 8px;font-size:12px;max-width:240px;display:none;z-index:3}
+#tip b{color:var(--brass)}
+#hint{position:absolute;right:16px;bottom:12px;color:var(--muted);font-size:11px;letter-spacing:.06em;text-shadow:0 1px 2px #000}
+@media (max-width:900px){#hint{display:none}}
+</style>
+<main id="stage">
+  <div id="map" aria-label="World map. Drag to pan, scroll or pinch to zoom, click anything to inspect it."></div>
+  <div id="toasts" aria-live="polite"></div>
+  <div id="zoomer"><button class="btn" id="zin" type="button" aria-label="Zoom in">+</button><button class="btn" id="zout" type="button" aria-label="Zoom out">−</button><button class="btn" id="zfit" type="button" aria-label="Show whole world" title="Show whole world">◎</button></div>
+  <div id="legend"></div>
+  <div id="tip"></div>
+  <div id="hint">Drag to pan · scroll to zoom · click to inspect · space to pause</div>
+</main>
+
+<style>
+#dock{grid-column:1;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 16px;background:var(--panel);border-top:1px solid var(--line)}
+#dock>*,#evBtns>*{flex:none}
+@media (max-width:900px){#dock{flex-wrap:nowrap;overflow-x:auto}}
+#dock .lab{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);white-space:nowrap;margin-right:2px}
+.ev{position:relative;overflow:hidden;background:var(--raised);border:1px solid var(--line);border-radius:4px;padding:6px 10px 7px;cursor:pointer;white-space:nowrap;font-weight:600;font-size:13px}
+.ev:hover{border-color:var(--paper)}
+.ev i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;background:var(--c)}
+.ev u{position:absolute;left:0;bottom:0;height:3px;width:0;background:var(--c);transition:width .4s}
+.sep{width:1px;align-self:stretch;background:var(--line);margin:0 6px;flex:none}
+</style>
+<section id="dock" aria-label="Trigger world events">
+  <span class="lab">Unleash</span>
+  <span id="evBtns" style="display:contents"></span>
+  <span class="sep"></span>
+  <label class="lab" for="arch">Outsiders</label>
+  <select id="arch"></select>
+  <button class="btn" id="landBtn" type="button">Add foreign agents</button>
+</section>
+
+<style>
+#side{grid-column:2;grid-row:2/4;display:flex;flex-direction:column;min-height:0;background:var(--panel);border-left:1px solid var(--line)}
+@media (max-width:900px){#side{border-left:0;border-top:1px solid var(--line)}#pane{overflow:visible}}
+#tabs{display:flex;border-bottom:1px solid var(--line);flex:none}
+#tabs button{flex:1;background:none;border:0;border-bottom:2px solid transparent;padding:9px 2px 7px;cursor:pointer;color:var(--muted);font-size:11px;letter-spacing:.04em;white-space:nowrap;text-transform:uppercase;font-weight:600}
+#tabs button[aria-selected=true]{color:var(--paper);border-bottom-color:var(--brass)}
+#pane{flex:1;overflow-y:auto;padding:12px 16px 20px;scrollbar-width:thin}
+h3{font:400 17px/1.2 var(--display);letter-spacing:.05em;margin:16px 0 6px;color:var(--paper);text-wrap:balance}
+h3:first-child{margin-top:0}
+h3 small{font:500 11px var(--body);color:var(--muted);letter-spacing:.08em;text-transform:uppercase;margin-left:6px}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.tile{background:var(--raised);border-radius:4px;padding:6px 6px;min-width:0}
+.tile span{display:block;font-size:10px;letter-spacing:.03em;white-space:nowrap;text-transform:uppercase;color:var(--muted)}
+.tile b{font-size:18px;font-weight:700}
+.tile.hot b{color:var(--verm)}.tile.sick b{color:var(--plague)}
+.row{display:grid;grid-template-columns:104px minmax(0,1fr) 62px;gap:8px;align-items:center;padding:2px 0;font-size:13px}
+.bar{position:relative;height:8px;background:var(--ink);border-radius:2px}
+.bar>i{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--brass)}
+.bar>s{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--paper);opacity:.75}
+.row .n{text-align:right}.up{color:var(--verd)}.dn{color:var(--verm)}
+.muted{color:var(--muted)}
+.list{display:flex;flex-direction:column;gap:4px;font-size:13px}
+.item{display:block;width:100%;text-align:left;background:var(--raised);border:1px solid transparent;border-radius:4px;padding:6px 8px;cursor:pointer}
+.item:hover{border-color:var(--line)}
+.item.sel{border-color:var(--brass)}
+.item .hd{display:flex;justify-content:space-between;gap:8px;font-weight:700}
+.item .sub{color:var(--muted);font-size:12px}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;border:1px solid rgba(0,0,0,.5);vertical-align:-1px}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:0 7px;font-size:11px;margin:2px 3px 0 0;color:var(--muted)}
+.tag.war{border-color:var(--verm);color:var(--verm)}.tag.ally{border-color:var(--verd);color:var(--verd)}.tag.rival{border-color:var(--brass);color:var(--brass)}
+#chartWrap{position:relative}
+#chart{display:block;width:100%;height:132px}
+#chartTip{position:absolute;top:4px;pointer-events:none;background:rgba(13,28,48,.95);border:1px solid var(--line);border-radius:4px;padding:4px 7px;font-size:12px;display:none;white-space:nowrap;z-index:2}
+.legendrow{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:12px;color:var(--muted);margin-top:4px}
+.tech{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding:6px 8px;background:var(--raised);border-radius:4px;border-left:3px solid var(--line)}
+.tech.known{border-left-color:var(--brass)}.tech.now{border-left-color:var(--verd)}
+.tech b{font-weight:700}.tech .d{grid-column:1/-1;color:var(--muted);font-size:12px}
+.tech .bar{grid-column:1/-1;height:4px}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;font-size:13px}
+.kv dt{color:var(--muted)}.kv dd{margin:0;text-align:right}
+.log{display:block;width:100%;text-align:left;background:none;border:0;border-left:3px solid var(--line);padding:3px 8px;cursor:pointer;font-size:13px}
+.log:hover{background:var(--raised)}
+.log small{color:var(--muted);margin-right:6px}
+.log.war{border-left-color:var(--verm)}.log.plague{border-left-color:var(--plague)}.log.tech{border-left-color:var(--brass)}.log.peace,.log.city{border-left-color:var(--verd)}.log.climate{border-left-color:#6fb7e6}
+</style>
+<aside id="side">
+  <div id="tabs" role="tablist">
+    <button type="button" role="tab" data-tab="world" aria-selected="true">World</button>
+    <button type="button" role="tab" data-tab="tribes" aria-selected="false">Tribes</button>
+    <button type="button" role="tab" data-tab="tech" aria-selected="false">Tech</button>
+    <button type="button" role="tab" data-tab="inspect" aria-selected="false">Inspect</button>
+    <button type="button" role="tab" data-tab="log" aria-selected="false">Chronicle</button>
+  </div>
+  <div id="pane" role="tabpanel"></div>
+</aside>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+<script>
+(function(){
+'use strict';
+/* ================================================================== constants */
+const GW=320,GH=200,NC=GW*GH,TPY=60,THINK=12,CENSUS=30,BUCK=4,BW=GW/BUCK,BH=GH/BUCK;
+const MATURE=14*TPY,MAXSETT=120,MINSD=10,META=0.005,SC=3,TAU=Math.PI*2;
+const AGG=0,SOC=1,CUR=2,INT=3,FER=4,RES=5,HEAT=6,COLD=7,IND=8,WAN=9,NG=10;
+const TRAITS=['Aggression','Sociability','Curiosity','Intellect','Fertility','Immunity','Heat tolerance','Cold tolerance','Industry','Wanderlust'];
+const BIOMES=[{n:'Deep ocean',f:0,mv:1.5},{n:'Coastal waters',f:0,mv:1.35},{n:'Grassland',f:.85,mv:1},{n:'Desert',f:.06,mv:.8},{n:'Forest',f:.6,mv:.75},{n:'Taiga',f:.3,mv:.75},{n:'Hills',f:.35,mv:.65},{n:'Tundra',f:.12,mv:.8},{n:'Mountains',f:.05,mv:.42},{n:'Ice',f:0,mv:.6},{n:'Savanna',f:.5,mv:1},{n:'Rainforest',f:.55,mv:.6}];
+const MV=new Float32Array(BIOMES.map(b=>b.mv));
+const RES_T=[{n:'Food',v:1,c:'#e8d27a'},{n:'Grain',v:1,c:'#f1d04b'},{n:'Fish',v:1.2,c:'#7fd6f2'},{n:'Timber',v:1.5,c:'#8a5a2b'},{n:'Stone',v:1.5,c:'#c9c9c9'},{n:'Copper',v:3,c:'#e08a4f'},{n:'Iron',v:4,c:'#6f7f95'},{n:'Gold',v:8,c:'#ffd23f'},{n:'Salt',v:3,c:'#ffffff'},{n:'Horses',v:4,c:'#b07a52'},{n:'Spices',v:6,c:'#e0457b'},{n:'Gems',v:9,c:'#5ee6c8'}];
+const NR=RES_T.length;
+const TOOLS=0,FIRE=1,AGRI=2,HUSB=3,POT=4,WHEEL=5,BRONZE=6,WRIT=7,SAIL=8,MASON=9,IRRI=10,CURR=11,IRON=12,MATH=13,MED=14,NAVI=15,SANI=16,PRINT=17,GUN=18,STEAM=19;
+const TECHS=[
+ {n:'Stone tools',cost:12,req:[],cat:'sur',d:'Foragers bring home more per trip.'},
+ {n:'Fire mastery',cost:12,req:[],cat:'sur',d:'Cold kills fewer people.'},
+ {n:'Agriculture',cost:40,req:[TOOLS],cat:'eco',d:'Worked land becomes farmland. Bigger settlements.'},
+ {n:'Animal husbandry',cost:40,req:[TOOLS],cat:'eco',d:'More food, horses for speed and war. More new diseases.'},
+ {n:'Pottery',cost:55,req:[FIRE],cat:'eco',d:'Stored food spoils slowly.'},
+ {n:'The wheel',cost:90,req:[HUSB],cat:'eco',d:'Faster travel, larger trade loads.'},
+ {n:'Bronze working',cost:120,req:[FIRE],cat:'mil',d:'Stronger warriors.'},
+ {n:'Writing',cost:150,req:[POT],cat:'sci',d:'Research speeds up.'},
+ {n:'Sailing',cost:130,req:[TOOLS],cat:'eco',d:'Cross coastal waters. Reach other shores.'},
+ {n:'Masonry',cost:170,req:[POT],cat:'mil',d:'City walls and larger towns.'},
+ {n:'Irrigation',cost:220,req:[AGRI],cat:'eco',d:'Bigger harvests, larger cities.'},
+ {n:'Currency',cost:270,req:[WRIT],cat:'eco',d:'Trade earns more.'},
+ {n:'Iron working',cost:340,req:[BRONZE],cat:'mil',d:'Much stronger warriors.'},
+ {n:'Mathematics',cost:400,req:[WRIT],cat:'sci',d:'Research speeds up again.'},
+ {n:'Medicine',cost:460,req:[WRIT],cat:'sci',d:'Disease kills fewer of the sick.'},
+ {n:'Navigation',cost:560,req:[SAIL,MATH],cat:'eco',d:'Cross the open ocean.'},
+ {n:'Sanitation',cost:680,req:[MASON,MED],cat:'sci',d:'Plagues spread slowly. Metropolises possible.'},
+ {n:'Printing',cost:820,req:[CURR,MATH],cat:'sci',d:'Research surges.'},
+ {n:'Gunpowder',cost:1000,req:[IRON,MATH],cat:'mil',d:'Overwhelming force in war.'},
+ {n:'Steam power',cost:1300,req:[PRINT,IRON],cat:'eco',d:'Industry: more of everything.'}];
+const NT=TECHS.length;
+const ST={IDLE:0,FORAGE:1,RETURN:2,GATHER:3,TRADE:4,EXPLORE:5,MIGRATE:6,RAID:7,DEFEND:8,NOMAD:9,STUDY:10};
+const ST_N=['Resting at home','Foraging','Heading home','Gathering resources','On a trade journey','Exploring','Migrating','Raiding','Defending home','Wandering','Studying'];
+const LEVELS=['camp','village','town','city','metropolis'];
+const PALETTE=[[229,57,75],[255,214,51],[240,70,225],[60,220,240],[245,130,49],[245,245,245],[155,110,240],[198,244,60],[255,158,203],[70,110,255],[181,69,27],[0,200,165],[212,160,23],[205,180,255],[255,111,89],[130,30,60]];
+const ARCH={
+ horde:{label:'Steppe horde',g:{[AGG]:.9,[WAN]:.9,[SOC]:.45,[INT]:.35,[IND]:.4,[FER]:.6,[COLD]:.6},tech:[TOOLS,FIRE,HUSB,WHEEL,BRONZE],beh:{raid:2.2,trade:.4,study:.5,roam:2,speed:1.5,fight:1.3},n:55},
+ traders:{label:'Sea traders',g:{[AGG]:.12,[SOC]:.92,[CUR]:.9,[INT]:.65,[WAN]:.6},tech:[TOOLS,FIRE,POT,SAIL,WRIT,WHEEL,CURR,MATH,NAVI],beh:{raid:.3,trade:3,roam:1.4},n:40},
+ scholars:{label:'Scholar order',g:{[AGG]:.08,[INT]:.95,[CUR]:.85,[FER]:.3,[SOC]:.6,[WAN]:.2},tech:[TOOLS,FIRE,AGRI,POT,WRIT,MASON,MATH,MED],beh:{raid:.2,study:2.5,breed:.7,roam:.5},n:36},
+ legion:{label:'Iron legion',g:{[AGG]:.8,[IND]:.9,[SOC]:.7,[INT]:.5,[WAN]:.3},tech:[TOOLS,FIRE,AGRI,POT,BRONZE,MASON,IRON,HUSB,WHEEL],beh:{raid:1.6,trade:.6,fight:1.5,roam:.8},n:50},
+ hive:{label:'Fertile hive',g:{[FER]:.96,[SOC]:.95,[IND]:.85,[INT]:.25,[AGG]:.35,[HEAT]:.9,[CUR]:.2},tech:[TOOLS,AGRI,IRRI,HUSB],beh:{breed:2.2,study:.4,roam:1.3},n:70},
+ pilgrims:{label:'Plague pilgrims',g:{[RES]:.97,[WAN]:.85,[SOC]:.8,[AGG]:.2},tech:[TOOLS,FIRE,POT,WRIT,MED],beh:{roam:2,trade:1.5},n:40,plague:true},
+ frost:{label:'Frost reavers',g:{[COLD]:.97,[HEAT]:.1,[AGG]:.75,[RES]:.7,[CUR]:.7},tech:[TOOLS,FIRE,SAIL,BRONZE,IRON],beh:{raid:1.8,roam:1.5,fight:1.2},n:45},
+ random:{label:'Unknown outsiders',random:true,n:45}};
+const EVENTS=[['epidemic','Epidemic','#b990e6'],['drought','Drought','#d9a441'],['flood','Flood','#4aa3df'],['heat','Extreme heat','#ef6a3a'],['cold','Extreme cold','#8fd3f4'],['insects','Insect attack','#b5c92c'],['boredom','Boredom','#9db0c4'],['migration','Migration','#5cc29b'],['trade','Trade enthusiasm','#d6a84c'],['war','War desire','#e5604a']];
+const EV_COL={drought:'#d9a441',flood:'#4aa3df',heat:'#ef6a3a',cold:'#8fd3f4',insects:'#b5c92c'};
+const EV_NAME={drought:'Drought',flood:'Flood plain',heat:'Heat wave',cold:'Cold snap',insects:'Insect swarm'};
+
+/* ================================================================== rng + noise */
+let _seed=1;
+function srand(s){_seed=s>>>0;}
+function rnd(){_seed=(_seed+0x6D2B79F5)|0;let t=Math.imul(_seed^(_seed>>>15),1|_seed);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296;}
+const rr=(a,b)=>a+rnd()*(b-a), ri=n=>(rnd()*n)|0, pick=a=>a[ri(a.length)];
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const gauss=()=>(rnd()+rnd()+rnd()+rnd()-2)*0.87;
+function smooth(a,b,x){x=clamp((x-a)/(b-a),0,1);return x*x*(3-2*x);}
+function h2(x,y,s){let h=(x*374761393+y*668265263+s*1274126177)|0;h=Math.imul(h^(h>>>13),1274126177);return((h^(h>>>16))>>>0)/4294967296;}
+function vnoise(x,y,s){const x0=Math.floor(x),y0=Math.floor(y),fx=x-x0,fy=y-y0,u=fx*fx*(3-2*fx),v=fy*fy*(3-2*fy);const a=h2(x0,y0,s),b=h2(x0+1,y0,s),c=h2(x0,y0+1,s),d=h2(x0+1,y0+1,s);return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v;}
+function fbm(x,y,s,o){let a=0,amp=1,f=1,t=0;for(let k=0;k<o;k++){a+=vnoise(x*f,y*f,s+k*17)*amp;t+=amp;amp*=.5;f*=2;}return a/t;}
+
+/* ================================================================== world */
+const W={elev:new Float32Array(NC),temp:new Float32Array(NC),moist:new Float32Array(NC),biome:new Uint8Array(NC),pass:new Uint8Array(NC),
+ fert:new Float32Array(NC),food:new Float32Array(NC),foodT:new Int32Array(NC),fertMod:new Float32Array(NC),tempMod:new Float32Array(NC),
+ res:new Uint8Array(NC),river:new Uint8Array(NC),coast:new Uint8Array(NC),low:new Uint8Array(NC),site:new Float32Array(NC),farm:new Uint8Array(NC),
+ owner:new Int16Array(NC),ownerS:new Int32Array(NC),border:new Uint8Array(NC),best:new Float32Array(NC),comp0:new Int32Array(NC),comp1:new Int32Array(NC),
+ rivers:[],resList:[],hHill:.3,hMount:.6,seed:1};
+let S=null;
+
+function bfsDist(src){const d=new Uint16Array(NC).fill(65535),q=new Int32Array(NC);let h=0,t=0;for(let i=0;i<NC;i++)if(src(i)){d[i]=0;q[t++]=i;}
+ while(h<t){const c=q[h++],x=c%GW,y=(c/GW)|0,nd=d[c]+1;if(x>0&&d[c-1]>nd){d[c-1]=nd;q[t++]=c-1;}if(x<GW-1&&d[c+1]>nd){d[c+1]=nd;q[t++]=c+1;}if(y>0&&d[c-GW]>nd){d[c-GW]=nd;q[t++]=c-GW;}if(y<GH-1&&d[c+GW]>nd){d[c+GW]=nd;q[t++]=c+GW;}}return d;}
+function label(out,ok){out.fill(0);let id=0;const st=new Int32Array(NC);for(let i=0;i<NC;i++){if(out[i]||!ok(i))continue;id++;let sp=0;st[sp++]=i;out[i]=id;
+ while(sp){const c=st[--sp],x=c%GW,y=(c/GW)|0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=GW||ny>=GH)continue;const n=ny*GW+nx;if(!out[n]&&ok(n)){out[n]=id;st[sp++]=n;}}}}}
+
+function genWorld(seed){
+ W.seed=seed;srand(seed);const s0=(rnd()*1e6)|0,e=W.elev;
+ for(let y=0;y<GH;y++)for(let x=0;x<GW;x++){const nx=x/GW,ny=y/GH;
+  let v=fbm(x*.022,y*.022,s0,6)*.62+fbm(x*.0075+31,y*.0075+17,s0+91,3)*.55;
+  const ed=Math.min(nx,1-nx,ny*1.15,(1-ny)*1.15);v-=(1-smooth(0,.11,ed))*.4;e[y*GW+x]=v;}
+ const sorted=Float32Array.from(e).sort(),sea=sorted[(NC*.57)|0],mx=sorted[NC-1],mn=sorted[0];
+ for(let i=0;i<NC;i++)e[i]=e[i]>=sea?(e[i]-sea)/(mx-sea):(e[i]-sea)/(sea-mn);
+ const lh=[];for(let i=0;i<NC;i++)if(e[i]>=0)lh.push(e[i]);lh.sort((a,b)=>a-b);
+ const hHill=W.hHill=lh[(lh.length*.78)|0],hMount=W.hMount=lh[(lh.length*.93)|0];
+ const distW=bfsDist(i=>e[i]<0),distL=bfsDist(i=>e[i]>=0);
+ for(let y=0;y<GH;y++)for(let x=0;x<GW;x++){const i=y*GW+x,lat=1-Math.abs(y/GH-.5)*2;
+  W.temp[i]=clamp(.06+.9*Math.pow(lat,.85)+(fbm(x*.03,y*.03,s0+300,3)-.5)*.2-Math.max(0,e[i])*.4,0,1);
+  let m=(fbm(x*.02+7,y*.02+3,s0+500,5)-.5)*2+.55;m-=Math.min(distW[i],28)/28*.28;
+  m-=Math.exp(-Math.pow((lat-.62)/.1,2))*.2;m+=Math.exp(-Math.pow((lat-1)/.18,2))*.2;W.moist[i]=clamp(m,0,1);}
+ // rivers
+ W.rivers=[];W.river.fill(0);let tries=0;
+ while(W.rivers.length<70&&tries++<5000){const i=ri(NC);if(e[i]<hHill*.7||W.moist[i]<.3||W.river[i]||W.temp[i]<.1)continue;
+  const path=[i],seen=new Set([i]);let c=i,ok=false;
+  for(let st=0;st<500;st++){let bi=-1,bv=1e9;const cx=c%GW,cy=(c/GW)|0;
+   for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=cx+dx,ny=cy+dy;if(nx<0||ny<0||nx>=GW||ny>=GH)continue;const n=ny*GW+nx;if(seen.has(n))continue;const v=e[n]+h2(n,st,s0)*.004;if(v<bv){bv=v;bi=n;}}
+   if(bi<0)break;path.push(bi);seen.add(bi);c=bi;if(e[c]<0||W.river[c]){ok=true;break;}}
+  if(ok&&path.length>10){for(const p of path)if(e[p]>=0)W.river[p]=1;W.rivers.push(path);}}
+ const distR=bfsDist(i=>W.river[i]===1);
+ for(let i=0;i<NC;i++)if(distR[i]<=2)W.moist[i]=Math.min(1,W.moist[i]+.12);
+ // biomes
+ for(let y=0;y<GH;y++)for(let x=0;x<GW;x++){const i=y*GW+x,h=e[i],t=W.temp[i],m=W.moist[i];let b;
+  if(h<0){b=(distL[i]<=3||h>-.15)?1:0;}
+  else if(h>=hMount)b=8;else if(t<.13)b=9;else if(t<.26)b=7;else if(h>=hHill)b=6;
+  else if(t<.42)b=m>.38?5:2;else if(t<.68)b=m<.2?3:m<.45?2:4;else b=m<.25?3:m<.5?10:11;
+  W.biome[i]=b;W.pass[i]=b===0?0:b===1?1:2;}
+ for(let y=0;y<GH;y++)for(let x=0;x<GW;x++){const i=y*GW+x;W.coast[i]=(W.pass[i]===2&&distW[i]<=1)?1:0;
+  const b=W.biome[i];let f=BIOMES[b].f*(.75+.5*vnoise(x*.15,y*.15,s0+700));
+  if(W.pass[i]===2&&b!==8&&b!==9){f+=distR[i]===0?.35:distR[i]===1?.25:distR[i]===2?.1:0;if(W.coast[i])f+=.12;}
+  W.fert[i]=f;W.low[i]=(W.pass[i]===2&&(distR[i]<=2||(distW[i]<=2&&e[i]<.06)))?1:0;}
+ // resources
+ W.res.fill(0);
+ const place=(t,count,pred,a,b)=>{let placed=0,g=0;while(placed<count&&g++<30000){let c=ri(NC);if(!pred(c)||W.res[c])continue;const n=a+ri(b-a+1);
+  for(let k=0;k<n;k++){if(pred(c)&&!W.res[c])W.res[c]=t;const x=c%GW+ri(3)-1,y=((c/GW)|0)+ri(3)-1;if(x<0||y<0||x>=GW||y>=GH)break;c=y*GW+x;}placed++;}};
+ const inB=(...bs)=>i=>bs.includes(W.biome[i]);
+ place(1,30,i=>(W.biome[i]===2||W.biome[i]===10)&&W.fert[i]>.6,3,7);
+ place(2,26,i=>W.pass[i]===1&&distL[i]<=2,2,5);
+ place(3,24,inB(4,5,11),3,6);place(4,20,inB(6,8),2,5);place(5,14,inB(6,8,3),2,4);place(6,14,inB(6,8,5),2,4);
+ place(7,8,inB(8,6,3),1,3);place(8,12,i=>inB(3,7,10)(i)||(W.coast[i]&&W.temp[i]>.6),2,4);place(9,12,inB(2,10),3,5);
+ place(10,10,inB(11,10),2,4);place(11,7,inB(8,11),1,3);
+ W.resList=[];for(let i=0;i<NC;i++){if(W.res[i]){W.resList.push({i,x:i%GW+.5,y:((i/GW)|0)+.5,t:W.res[i]});if(W.res[i]===1)W.fert[i]*=1.5;}}
+ // site value
+ let smax=[];for(let y=0;y<GH;y++)for(let x=0;x<GW;x++){const i=y*GW+x;W.site[i]=0;if(W.pass[i]!==2)continue;let s=0,cst=0;
+  for(let dy=-5;dy<=5;dy++)for(let dx=-5;dx<=5;dx++){if(dx*dx+dy*dy>27)continue;const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=GW||ny>=GH)continue;const n=ny*GW+nx;
+   s+=W.fert[n];if(W.res[n])s+=RES_T[W.res[n]].v*.9;if(W.river[n])s+=.25;if(W.pass[n]===1)cst=1;}
+  s+=cst*3;const b=W.biome[i];if(b===8||b===9)s*=.3;W.site[i]=s;smax.push(s);}
+ smax.sort((a,b)=>a-b);const sn=smax[(smax.length*.97)|0]||1;for(let i=0;i<NC;i++)W.site[i]=Math.min(1.2,W.site[i]/sn);
+ label(W.comp0,i=>W.pass[i]===2);label(W.comp1,i=>W.pass[i]>=1);
+ for(let i=0;i<NC;i++){W.food[i]=W.fert[i]*3;W.foodT[i]=0;}
+ W.fertMod.fill(1);W.tempMod.fill(0);W.farm.fill(0);W.owner.fill(-1);W.ownerS.fill(-1);W.border.fill(0);
+}
+const inb=(x,y)=>x>=.5&&y>=.5&&x<GW-.5&&y<GH-.5;
+function foodCap(i){return W.fert[i]*W.fertMod[i]*(W.farm[i]?(W.farm[i]>1?2.2:1.7):1)*3;}
+function foodAt(i){const cap=foodCap(i);let f=W.food[i]+(S.tick-W.foodT[i])*cap*(1/420);return f>cap?cap:f;}
+function takeFood(i,amt){const f=foodAt(i),t=f<amt?f:amt;W.food[i]=f-t;W.foodT[i]=S.tick;return t;}
+
+/* ================================================================== names */
+function makeLang(){const C='b d f g h k l m n p r s t v z sh th kh ch dr kr st br'.split(' '),V='a e i o u ai ou ia ae'.split(' '),E=['a','an','ar','ia','os','um','eth','in','or','esh','ir','un','ak','ul','is'];
+ const sub=(a,n)=>{const o=[];for(let k=0;k<n;k++)o.push(pick(a));return o;};return{c:sub(C,7),v:sub(V,4),e:sub(E,3)};}
+function word(L,syl){let s='';for(let k=0;k<syl;k++)s+=pick(L.c)+pick(L.v);s+=(rnd()<.8?pick(L.c).charAt(0):'')+pick(L.e);return s.charAt(0).toUpperCase()+s.slice(1);}
+const DIS_A=['Crimson','Grey','Marsh','Weeping','Black','River','Shaking','Sweating','Pale','Burning','Hollow','Yellow','Winter','Whispering'],DIS_B=['Fever','Pox','Ague','Sickness','Cough','Blight','Plague','Flux','Rot','Wasting'];
+
+/* ================================================================== state */
+function newState(){return{tick:0,agents:[],setts:[],settMap:new Map(),tribes:[],wars:[],diseases:[],events:[],routes:new Map(),routeDraw:[],friction:new Map(),
+ mood:{boredom:0,migration:0,trade:0,war:0},log:[],toasts:[],flashes:[],agentSeq:1,settSeq:1,disSeq:0,maxPop:3000,nDead:0,dirtyTerr:true,quiet:false,
+ stats:{tradeAcc:0,tradeYr:0,births:0,deaths:{age:0,famine:0,plague:0,war:0,climate:0},warsTotal:0,plagues:0,avg:new Float32Array(NG),base:null},
+ hist:[],histEvery:2*TPY,techFirst:new Int16Array(NT).fill(-1)};}
+function note(msg,x,y,kind,toast){const n={t:S.tick,msg,x,y,kind:kind||''};S.log.unshift(n);if(S.log.length>260)S.log.length=260;if(toast!==false&&!S.quiet)S.toasts.push(n);}
+const yearOf=t=>(t/TPY)|0;
+
+function pickColor(){const used=new Map();for(const t of S.tribes)if(t.alive)used.set(t.ci,(used.get(t.ci)||0)+1);let b=0,bv=1e9;for(let k=0;k<PALETTE.length;k++){const u=used.get(k)||0;if(u<bv){bv=u;b=k;}}return b;}
+function makeTribe(o){o=o||{};const lang=o.lang||makeLang(),ci=pickColor();
+ const T={id:S.tribes.length,name:o.name||word(lang,1+ri(2)),lang,ci,col:PALETTE[ci],css:`rgb(${PALETTE[ci]})`,tech:new Uint8Array(NT),prog:new Float32Array(NT),target:-1,rp:0,
+  rel:new Map(),truce:new Map(),wars:new Set(),allies:new Set(),rivals:new Set(),known:new Set(),knownArr:[],pop:0,settsN:0,wealth:0,has:new Float32Array(NR),avg:new Float32Array(NG).fill(.5),sum:new Float32Array(NG),
+  beh:Object.assign({raid:1,trade:1,study:1,breed:1,roam:1,speed:1,fight:1},o.beh||{}),cul:{mil:.5,mer:.5,sch:.5,nom:.5},capital:null,alive:true,founded:S.tick,foreign:!!o.foreign,label:o.label||'',
+  warDead:0,techN:0,passNeed:2,spd:.11,mil:1,comp:W.comp0,cx:0,cy:0,area:0,parent:o.parent||null};
+ S.tribes.push(T);derive(T);return T;}
+function derive(T){const t=T.tech;T.passNeed=t[NAVI]?0:t[SAIL]?1:2;T.comp=T.passNeed===2?W.comp0:T.passNeed===1?W.comp1:null;
+ const horse=t[HUSB]&&T.has[9]>1;T.spd=.11*T.beh.speed*(t[WHEEL]?1.1:1)*(horse?1.2:1)*(t[STEAM]?1.15:1);
+ T.mil=(1+(t[BRONZE]?.25:0)+(t[IRON]?.4:0)+(t[GUN]?.7:0)+(horse?.15:0)+(t[IRON]&&T.has[6]>1?.15:0))*T.beh.fight;
+ let n=0;for(let k=0;k<NT;k++)n+=t[k];T.techN=n;}
+function giveTech(T,k){if(T.tech[k])return;for(const r of TECHS[k].req)giveTech(T,r);T.tech[k]=1;T.prog[k]=TECHS[k].cost;}
+const getRel=(A,B)=>A.rel.get(B.id)||0;
+function setRel(A,B,v){v=clamp(v,-100,100);A.rel.set(B.id,v);B.rel.set(A.id,v);}
+function addRel(A,B,d){setRel(A,B,(A.rel.get(B.id)||0)+d);}
+function cultureOf(T){const c=T.cul;const a=[['Warlike',c.mil],['Mercantile',c.mer],['Scholarly',c.sch],['Nomadic',c.nom]].sort((x,y)=>y[1]-x[1]);return a[0][1]>.58?a[0][0]:c.mil<.36?'Peaceful':'Agrarian';}
+
+function nearSett(x,y,d){const d2=d*d;for(const s of S.setts){if(!s.alive)continue;const dx=s.x-x,dy=s.y-y;if(dx*dx+dy*dy<d2)return s;}return null;}
+function computeResCells(s){s.resCells=[];const R=Math.ceil(s.radius)+1,cx=s.x|0,cy=s.y|0;
+ for(let dy=-R;dy<=R;dy++)for(let dx=-R;dx<=R;dx++){if(dx*dx+dy*dy>R*R)continue;const x=cx+dx,y=cy+dy;if(x<1||y<1||x>=GW-1||y>=GH-1)continue;const i=y*GW+x,t=W.res[i];if(!t)continue;
+  if(W.pass[i]===2){if(W.comp0[i]===W.comp0[s.ci])s.resCells.push({t,x:x+.5,y:y+.5});}
+  else{let done=false;for(let r=1;r<=2&&!done;r++)for(let ey=-r;ey<=r&&!done;ey++)for(let ex=-r;ex<=r&&!done;ex++){const n=(y+ey)*GW+x+ex;if(n>=0&&n<NC&&W.pass[n]===2&&W.comp0[n]===W.comp0[s.ci]){s.resCells.push({t,x:x+ex+.5,y:y+ey+.5});done=true;}}}}}
+function foundSettlement(x,y,T){const cx=x|0,cy=y|0;
+ const s={id:S.settSeq++,name:word(T.lang,1+ri(2)),x:cx+.5,y:cy+.5,ci:cy*GW+cx,tribe:T,pop:0,food:5,wealth:0,goods:new Float32Array(NR),level:0,maxLevel:0,radius:4,founded:S.tick,sick:0,siege:0,siegeBy:null,
+  threat:-9999,res:[],resCells:[],walls:0,alive:true,empty:0,exportType:-1,exportQty:0,raidTarget:null,colony:null,cap:60,pc:1,founder:T};
+ computeResCells(s);S.setts.push(s);S.settMap.set(s.id,s);T.known.add(s);S.dirtyTerr=true;return s;}
+function makeAgent(x,y,T,home,g,age){return{id:S.agentSeq++,x,y,tx:x,ty:y,hasT:false,tribe:T,origin:T,home,age,life:((46+rnd()*30+g[RES]*8)*TPY)|0,g,en:.8,hp:1,st:home?ST.IDLE:ST.NOMAD,
+ ct:0,cq:0,pay:0,gold:0,sick:null,sickT:0,imm:0,mfx:-1,mfy:-1,mfq:0,mdx:-1,mdy:-1,mdt:-99999,mts:null,mtp:0,mgr:-1,msx:-1,msy:-1,msq:0,
+ stuck:0,side:rnd()<.5?1:-1,wait:0,kills:0,kids:0,trips:0,dest:null,dead:false,settler:false,bestD:1e9,noProg:0,fails:0,name:null,born:S.tick-age};}
+function genome(mean,sd){const g=new Float32Array(NG);for(let k=0;k<NG;k++)g[k]=clamp(mean[k]+gauss()*sd,.02,.98);return g;}
+function childGenome(a,b){const g=new Float32Array(NG);for(let k=0;k<NG;k++)g[k]=clamp((rnd()<.5?a.g[k]:b.g[k])+gauss()*.05,.02,.98);return g;}
+
+function initWorld(seed){
+ genWorld(seed);S=newState();S.maxPop=UI.maxPop;
+ const cand=[];for(let i=0;i<NC;i++)if(W.site[i]>.45&&W.biome[i]!==8&&W.biome[i]!==9)cand.push(i);
+ cand.sort((a,b)=>W.site[b]-W.site[a]);const starts=[];let sp=44;
+ while(starts.length<8&&sp>12){for(const i of cand){if(starts.length>=8)break;const x=i%GW,y=(i/GW)|0;if(starts.every(j=>Math.hypot(j%GW-x,((j/GW)|0)-y)>=sp)&&rnd()<.35)starts.push(i);}sp-=6;}
+ for(const i of starts){const x=i%GW,y=(i/GW)|0,T=makeTribe();const t=W.temp[i];
+  const mean=new Float32Array(NG);for(let k=0;k<NG;k++)mean[k]=clamp(.5+gauss()*.13,.2,.8);mean[HEAT]=clamp(.25+t*.55,.1,.9);mean[COLD]=clamp(.85-t*.65,.1,.9);
+  if(rnd()<.6)giveTech(T,rnd()<.5?TOOLS:FIRE);derive(T);
+  const s=foundSettlement(x,y,T);s.food=34;
+  for(let k=0;k<26;k++){const a=makeAgent(x+.5+rr(-1,1),y+.5+rr(-1,1),T,s,genome(mean,.08),ri(40*TPY));a.life=Math.max(a.life,a.age+ri(20*TPY)+5*TPY);S.agents.push(a);}}
+ census();territory();
+ S.quiet=true;for(let k=0;k<45*TPY;k++)simTick();S.quiet=false;S.toasts.length=0;
+ note('A new world stirs. '+S.tribes.filter(t=>t.alive).length+' tribes take their first steps.',GW/2,GH/2,'tribe');
+}
+
+/* ================================================================== agents */
+const bHead=new Int32Array(BW*BH);let bNext=new Int32Array(4096);
+function rebuildBuckets(){const A=S.agents,n=A.length;if(bNext.length<n)bNext=new Int32Array(n*2);bHead.fill(-1);for(let i=0;i<n;i++){const a=A[i];const b=((a.y/BUCK)|0)*BW+((a.x/BUCK)|0);bNext[i]=bHead[b];bHead[b]=i;}}
+const ROT=[[Math.cos(.75),Math.sin(.75)],[Math.cos(1.5),Math.sin(1.5)],[Math.cos(2.25),Math.sin(2.25)]];
+function move(a){const dx=a.tx-a.x,dy=a.ty-a.y,d2=dx*dx+dy*dy;if(d2<.16){a.hasT=false;return;}
+ const d=Math.sqrt(d2),ci=(a.y|0)*GW+(a.x|0),T=a.tribe,need=T.passNeed,sp=T.spd*MV[W.biome[ci]],ux=dx/d,uy=dy/d;
+ let nx=a.x+ux*sp,ny=a.y+uy*sp;const free=W.pass[ci]<need;
+ if(inb(nx,ny)&&(free||W.pass[(ny|0)*GW+(nx|0)]>=need)){a.x=nx;a.y=ny;return;}
+ const s=a.side;for(let k=0;k<3;k++){const c=ROT[k][0],sn=ROT[k][1]*s,vx=ux*c-uy*sn,vy=ux*sn+uy*c;nx=a.x+vx*sp;ny=a.y+vy*sp;if(inb(nx,ny)&&W.pass[(ny|0)*GW+(nx|0)]>=need){a.x=nx;a.y=ny;return;}}
+ a.side=-s;a.stuck++;}
+function setT(a,x,y){a.tx=clamp(x,1,GW-1.01);a.ty=clamp(y,1,GH-1.01);a.hasT=true;a.bestD=1e9;a.noProg=0;}
+const near=(a,s,d)=>{const dx=a.x-s.x,dy=a.y-s.y;return dx*dx+dy*dy<d*d;};
+function die(a,cause){if(a.dead)return;a.dead=true;S.nDead++;S.stats.deaths[cause]++;if(a.sick){a.sick.active--;if(cause==='plague')a.sick.deaths++;a.sick=null;}}
+function infect(a,D){a.sick=D;a.sickT=D.dur;D.active++;D.total++;if(D.active>D.peak)D.peak=D.active;}
+function goHome(a){const H=a.home;if(!H||!H.alive){a.home=null;a.st=ST.NOMAD;a.hasT=false;return;}a.st=ST.RETURN;setT(a,H.x+rr(-.9,.9),H.y+rr(-.9,.9));}
+function reach(T,i,j){const c=T.comp;return !c||c[i]===c[j];}
+function getWar(A,B){for(const w of S.wars)if((w.a===A&&w.b===B)||(w.a===B&&w.b===A))return w;return null;}
+function flash(x,y,c){if(S.quiet)return;S.flashes.push({x,y,t:0,c:c||'#e5604a'});if(S.flashes.length>120)S.flashes.shift();}
+function strike(a,o){if(o.dead)return;const T=a.tribe,OT=o.tribe;let dmg=(.16+.3*a.g[AGG])*(.6+rnd()*.8)*T.mil/(.5+.5*OT.mil);
+ if(o.home&&o.home.walls&&near(o,o.home,2.5))dmg/=(1+.5*o.home.walls);
+ o.hp-=dmg;o.mgr=T.id;o.mdx=a.x;o.mdy=a.y;o.mdt=S.tick;
+ if(o.hp<=0){die(o,'war');a.kills++;const w=getWar(T,OT);if(w){if(w.a===T)w.dB++;else w.dA++;}OT.warDead++;flash(o.x,o.y);}}
+function firstContact(A,B,a){const cd=Math.abs(A.cul.mil-B.cul.mil)+Math.abs(A.cul.mer-B.cul.mer)+Math.abs(A.cul.sch-B.cul.sch);setRel(A,B,8-cd*25+rr(-10,10));
+ note(`First contact: the ${A.name} meet the ${B.name}`,a.x,a.y,'tribe',S.tick>50*TPY);}
+
+function arriveHome(a){const H=a.home;if(a.cq>0){if(a.ct===0)H.food+=a.cq;else H.goods[a.ct]+=a.cq;a.cq=0;a.ct=0;}
+ if(a.pay>0){H.wealth+=a.pay*.8;a.gold+=a.pay*.2;a.pay=0;}
+ if(a.msq>.25){if(nearSett(a.msx,a.msy,MINSD))a.msq=0;else if(!H.colony||a.msq>H.colony.q)H.colony={x:a.msx,y:a.msy,q:a.msq};}
+ a.st=ST.IDLE;a.fails=0;a.trips++;a.settler=false;a.dest=null;}
+function trySettle(a,force){const ci=(a.y|0)*GW+(a.x|0);if(W.pass[ci]!==2)return false;const b=W.biome[ci];if(b===8||b===9)return false;
+ if(W.site[ci]<(force?.2:.3)||S.setts.length>=MAXSETT||nearSett(a.x,a.y,MINSD))return false;
+ const old=a.home,s=foundSettlement(a.x,a.y,a.tribe);if(old&&old.alive){old.daughter=s;old.colony=null;const q=Math.min(3,old.food*.05);old.food-=q;s.food+=q;}a.home=s;a.st=ST.IDLE;a.hasT=false;a.settler=false;a.msq=0;return true;}
+
+function startForage(a){const H=a.home,R=H.radius;let bs=-1e9,bx=0,by=0,ok=false;const danger=S.tick-a.mdt<600;
+ for(let k=0;k<6;k++){let x,y;if(k===0&&a.mfq>.3&&Math.abs(a.mfx-H.x)<R*1.5&&Math.abs(a.mfy-H.y)<R*1.5){x=a.mfx;y=a.mfy;}else{const ang=rnd()*TAU,d=Math.sqrt(rnd())*R;x=H.x+Math.cos(ang)*d;y=H.y+Math.sin(ang)*d;}
+  if(!inb(x,y))continue;const i=(y|0)*GW+(x|0);if(W.pass[i]!==2||W.comp0[i]!==W.comp0[H.ci])continue;
+  let sc=foodAt(i)-Math.hypot(x-a.x,y-a.y)*.06;if(danger&&Math.abs(x-a.mdx)<4&&Math.abs(y-a.mdy)<4)sc-=2;if(sc>bs){bs=sc;bx=x;by=y;ok=true;}}
+ if(!ok){a.st=ST.IDLE;return;}a.st=ST.FORAGE;a.wait=0;a.ct=0;setT(a,(bx|0)+.5,(by|0)+.5);}
+function startGather(a){const H=a.home,L=H.resCells;if(!L.length){startForage(a);return;}let c=pick(L);const c2=pick(L);
+ const sc=r=>RES_T[r.t].v/(1+H.goods[r.t]*.25)*(r.t<=2?(H.pc<2?3:.6):1);if(sc(c2)>sc(c))c=c2;a.st=ST.GATHER;a.dest=c;setT(a,c.x,c.y);}
+function startTrade(a){const H=a.home,T=a.tribe,type=H.exportType;if(type<0||H.exportQty<1){startForage(a);return;}
+ const C=T.knownArr;let best=null,bs=.05;
+ for(let k=0;k<5;k++){const D=(k===0&&a.mts&&a.mts.alive)?a.mts:C[ri(C.length)];if(!D||D===H||!D.alive||T.wars.has(D.tribe.id)||!reach(T,D.ci,H.ci))continue;
+  const d=Math.hypot(D.x-H.x,D.y-H.y);if(d>120)continue;
+  const price=type===0?(D.pc<1?3:D.pc<2.5?1.4:.5):RES_T[type].v*1.6/(1+D.goods[type]*.15);
+  const sc=price*(1-d/170)*(D.tribe!==T?1.15:1)+(D===a.mts?.25:0);if(sc>bs){bs=sc;best=D;}}
+ if(!best){startForage(a);return;}
+ const cap=2+(T.tech[WHEEL]?2:0)+(T.tech[CURR]?1:0)+(T.tech[STEAM]?2:0),q=Math.min(H.exportQty,cap);
+ if(type===0)H.food-=q;else H.goods[type]-=q;H.exportQty-=q;a.ct=type;a.cq=q;a.dest=best;a.st=ST.TRADE;setT(a,best.x,best.y);}
+function doSale(a){const D=a.dest,H=a.home,T=a.tribe,OT=D.tribe,type=a.ct,q=a.cq;
+ const price=(type===0?(D.pc<1?3:D.pc<2.5?1.4:.5):RES_T[type].v*1.6/(1+D.goods[type]*.15))*(T.tech[CURR]?1.25:1)*(1+.5*S.mood.trade);
+ const rev=q*price;let coin=Math.min(rev,D.wealth*.4);D.wealth-=coin;if(type===0)D.food+=q;else D.goods[type]+=q;a.cq=0;a.ct=0;
+ const r=D.exportType;if(r>0&&r!==type&&D.goods[r]>2){const cap=2+(T.tech[WHEEL]?2:0);const q2=Math.min(cap,D.goods[r]-2,(rev-coin+coin*.5)/RES_T[r].v);
+  if(q2>.2){D.goods[r]-=q2;const spend=Math.max(0,q2*RES_T[r].v-(rev-coin));coin=Math.max(0,coin-spend);D.wealth+=spend;a.ct=r;a.cq=q2;}}
+ a.pay+=coin+rev*.25;D.wealth+=rev*.1;
+ const key=Math.min(H.id,D.id)*100000+Math.max(H.id,D.id);let rt=S.routes.get(key);if(!rt){rt={a:H,b:D,vol:0,n:0};S.routes.set(key,rt);}rt.vol+=rev;rt.n++;
+ S.stats.tradeAcc+=rev;a.mts=D;a.mtp=rev;OT.known.add(H);
+ if(OT!==T){if(!T.rel.has(OT.id))firstContact(T,OT,a);addRel(T,OT,.4*(1+S.mood.trade)*(1-Math.max(0,getRel(T,OT))/80));
+  const dif=(X,Y)=>{const o=[];for(let k=0;k<NT;k++)if(Y.tech[k]&&!X.tech[k]&&TECHS[k].req.every(q=>X.tech[q]))o.push(k);if(o.length){const k=pick(o);X.prog[k]+=TECHS[k].cost*(X.tech[PRINT]||Y.tech[PRINT]?.03:.015);if(X.prog[k]>=TECHS[k].cost)discover(X,k,Y);}};
+  dif(T,OT);dif(OT,T);}}
+function startExplore(a){const T=a.tribe,ci=(a.y|0)*GW+(a.x|0);
+ for(let k=0;k<8;k++){const ang=rnd()*TAU,d=14+rnd()*42,x=a.x+Math.cos(ang)*d,y=a.y+Math.sin(ang)*d;if(!inb(x,y))continue;const i=(y|0)*GW+(x|0);if(W.pass[i]!==2||!reach(T,i,ci))continue;a.st=ST.EXPLORE;a.wait=0;setT(a,x,y);return;}
+ startForage(a);}
+function biggerNeighbour(H,T){let b=null,bd=3600;for(const s of S.setts){if(s===H||!s.alive||s.tribe!==T||s.pop<10||s.pop>=s.cap||!reach(T,s.ci,H.ci))continue;const dx=s.x-H.x,dy=s.y-H.y,d=dx*dx+dy*dy;if(d<bd){bd=d;b=s;}}return b;}
+function startMigrate(a){const H=a.home,T=a.tribe;
+ const dg=H.daughter;if(dg){if(!dg.alive||dg.pop>=20||dg.tribe!==T)H.daughter=null;else{a.st=ST.MIGRATE;a.dest=dg;a.settler=false;setT(a,dg.x,dg.y);return;}}
+ if(H.level===0&&H.pop<7&&S.tick-H.founded>18*TPY){const b=biggerNeighbour(H,T);if(b){a.st=ST.MIGRATE;a.dest=b;a.settler=false;setT(a,b.x,b.y);return;}}
+ if(H.colony){if(nearSett(H.colony.x,H.colony.y,MINSD-1))H.colony=null;else{a.st=ST.MIGRATE;a.dest=null;a.settler=true;setT(a,H.colony.x,H.colony.y);return;}}
+ const C=T.knownArr;let best=null,bs=0;
+ for(let k=0;k<5;k++){const D=C[ri(C.length)];if(!D||D===H||!D.alive||D.pop>=D.cap||!reach(T,D.ci,H.ci))continue;if(D.tribe!==T&&(getRel(T,D.tribe)<25||T.wars.has(D.tribe.id)))continue;
+  const d=Math.hypot(D.x-H.x,D.y-H.y);if(d>100||D.pc<1)continue;const sc=(Math.min(D.pc,6)-Math.min(H.pc,6))*.5+(D.level-H.level)*.8+D.wealth/(D.pop+5)*.2-d*.02-.3;if(sc>bs){bs=sc;best=D;}}
+ if(best){a.st=ST.MIGRATE;a.dest=best;a.settler=false;setT(a,best.x,best.y);}else{a.settler=true;startExplore(a);}}
+function decideAtHome(a){const H=a.home,T=a.tribe,M=S.mood;
+ if(!near(a,H,2.6)){goHome(a);return;}
+ if(a.st===ST.STUDY){T.rp+=a.g[INT];if(--a.wait>0)return;a.st=ST.IDLE;}
+ T.rp+=a.g[INT]*.08;
+ if(T.wars.size){
+  if(S.tick-H.threat<90&&a.g[AGG]>.15){a.st=ST.DEFEND;a.wait=6;setT(a,H.x+rr(-1.5,1.5),H.y+rr(-1.5,1.5));return;}
+  const R=H.raidTarget;if(R&&R.alive&&a.hp>.7&&a.en>.45&&a.g[AGG]*T.beh.raid*(1+M.war)>.42+rnd()*.4){a.st=ST.RAID;a.dest=R;a.wait=0;setT(a,R.x,R.y);return;}}
+ if(M.boredom>.1&&rnd()<M.boredom*.35)return;
+ const pc=H.pc,crowd=H.pop>H.cap;
+ const wF=pc<1?4:pc<2.5?1.6:pc<5?.6:.25;
+ const wG=H.resCells.length?(.35+a.g[IND]*.8)*(pc<1?.2:1):0;
+ const wT=H.exportType>=0?(a.g[SOC]+a.g[CUR])*.45*T.beh.trade*(1+2.5*M.trade)*(pc<.8?.3:1):0;
+ const wS=a.g[INT]*.7*T.beh.study*(pc>2?1.4:.5);
+ const wE=a.g[CUR]*.1*T.beh.roam*(1+3*M.boredom);
+ const wM=a.g[WAN]*.05*T.beh.roam*(1+5*M.migration)*(crowd?4:1)*(pc<.7?4:1)*(1+M.boredom)*(H.level===0&&H.pop<7&&S.tick-H.founded>18*TPY?6:1);
+ let r=rnd()*(wF+wG+wT+wS+wE+wM);
+ if((r-=wF)<0)startForage(a);else if((r-=wG)<0)startGather(a);else if((r-=wT)<0)startTrade(a);
+ else if((r-=wS)<0){a.st=ST.STUDY;a.wait=3+ri(4);}else if((r-=wE)<0)startExplore(a);else startMigrate(a);}
+function giveUp(a){a.hasT=false;a.noProg=0;a.fails++;
+ if(a.st===ST.RETURN||(a.home&&a.age<MATURE)){if(a.fails>3){a.home=null;a.st=ST.NOMAD;a.fails=0;}else{a.st=ST.RETURN;setT(a,a.x+rr(-9,9),a.y+rr(-9,9));}}
+ else if(a.st!==ST.NOMAD)goHome(a);}
+function capture(D,T){const OT=D.tribe;addRel(T,OT,-10);
+ if(D.pop<10){D.alive=false;S.dirtyTerr=true;note(`${T.name} raiders raze ${D.name}`,D.x,D.y,'war');for(const r of D.res)if(!r.dead&&r.home===D){r.home=null;r.st=ST.NOMAD;r.hasT=false;}return;}
+ let R=null,bd=1e9;for(const s of S.setts)if(s.alive&&s.tribe===OT&&s!==D){const d=Math.hypot(s.x-D.x,s.y-D.y);if(d<bd){bd=d;R=s;}}
+ D.tribe=T;D.siege=0;D.walls=Math.max(0,D.walls-1);D.raidTarget=null;D.threat=-9999;T.known.add(D);S.dirtyTerr=true;
+ for(const r of D.res){if(r.dead||r.home!==D)continue;if(!R||rnd()<.3+r.g[SOC]*.6){r.tribe=T;if(r.st===ST.DEFEND)r.st=ST.IDLE;}else{r.home=R;r.mgr=T.id;goHome(r);}}
+ note(`${D.name} falls to the ${T.name}`,D.x,D.y,'war');flash(D.x,D.y,'#ffd23f');}
+
+function think(a){
+ const A=S.agents,T0=a.tribe,ci=(a.y|0)*GW+(a.x|0);
+ // --- body: climate, hunger, age, sickness
+ const t=W.temp[ci]+W.tempMod[ci],hot=t-(.8+a.g[HEAT]*.25),cold=(.32-a.g[COLD]*.22-(T0.tech[FIRE]?.05:0))-t;
+ if(hot>0||cold>0){a.hp-=((hot>0?hot:0)+(cold>0?cold:0))*.6;if(a.hp<=0){die(a,'climate');return;}}
+ let H=a.home;if(H&&!H.alive){a.home=H=null;a.st=ST.NOMAD;a.hasT=false;}
+ if(a.en<.7){
+  if(H&&H.food>.05&&near(a,H,2.4)){const q=Math.min(1-a.en,H.food);H.food-=q;a.en+=q;}
+  else if(a.ct===0&&a.cq>0){const q=Math.min(1-a.en,a.cq);a.cq-=q;a.en+=q;}
+  else if(W.pass[ci]===2)a.en+=takeFood(ci,(1-a.en)*.6);
+  else if(T0.tech[SAIL])a.en+=.09;}
+ if(a.en<.3){if(a.en<0)a.en=0;a.hp-=.04;if(a.hp<=0){die(a,'famine');return;}}else if(a.hp<1&&!a.sick)a.hp=Math.min(1,a.hp+.03);
+ if(a.age>a.life){die(a,'age');return;}
+ if(a.sick){const D=a.sick;a.sickT-=THINK;a.hp-=D.dmg*(1-a.g[RES]*.7)*(T0.tech[MED]?.6:1)*((a.age<MATURE||a.age>a.life*.8)?1.3:1);
+  if(a.hp<=0){die(a,'plague');return;}if(a.sickT<=0){a.imm|=D.bit;a.sick=null;D.active--;D.recovered++;}}
+ if(a.hasT){const d=Math.abs(a.tx-a.x)+Math.abs(a.ty-a.y);if(d<a.bestD-.4){a.bestD=d;a.noProg=0;}else if(++a.noProg>16)giveUp(a);}
+ const adult=a.age>=MATURE;
+ // --- neighbours: contagion, culture, diplomacy, combat
+ let enemyNear=0,met=false,j=bHead[((a.y/BUCK)|0)*BW+((a.x/BUCK)|0)],cnt=0;
+ while(j>=0&&cnt<8){const o=A[j];j=bNext[j];if(!o||o===a||o.dead)continue;cnt++;
+  if(a.sick&&!o.sick&&!(o.imm&a.sick.bit)&&rnd()<a.sick.inf*(1-o.g[RES]*.5)*(o.tribe.tech[SANI]?.45:1))infect(o,a.sick);
+  const OT=o.tribe,T=a.tribe;
+  if(OT===T){if(a.mfq>o.mfq*1.3&&rnd()<a.g[SOC]*.25){o.mfx=a.mfx;o.mfy=a.mfy;o.mfq=a.mfq*.9;}continue;}
+  let r=T.rel.get(OT.id);if(r===undefined){firstContact(T,OT,a);r=T.rel.get(OT.id);}
+  if(T.wars.has(OT.id)){enemyNear++;if(adult&&(a.st===ST.RAID||a.st===ST.DEFEND||a.g[AGG]>.45)){const dx=o.x-a.x,dy=o.y-a.y;if(dx*dx+dy*dy<6.5)strike(a,o);}}
+  else if(!met&&adult&&o.age>=MATURE){met=true;const hostile=a.g[AGG]*(1+S.mood.war)-a.g[SOC]*.6-r*.006+(a.mgr===OT.id?.35:0);
+   if(hostile>.55&&rnd()<.5){o.hp-=.08;a.hp-=.04;addRel(T,OT,-.5*(1+S.mood.war));o.mgr=T.id;if(o.hp<=0){die(o,'war');addRel(T,OT,-3);flash(o.x,o.y);}}
+   else if(hostile<.2){addRel(T,OT,.05*(1+S.mood.trade));if(o.home&&o.home.alive)T.known.add(o.home);}}}
+ if(a.dead||a.hp<=0){if(!a.dead)die(a,'war');return;}
+ const T=a.tribe;
+ if(H&&!adult){if(!a.hasT&&!near(a,H,2))setT(a,H.x+rr(-1,1),H.y+rr(-1,1));return;}
+ // --- behaviour
+ switch(a.st){
+ case ST.IDLE:case ST.STUDY:decideAtHome(a);break;
+ case ST.FORAGE:if(!a.hasT){const capq=(1.6+a.g[IND]*.9)*(T.tech[TOOLS]?1.15:1)*(T.tech[HUSB]?1.15:1)*(T.tech[STEAM]?1.3:1);let q=takeFood(ci,capq-a.cq);
+   if(T.tech[AGRI]&&W.fert[ci]>.25)W.farm[ci]=T.tech[IRRI]?255:1;if(T.tech[SAIL]&&W.coast[ci])q+=.5;a.cq+=q;
+   if(a.cq<capq*.5&&a.wait<2){a.wait++;let bx=-1,by=0,bv=.2;for(let k=0;k<6;k++){const x=a.x+rr(-2.5,2.5),y=a.y+rr(-2.5,2.5);if(!inb(x,y))continue;const i=(y|0)*GW+(x|0);if(W.pass[i]!==2)continue;const f=foodAt(i);if(f>bv){bv=f;bx=x;by=y;}}
+    if(bx>=0){setT(a,bx,by);break;}}
+   if(a.cq>a.mfq*.8||rnd()<.3){a.mfx=a.x;a.mfy=a.y;a.mfq=a.cq;}else a.mfq*=.95;goHome(a);}break;
+ case ST.RETURN:if(!a.hasT){if(near(a,H,2.4))arriveHome(a);else goHome(a);}break;
+ case ST.GATHER:if(!a.hasT){const c=a.dest;if(c&&c.t){if(c.t<=2){a.ct=0;a.cq=2.6+a.g[IND];}else{a.ct=c.t;a.cq=1+(T.tech[WHEEL]?.5:0)+(T.tech[STEAM]?.5:0)+a.g[IND]*.5;}}goHome(a);}break;
+ case ST.TRADE:{const D=a.dest;if(!D||!D.alive||T.wars.has(D.tribe.id)){goHome(a);break;}if(near(a,D,1.8)){doSale(a);goHome(a);}else if(!a.hasT)setT(a,D.x,D.y);}break;
+ case ST.EXPLORE:{const so=W.ownerS[ci];if(so>=0){const s=S.settMap.get(so);if(s&&s.alive&&s.tribe!==T){T.known.add(s);if(!T.rel.has(s.tribe.id))firstContact(T,s.tribe,a);}}
+   const sv=W.site[ci];if(sv>a.msq&&W.pass[ci]===2&&W.biome[ci]!==8&&W.biome[ci]!==9&&!nearSett(a.x,a.y,MINSD)){a.msx=a.x;a.msy=a.y;a.msq=sv;}
+   if(!a.hasT){const want=a.settler||!H||(H.pop>H.cap)||H.pc<1||(H.pop>28&&rnd()<a.g[WAN]*.1*(1+3*S.mood.migration));
+    if(want&&a.msq>.3&&Math.abs(a.msx-a.x)<1.5&&Math.abs(a.msy-a.y)<1.5&&trySettle(a,a.settler))break;
+    if(want&&a.msq>.3&&a.wait<3&&(Math.abs(a.msx-a.x)>1.5||Math.abs(a.msy-a.y)>1.5)){a.wait++;setT(a,a.msx,a.msy);break;}
+    if(a.settler&&a.wait<4){a.wait++;const w=a.wait;startExplore(a);a.wait=w;break;}
+    if(a.settler&&!trySettle(a,true)){if(H&&H.alive)goHome(a);else{a.home=null;a.st=ST.NOMAD;}break;}
+    if(a.st===ST.EXPLORE)goHome(a);}}break;
+ case ST.MIGRATE:if(!a.hasT||(a.dest&&near(a,a.dest,1.8))){const D=a.dest;
+   if(D){if(D.alive&&!T.wars.has(D.tribe.id)){a.home=D;if(D.tribe!==T)a.tribe=D.tribe;a.st=ST.IDLE;a.dest=null;a.hasT=false;}else goHome(a);}
+   else{const s=nearSett(a.x,a.y,3);if(s&&(s.tribe===T||getRel(T,s.tribe)>25)){a.home=s;a.tribe=s.tribe;a.st=ST.IDLE;a.settler=false;}else if(!trySettle(a,true)){a.wait=0;startExplore(a);}}}break;
+ case ST.RAID:{const D=a.dest;if(!D||!D.alive||!T.wars.has(D.tribe.id)||a.hp<.4){goHome(a);break;}
+   if(near(a,D,3)){D.threat=S.tick;a.wait++;
+    if(enemyNear===0||(a.wait>4&&rnd()<.5)){const q=Math.min(D.food,2.5-a.cq);if(q>0){D.food-=q;a.ct=0;a.cq+=q;}const g=D.wealth*.04;D.wealth-=g;a.pay+=g;D.siege+=1+T.mil*.5;D.siegeBy=T;
+     if(D.siege>5+D.pop*.35+D.walls*8){capture(D,T);goHome(a);break;}}
+    if(a.wait>12){goHome(a);break;}if(!a.hasT)setT(a,D.x+rr(-1.5,1.5),D.y+rr(-1.5,1.5));}
+   else if(!a.hasT)setT(a,D.x,D.y);}break;
+ case ST.DEFEND:if(--a.wait<=0){a.st=ST.IDLE;break;}if(!a.hasT&&H)setT(a,H.x+rr(-1.5,1.5),H.y+rr(-1.5,1.5));break;
+ case ST.NOMAD:{if(((a.id+S.tick/THINK)|0)%3===0){let best=null,bd=2500;for(const s of S.setts){if(!s.alive||s.pop>=s.cap||T.wars.has(s.tribe.id))continue;if(s.tribe!==T&&getRel(T,s.tribe)<10)continue;const dx=s.x-a.x,dy=s.y-a.y,d=dx*dx+dy*dy+(s.tribe!==T?500:0);if(d<bd&&reach(T,s.ci,ci)){bd=d;best=s;}}
+    if(best){a.home=best;a.tribe=best.tribe;goHome(a);break;}}
+   const f=W.pass[ci]===2?foodAt(ci):0;if(f>a.mfq){a.mfx=a.x;a.mfy=a.y;a.mfq=f;}else a.mfq*=.98;
+   if(adult&&rnd()<.08&&trySettle(a,false))break;
+   if(!a.hasT){if(a.mfq>.6&&rnd()<.4)setT(a,a.mfx+rr(-2,2),a.mfy+rr(-2,2));else for(let k=0;k<6;k++){const ang=rnd()*TAU,d=5+rnd()*18,x=a.x+Math.cos(ang)*d,y=a.y+Math.sin(ang)*d;if(!inb(x,y))continue;const i=(y|0)*GW+(x|0);if(W.pass[i]===2&&reach(T,i,ci)){setT(a,x,y);break;}}}}break;
+ }
+}
+
+/* ================================================================== settlements, tribes, census */
+function outbreak(s,forced,nameOv){const id=S.disSeq++;const D={id,bit:1<<(id%30),name:nameOv||pick(DIS_A)+' '+pick(DIS_B),inf:forced?rr(.3,.55):rr(.12,.5),lethal:forced?rr(1,1.6):rr(.5,1.5),dur:(rr(8,26)|0)*THINK,active:0,deaths:0,recovered:0,total:0,peak:0,start:S.tick,origin:s.name};
+ D.dmg=D.lethal/(D.dur/THINK);S.diseases.push(D);S.stats.plagues++;const n=Math.max(3,(s.res.length*.1)|0);for(let k=0;k<n&&s.res.length;k++){const a=pick(s.res);if(!a.dead&&!a.sick)infect(a,D);}
+ note(`${D.name} erupts in ${s.name}`,s.x,s.y,'plague');return D;}
+function updateSettlement(s){const T=s.tribe,n=s.res.length;s.pop=n;
+ if(n===0){if(++s.empty>10){s.alive=false;S.dirtyTerr=true;if(s.maxLevel>=1)note(`${s.name} lies abandoned`,s.x,s.y,'city',s.maxLevel>=2);}return;}s.empty=0;T.settsN++;
+ const lvl=n<10?0:n<30?1:n<80?2:n<180?3:4;
+ if(lvl!==s.level){if(lvl>s.maxLevel){s.maxLevel=lvl;note(`${s.name} of the ${T.name} grows into a ${LEVELS[lvl]}`,s.x,s.y,'city',lvl>=3);}s.level=lvl;s.radius=4+lvl*1.5;computeResCells(s);S.dirtyTerr=true;}
+ const t=T.tech;s.cap=90+(t[AGRI]?60:0)+(t[POT]?30:0)+(t[MASON]?100:0)+(t[IRRI]?120:0)+(t[SANI]?250:0)+(t[STEAM]?350:0);
+ s.food*=t[POT]?.99:.975;s.pc=s.food/n;
+ let gv=0;for(let k=3;k<NR;k++){gv+=s.goods[k]*RES_T[k].v;T.has[k]+=s.goods[k];s.goods[k]*=.985;}
+ s.wealth=(s.wealth+gv*.004*(t[CURR]?1.3:1)+n*.003)*.998;T.wealth+=s.wealth;
+ if(t[MASON]&&s.walls<3&&s.goods[4]>=4*(s.walls+1)&&s.wealth>=15*(s.walls+1)){s.goods[4]-=4*(s.walls+1);s.wealth-=15*(s.walls+1);s.walls++;if(s.walls===1&&s.level>=2)note(`${s.name} raises stone walls`,s.x,s.y,'city',false);}
+ let et=-1,ev=0;for(let k=3;k<NR;k++){const sur=s.goods[k]-2;if(sur>=1){const v=sur*RES_T[k].v;if(v>ev){ev=v;et=k;}}}
+ if(s.pc>5&&(et<0||rnd()<.3)){et=0;s.exportQty=Math.min(n,s.food-n*4);}else if(et>=0)s.exportQty=s.goods[et]-2;s.exportType=et;
+ let adults=0,fer=0;for(const a of s.res)if(a.age>=MATURE){adults++;fer+=a.g[FER];}
+ if(adults===0){const b=biggerNeighbour(s,T);if(b)for(const a of s.res){a.home=b;goHome(a);}}
+ if(s.pc>1.2&&adults>1&&S.agents.length<S.maxPop){const room=1-S.agents.length/S.maxPop;
+  const exp=fer*2*.03*T.beh.breed*(n>s.cap?.15:1)*Math.min(1,room*5)*(.75+Math.min(1,s.wealth/(n+1)/3)*.5);
+  let nb=Math.floor(exp)+(rnd()<exp%1?1:0);nb=Math.min(nb,Math.floor(s.food-n),S.maxPop-S.agents.length);
+  for(let k=0;k<nb;k++){let p=pick(s.res),q=pick(s.res),g=0;while((p.age<MATURE||p.dead)&&g++<6)p=pick(s.res);g=0;while((q.age<MATURE||q.dead||q===p)&&g++<6)q=pick(s.res);if(p.age<MATURE)break;
+   const c=makeAgent(s.x+rr(-1,1),s.y+rr(-1,1),T,s,childGenome(p,q),0);c.mfx=p.mfx;c.mfy=p.mfy;c.mfq=p.mfq*.5;c.mgr=p.mgr;S.agents.push(c);s.food-=.8;p.kids++;S.stats.births++;}}
+ s.siege*=.8;
+ if(T.wars.size){let best=null,bd=110;for(const D of T.knownArr){if(!D.alive||!T.wars.has(D.tribe.id)||!reach(T,D.ci,s.ci))continue;const d=Math.hypot(D.x-s.x,D.y-s.y);if(d<bd){bd=d;best=D;}}s.raidTarget=best;}else s.raidTarget=null;
+ if(S.diseases.length<4&&n>25){const hw=W.temp[s.ci]>.65&&W.moist[s.ci]>.5;if(rnd()<2e-6*Math.pow(n,1.5)*(t[HUSB]?1.5:1)*(hw?1.6:1)*(t[SANI]?.3:1))outbreak(s);}
+}
+function chooseTarget(T){let tot=0;const w=[];for(let k=0;k<NT;k++){w[k]=0;if(T.tech[k]||!TECHS[k].req.every(q=>T.tech[q]))continue;const c=TECHS[k];
+  let v=1+T.prog[k]/c.cost*3+(c.cat==='mil'?T.cul.mil*2.5+(T.wars.size?1:0):c.cat==='eco'?T.cul.mer*2:c.cat==='sci'?T.cul.sch*2.5:1.5);v/=Math.sqrt(c.cost);w[k]=v;tot+=v;}
+ if(tot<=0){T.target=-1;return;}let r=rnd()*tot;for(let k=0;k<NT;k++){if((r-=w[k])<0&&w[k]>0){T.target=k;return;}}}
+function discover(T,k,from){T.tech[k]=1;T.prog[k]=TECHS[k].cost;if(T.target===k)T.target=-1;derive(T);const c=T.capital,x=c?c.x:T.cx,y=c?c.y:T.cy;
+ if(S.techFirst[k]<0){S.techFirst[k]=T.id;note(`Breakthrough: ${c?'thinkers in '+c.name:'the '+T.name} master ${TECHS[k].n} — a first for the world`,x,y,'tech');}
+ else note(from?`The ${T.name} learn ${TECHS[k].n} from ${from.name} traders`:`The ${T.name} discover ${TECHS[k].n}`,x,y,'tech',false);}
+function declareWar(A,B){A.wars.add(B.id);B.wars.add(A.id);A.allies.delete(B.id);B.allies.delete(A.id);S.wars.push({a:A,b:B,start:S.tick,dA:0,dB:0});S.stats.warsTotal++;setRel(A,B,-85);
+ const c=A.capital||B.capital;note(`War: the ${A.name} march against the ${B.name}`,c?c.x:A.cx,c?c.y:A.cy,'war');
+ for(const id of B.allies){const C=S.tribes[id];if(C.alive&&C!==A)addRel(A,C,-28);}for(const id of A.allies){const C=S.tribes[id];if(C.alive&&C!==B)addRel(B,C,-28);}}
+function diplomacy(){const L=S.tribes.filter(t=>t.alive);
+ for(let i=0;i<L.length;i++)for(let j=i+1;j<L.length;j++){const A=L[i],B=L[j];if(!A.rel.has(B.id))continue;let r=A.rel.get(B.id);
+  const cd=Math.abs(A.cul.mil-B.cul.mil)+Math.abs(A.cul.mer-B.cul.mer)+Math.abs(A.cul.sch-B.cul.sch),mil=(A.cul.mil+B.cul.mil)*.5;
+  r+=(12-cd*40-r)*.01+gauss()*.8;r-=Math.min(S.friction.get(A.id*1000+B.id)||0,60)*.009*(.4+mil*1.6)*(1+2*S.mood.war);
+  if(S.mood.war>.2)r-=S.mood.war*.6;if(S.mood.trade>.2)r+=S.mood.trade*.35;
+  for(const id of A.wars)if(B.wars.has(id)){r+=.4;break;}
+  if(A.wars.has(B.id)){setRel(A,B,Math.min(r,-60));continue;}
+  if(A.allies.has(B.id)){r+=.15;if(r<20){A.allies.delete(B.id);B.allies.delete(A.id);note(`The alliance of the ${A.name} and the ${B.name} collapses`,A.cx,A.cy,'tribe');}}
+  else if(r>55&&rnd()<.08){A.allies.add(B.id);B.allies.add(A.id);note(`Alliance: the ${A.name} and the ${B.name} swear friendship`,(A.cx+B.cx)/2,(A.cy+B.cy)/2,'peace');}
+  if(r<-30&&!A.rivals.has(B.id)){A.rivals.add(B.id);B.rivals.add(A.id);note(`A bitter rivalry grows between the ${A.name} and the ${B.name}`,(A.cx+B.cx)/2,(A.cy+B.cy)/2,'tribe');}
+  else if(r>-8&&A.rivals.has(B.id)){A.rivals.delete(B.id);B.rivals.delete(A.id);}
+  setRel(A,B,r);
+  if(r<-52&&A.pop>12&&B.pop>12&&(A.truce.get(B.id)||0)<S.tick&&rnd()<.008+mil*.04+S.mood.war*.25&&(A.knownArr.some(q=>q.tribe===B)||B.knownArr.some(q=>q.tribe===A))){const ag=A.cul.mil>=B.cul.mil?A:B;declareWar(ag,ag===A?B:A);}}
+ for(let k=S.wars.length-1;k>=0;k--){const w=S.wars[k],A=w.a,B=w.b,yrs=(S.tick-w.start)/TPY;let end=!A.alive||!B.alive;
+  if(!end&&yrs>5){const lA=w.dA/(A.pop+w.dA+1),lB=w.dB/(B.pop+w.dB+1);if(lA>.3||lB>.3||rnd()<(yrs-5)*.006*(1-.7*S.mood.war))end=true;}
+  if(end){A.wars.delete(B.id);B.wars.delete(A.id);S.wars.splice(k,1);if(A.alive&&B.alive){setRel(A,B,-15);A.truce.set(B.id,S.tick+30*TPY);B.truce.set(A.id,S.tick+30*TPY);note(`Peace: the ${A.name} and the ${B.name} lay down arms after ${yrs|0} years, ${w.dA+w.dB} dead`,(A.cx+B.cx)/2,(A.cy+B.cy)/2,'peace');}}}
+}
+function schism(T){let far=null,fd=0;const c=T.capital;if(!c)return;for(const s of S.setts)if(s.alive&&s.tribe===T&&s!==c&&s.pop>=10){const d=Math.hypot(s.x-c.x,s.y-c.y);if(d>fd){fd=d;far=s;}}if(!far||fd<18)return;
+ const N=makeTribe({parent:T});N.fresh=true;N.avg.set(T.avg);N.capital=far;N.tech.set(T.tech);N.prog.set(T.prog);N.beh=Object.assign({},T.beh);N.beh.raid*=rr(.7,1.5);N.beh.trade*=rr(.7,1.5);N.beh.study*=rr(.7,1.4);derive(N);
+ for(const s of T.known)N.known.add(s);
+ for(const s of S.setts)if(s.alive&&s.tribe===T&&(s===far||Math.hypot(s.x-far.x,s.y-far.y)<fd*.35)){s.tribe=N;for(const a of s.res)if(!a.dead&&a.home===s)a.tribe=N;}
+ setRel(T,N,rr(-35,25));S.dirtyTerr=true;note(`Schism: ${far.name} breaks from the ${T.name} as the ${N.name}`,far.x,far.y,'tribe');}
+function census(){
+ const st=S.stats;for(const T of S.tribes){T.pop=0;T.sum.fill(0);T.settsN=0;T.wealth=0;T.has.fill(0);}
+ for(const s of S.setts){s.res.length=0;s.sick=0;}
+ st.avg.fill(0);const A=S.agents;
+ for(let i=0;i<A.length;i++){const a=A[i],T=a.tribe;T.pop++;const g=a.g,sm=T.sum;for(let k=0;k<NG;k++){sm[k]+=g[k];st.avg[k]+=g[k];}const h=a.home;if(h&&h.alive){if(h.tribe!==T&&a.st!==ST.MIGRATE){a.home=null;if(a.st!==ST.NOMAD){a.st=ST.NOMAD;a.hasT=false;}}else{h.res.push(a);if(a.sick)h.sick++;}}}
+ if(A.length)for(let k=0;k<NG;k++)st.avg[k]/=A.length;if(!st.base&&A.length)st.base=Float32Array.from(st.avg);
+ for(let i=0,n=S.setts.length;i<n;i++)if(S.setts[i].alive)updateSettlement(S.setts[i]);
+ if(S.setts.some(s=>!s.alive)){for(const s of S.setts)if(!s.alive){S.settMap.delete(s.id);for(const T of S.tribes)T.known.delete(s);}S.setts=S.setts.filter(s=>s.alive);}
+ let alive=0;for(const T of S.tribes)if(T.alive)alive++;
+ for(const T of S.tribes){if(!T.alive)continue;if(T.fresh){T.fresh=false;continue;}
+  if(T.pop===0){T.alive=false;alive--;note(`The ${T.name} vanish from history`,T.cx,T.cy,'tribe',S.tick-T.founded>30*TPY);continue;}
+  for(let k=0;k<NG;k++)T.avg[k]=T.sum[k]/T.pop;const b=T.beh,c=T.cul;
+  c.mil=clamp(T.avg[AGG]*Math.sqrt(b.raid),0,1);c.mer=clamp((T.avg[SOC]+T.avg[CUR])*.5*Math.sqrt(b.trade),0,1);c.sch=clamp(T.avg[INT]*Math.sqrt(b.study),0,1);c.nom=clamp(T.avg[WAN]*Math.sqrt(b.roam),0,1);
+  let cap=null;for(const s of S.setts)if(s.tribe===T&&(!cap||s.pop>cap.pop))cap=s;T.capital=cap;T.knownArr=Array.from(T.known).filter(s=>s.alive);derive(T);
+  if(T.rp>0){const gain=.05*Math.pow(T.rp,.65)*(T.tech[WRIT]?1.3:1)*(T.tech[MATH]?1.25:1)*(T.tech[PRINT]?1.5:1)*(1+.25*S.mood.boredom)*(1+Math.min(1,T.wealth/(T.pop+1)/6)*.3);T.rp=0;
+   if(T.target<0||T.tech[T.target])chooseTarget(T);if(T.target>=0){T.prog[T.target]+=gain;if(T.prog[T.target]>=TECHS[T.target].cost)discover(T,T.target);}}
+  if(T.settsN>=5&&alive<14&&rnd()<.0007*(1+6*S.mood.boredom)*(T.settsN/5)){schism(T);alive++;}}
+ diplomacy();
+ for(const [k,r] of S.routes){r.vol*=.94;if(r.vol<1||!r.a.alive||!r.b.alive)S.routes.delete(k);}
+ S.routeDraw=[...S.routes.values()].filter(r=>r.vol>=3).sort((a,b)=>b.vol-a.vol).slice(0,70);
+ const m=S.mood;m.boredom*=.957;m.migration*=.957;m.trade*=.957;m.war*=.957;
+ for(let k=S.diseases.length-1;k>=0;k--){const D=S.diseases[k];if(D.active<=0){S.diseases.splice(k,1);if(D.total>=15)note(`${D.name} burns out: ${D.deaths} dead of ${D.total} infected`,GW/2,GH/2,'plague',D.deaths>=10);}}
+}
+function territory(){S.dirtyTerr=false;const own=W.owner,os=W.ownerS,best=W.best;own.fill(-1);os.fill(-1);best.fill(0);
+ for(const s of S.setts){if(!s.alive)continue;const R=s.radius+3+s.level*2,Rc=Math.ceil(R),cx=s.x|0,cy=s.y|0,tid=s.tribe.id;
+  for(let dy=-Rc;dy<=Rc;dy++){const y=cy+dy;if(y<0||y>=GH)continue;for(let dx=-Rc;dx<=Rc;dx++){const x=cx+dx;if(x<0||x>=GW)continue;const d=Math.sqrt(dx*dx+dy*dy);if(d>R)continue;const i=y*GW+x;if(W.pass[i]===0)continue;const v=R-d+s.level+.01;if(v>best[i]){best[i]=v;own[i]=tid;os[i]=s.id;}}}}
+ S.friction.clear();for(const T of S.tribes){T.cx=0;T.cy=0;T.area=0;}const bd=W.border;bd.fill(0);
+ for(let y=0;y<GH-1;y++)for(let x=0;x<GW-1;x++){const i=y*GW+x,a=own[i];if(a>=0){const T=S.tribes[a];T.cx+=x;T.cy+=y;T.area++;}
+  const b=own[i+1],c=own[i+GW];if(a!==b){bd[i]=bd[i+1]=1;if(a>=0&&b>=0){const k=Math.min(a,b)*1000+Math.max(a,b);S.friction.set(k,(S.friction.get(k)||0)+1);}}
+  if(a!==c){bd[i]=bd[i+GW]=1;if(a>=0&&c>=0){const k=Math.min(a,c)*1000+Math.max(a,c);S.friction.set(k,(S.friction.get(k)||0)+1);}}}
+ for(const T of S.tribes)if(T.area){T.cx/=T.area;T.cy/=T.area;}else if(T.capital){T.cx=T.capital.x;T.cy=T.capital.y;}
+ ovDirty=true;}
+
+/* ================================================================== events */
+function recomputeMods(){W.fertMod.fill(1);W.tempMod.fill(0);for(const e of S.events)stamp(e,i=>{if(e.fert)W.fertMod[i]*=e.fert;if(e.dT)W.tempMod[i]+=e.dT;});ovDirty=true;}
+function stamp(e,fn){const R=Math.ceil(e.r),cx=e.x|0,cy=e.y|0;for(let dy=-R;dy<=R;dy++){const y=cy+dy;if(y<0||y>=GH)continue;for(let dx=-R;dx<=R;dx++){const x=cx+dx;if(x<0||x>=GW||dx*dx+dy*dy>e.r*e.r)continue;fn(y*GW+x);}}}
+function pickFocus(manual){let L=S.setts.filter(s=>s.alive&&s.pop>0);if(manual&&cam.z>fitZ()*1.4){const v=viewRect();const V=L.filter(s=>s.x>v.x0&&s.x<v.x1&&s.y>v.y0&&s.y<v.y1);if(V.length)L=V;}
+ if(!L.length)return null;let tot=0;for(const s of L)tot+=s.pop+5;let r=rnd()*tot;for(const s of L)if((r-=s.pop+5)<0)return s;return L[0];}
+function triggerEvent(type,manual){const s=pickFocus(manual);let x,y;if(s){x=s.x+rr(-4,4);y=s.y+rr(-4,4);}else{let i=0,g=0;do{i=ri(NC);}while(W.pass[i]!==2&&g++<500);x=i%GW;y=(i/GW)|0;}
+ const where=s?'near '+s.name:'in the wilds',m=S.mood;
+ switch(type){
+ case 'epidemic':{let c=s;if(!c)return;if(manual){for(const q of S.setts)if(q.alive&&Math.hypot(q.x-s.x,q.y-s.y)<30&&q.pop>c.pop)c=q;}outbreak(c,true);}break;
+ case 'drought':S.events.push({type,x,y,r:rr(18,30),t0:S.tick,dur:rr(6,12)*TPY,fert:.22});note(`Drought withers the land ${where}`,x,y,'climate');break;
+ case 'flood':{const e={type,x,y,r:rr(11,18),t0:S.tick,dur:5*TPY,fert:1.35};let dead=0;stamp(e,i=>{if(W.low[i]){W.food[i]=0;W.foodT[i]=S.tick;}});
+   for(const q of S.setts)if(q.alive&&Math.hypot(q.x-x,q.y-y)<e.r&&W.low[q.ci]){q.food*=.3;q.wealth*=.8;}
+   for(const a of S.agents){if(a.dead)continue;const dx=a.x-x,dy=a.y-y;if(dx*dx+dy*dy<e.r*e.r&&W.low[(a.y|0)*GW+(a.x|0)]){a.hp-=rr(.2,1);if(a.hp<=0){die(a,'climate');dead++;}}}
+   S.events.push(e);note(`Floods sweep the lowlands ${where}${dead?': '+dead+' drowned':''}`,x,y,'climate');}break;
+ case 'heat':S.events.push({type,x,y,r:rr(28,45),t0:S.tick,dur:rr(4,8)*TPY,fert:.6,dT:.22});note(`Extreme heat scorches the region ${where}`,x,y,'climate');break;
+ case 'cold':S.events.push({type,x,y,r:rr(28,45),t0:S.tick,dur:rr(4,8)*TPY,fert:.5,dT:-.24});note(`Extreme cold grips the region ${where}`,x,y,'climate');break;
+ case 'insects':S.events.push({type,x,y,r:8,t0:S.tick,dur:rr(3,5)*TPY,moving:true});note(`Insect swarms darken the sky ${where}`,x,y,'climate');break;
+ case 'boredom':m.boredom=1;note('Restless boredom spreads: people drift from work, wander, tinker and quarrel',x,y,'tribe');break;
+ case 'migration':m.migration=1;note('A great migration begins: families pack up in search of new land',x,y,'tribe');break;
+ case 'trade':m.trade=1;for(const A of S.tribes)if(A.alive)for(const [id,v] of A.rel)if(id>A.id&&!A.wars.has(id))setRel(A,S.tribes[id],v+5);note('Trade fever: caravans set out along every known road',x,y,'trade');break;
+ case 'war':m.war=1;for(const A of S.tribes)if(A.alive)for(const [id,v] of A.rel)if(id>A.id)setRel(A,S.tribes[id],v-18);note('War drums: old grudges resurface across the world',x,y,'war');break;}
+ recomputeMods();}
+function updateEvents(){let ch=false;for(let k=S.events.length-1;k>=0;k--){const e=S.events[k];
+  if(S.tick-e.t0>e.dur){if(e.fert)stamp(e,i=>{W.food[i]=foodAt(i);W.foodT[i]=S.tick;});S.events.splice(k,1);ch=true;continue;}
+  if(e.moving){let bx=0,by=0,bv=-1;for(let q=0;q<6;q++){const ang=rnd()*TAU,x=e.x+Math.cos(ang)*7,y=e.y+Math.sin(ang)*7;if(!inb(x,y))continue;const i=(y|0)*GW+(x|0);const f=W.pass[i]===2?foodAt(i)+rnd()*.3:-.5;if(f>bv){bv=f;bx=Math.cos(ang);by=Math.sin(ang);}}
+   e.x=clamp(e.x+bx*.7,8,GW-8);e.y=clamp(e.y+by*.7,8,GH-8);stamp(e,i=>{W.food[i]*=.3;W.foodT[i]=S.tick;});for(const s of S.setts)if(s.alive&&Math.hypot(s.x-e.x,s.y-e.y)<e.r)s.food*=.95;}}
+ if(ch)recomputeMods();}
+function yearly(){const st=S.stats;st.tradeYr=st.tradeYr*.6+st.tradeAcc*.4;st.tradeAcc=0;
+ if(S.tick>20*TPY){const r=rnd();if(r<.02)triggerEvent('drought');else if(r<.034)triggerEvent('flood');else if(r<.046)triggerEvent('heat');else if(r<.058)triggerEvent('cold');else if(r<.07)triggerEvent('insects');
+  else if(r<.077)triggerEvent('boredom');else if(r<.085)triggerEvent('migration');else if(r<.094)triggerEvent('trade');else if(r<.1)triggerEvent('war');}
+ for(let i=(S.tick/TPY|0)%8;i<NC;i+=8)if(W.farm[i]&&rnd()<.04)W.farm[i]=0;
+ if(S.tick%S.histEvery===0){const ids=[],pops=[];for(const T of S.tribes)if(T.alive&&T.pop>0){ids.push(T.id);pops.push(T.pop);}S.hist.push({t:S.tick,tot:S.agents.length,ids,pops});
+  if(S.hist.length>420){S.hist=S.hist.filter((h,i)=>i%2===1);S.histEvery*=2;}}}
+function landForeign(kind){const A=ARCH[kind]||ARCH.random;const v=viewRect();let spot=-1,bs=-1;
+ for(let k=0;k<400;k++){const zoomed=cam.z>fitZ()*1.4&&k<250;const x=zoomed?rr(Math.max(2,v.x0),Math.min(GW-2,v.x1)):rr(4,GW-4),y=zoomed?rr(Math.max(2,v.y0),Math.min(GH-2,v.y1)):rr(4,GH-4),i=(y|0)*GW+(x|0);
+  if(W.pass[i]!==2||W.biome[i]===8||W.biome[i]===9||nearSett(x,y,6))continue;const sc=W.site[i]+(W.coast[i]?.5:0)+rnd()*.2;if(sc>bs){bs=sc;spot=i;}}
+ if(spot<0)return;const x=spot%GW,y=(spot/GW)|0,T=makeTribe({foreign:true,label:A.label,beh:A.random?{raid:rr(.3,2.2),trade:rr(.3,2.5),study:rr(.3,2.5),breed:rr(.6,2),roam:rr(.5,2),speed:rr(.8,1.5),fight:rr(.7,1.5)}:A.beh});
+ const mean=new Float32Array(NG).fill(.5);if(A.random)for(let k=0;k<NG;k++)mean[k]=rnd()<.5?rr(.05,.25):rr(.75,.95);else for(const k in A.g)mean[k]=A.g[k];
+ if(A.random){const n=3+ri(7);for(let k=0;k<n;k++)giveTech(T,ri(14));}else for(const k of A.tech)giveTech(T,k);derive(T);
+ const s=foundSettlement(x,y,T);s.food=A.n*2.5;s.wealth=30;
+ for(let k=0;k<A.n;k++){const a=makeAgent(x+.5+rr(-1.5,1.5),y+.5+rr(-1.5,1.5),T,s,genome(mean,.06),(16+ri(22))*TPY);S.agents.push(a);}
+ note(`Strangers arrive: the ${T.name} (${A.label.toLowerCase()}) land at ${s.name}`,s.x,s.y,'tribe');flash(s.x,s.y,'#ffffff');
+ if(A.plague||rnd()<.4){let N=null,bd=45;for(const q of S.setts)if(q.alive&&q.tribe!==T&&q.pop>8){const d=Math.hypot(q.x-s.x,q.y-s.y);if(d<bd){bd=d;N=q;}}
+  if(N&&N.res.length){const D=outbreak(N,true,'Strangers’ '+pick(DIS_B));for(const a of S.agents)if(a.tribe===T)a.imm|=D.bit;}}
+ census();territory();return s;}
+
+/* ================================================================== tick */
+function simTick(){S.tick++;rebuildBuckets();const A=S.agents,n=A.length,tk=S.tick;
+ for(let i=0;i<n;i++){const a=A[i];if(a.dead)continue;a.age++;a.en-=META;if(a.hasT)move(a);if((a.id+tk)%THINK===0)think(a);}
+ if(S.nDead){let k=0;for(let i=0;i<A.length;i++)if(!A[i].dead)A[k++]=A[i];A.length=k;S.nDead=0;}
+ if(tk%CENSUS===0)census();
+ if(tk%10===0&&S.events.length)updateEvents();
+ if(tk%TPY===0)yearly();
+ if(tk%60===45||(S.dirtyTerr&&tk%10===5))territory();}
+
+/* ================================================================== rendering */
+const UI={view:'terrain',ov:{borders:true,routes:true,resources:true,labels:true,agents:true,events:true},paused:false,speed:3,eff:3,maxPop:3000,tab:'world',sel:null,selTribe:-1,hover:null};
+const cam={x:GW/2,y:GH/2,z:4};let P=null,cw=800,ch=500,frame=0,ovDirty=true;
+const baseC=document.createElement('canvas');baseC.width=GW*SC;baseC.height=GH*SC;
+const ovC=document.createElement('canvas');ovC.width=GW;ovC.height=GH;const ovCtx=ovC.getContext('2d');let ovD=ovCtx.createImageData(GW,GH);
+const fitZ=()=>Math.min(cw/GW,ch/GH);
+function viewRect(){return{x0:cam.x-cw/2/cam.z,x1:cam.x+cw/2/cam.z,y0:cam.y-ch/2/cam.z,y1:cam.y+ch/2/cam.z};}
+function clampCam(){cam.z=clamp(cam.z,fitZ()*.95,40);cam.x=clamp(cam.x,0,GW);cam.y=clamp(cam.y,0,GH);}
+function focusOn(x,y,z){cam.x=x;cam.y=y;if(z)cam.z=Math.max(cam.z,z);clampCam();}
+function bil(arr,wx,wy){let x=wx-.5,y=wy-.5;if(x<0)x=0;if(y<0)y=0;if(x>GW-1.001)x=GW-1.001;if(y>GH-1.001)y=GH-1.001;const x0=x|0,y0=y|0,fx=x-x0,fy=y-y0,i=y0*GW+x0;return(arr[i]*(1-fx)+arr[i+1]*fx)*(1-fy)+(arr[i+GW]*(1-fx)+arr[i+GW+1]*fx)*fy;}
+const LANDC=[[[228,236,240],[228,236,240],[228,236,240]],[[158,160,138],[140,150,128],[124,142,124]],[[150,152,112],[98,128,92],[62,100,80]],[[184,174,116],[124,162,86],[60,120,66]],[[218,192,134],[176,168,92],[40,112,62]]];
+const LT=[.08,.2,.36,.56,.82],LM=[.15,.42,.7];
+function renderBase(){const w=GW*SC,h=GH*SC,ctx=baseC.getContext('2d'),img=ctx.createImageData(w,h),d=img.data,e=W.elev,hH=W.hHill,hM=W.hMount;
+ for(let py=0;py<h;py++)for(let px=0;px<w;px++){const wx=(px+.5)/SC,wy=(py+.5)/SC,el=bil(e,wx,wy);let r,g,b;
+  if(el<0){const k=clamp(-el/.25,0,1),k2=clamp((-el-.25)/.75,0,1);r=58+(30-58)*k+(17-30)*k2;g=128+(76-128)*k+(38-76)*k2;b=150+(112-150)*k+(66-112)*k2;const n=(h2(px,py,7)-.5)*5;r+=n;g+=n;b+=n;}
+  else{const t=bil(W.temp,wx,wy),m=bil(W.moist,wx,wy);let ti=0;while(ti<3&&t>LT[ti+1])ti++;const tf=clamp((t-LT[ti])/(LT[ti+1]-LT[ti]),0,1);let mi=m>LM[1]?1:0;const mf=clamp((m-LM[mi])/(LM[mi+1]-LM[mi]),0,1);
+   const A=LANDC[ti],B=LANDC[ti+1];const mix=k=>{const a=A[mi][k]+(A[mi+1][k]-A[mi][k])*mf,bb=B[mi][k]+(B[mi+1][k]-B[mi][k])*mf;return a+(bb-a)*tf;};r=mix(0);g=mix(1);b=mix(2);
+   if(el>hH*.6){const k=smooth(hH*.6,hM,el)*.6;r+=(132-r)*k;g+=(118-g)*k;b+=(92-b)*k;}
+   if(el>hM){const k=smooth(hM,hM+.1,el);r+=(120-r)*k*.8;g+=(114-g)*k*.8;b+=(112-b)*k*.8;const sn=smooth(hM+.1,hM+.3,el)*(t<.4?1:.6);r+=(242-r)*sn;g+=(244-g)*sn;b+=(248-b)*sn;}
+   if(el<.014){const k=(1-el/.014)*.6;r+=(214-r)*k;g+=(200-g)*k;b+=(150-b)*k;}
+   const sh=1+clamp((bil(e,wx-.7,wy-.7)-bil(e,wx+.7,wy+.7))*5.5,-.28,.3),n=(h2(px,py,3)-.5)*9;r=r*sh+n;g=g*sh+n;b=b*sh+n;}
+  const j=(py*w+px)*4;d[j]=r;d[j+1]=g;d[j+2]=b;d[j+3]=255;}
+ ctx.putImageData(img,0,0);ctx.lineCap='round';ctx.lineJoin='round';
+ for(const path of W.rivers){ctx.beginPath();let first=true;for(let k=0;k<path.length;k++){const i=path[k],x=(i%GW+.5)*SC,y=(((i/GW)|0)+.5)*SC;if(first){ctx.moveTo(x,y);first=false;}else{const pi=path[k-1],px=(pi%GW+.5)*SC,py=(((pi/GW)|0)+.5)*SC;ctx.quadraticCurveTo(px,py,(px+x)/2,(py+y)/2);}}
+  ctx.strokeStyle='rgba(52,116,150,.95)';ctx.lineWidth=Math.min(2.4,1+path.length/90);ctx.stroke();}}
+function ramp(stops,v){v=clamp(v,0,1)*(stops.length-1);const i=Math.min(stops.length-2,v|0),f=v-i,a=stops[i],b=stops[i+1];return[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f];}
+const R_TEMP=[[38,84,180],[110,170,225],[226,226,214],[240,160,90],[196,48,40]],R_RAIN=[[214,226,240],[120,170,225],[40,100,190],[14,52,120]],R_FERT=[[120,96,70],[176,170,110],[96,170,84],[22,110,52]],R_SITE=[[14,26,44],[90,78,50],[214,168,76],[255,236,170]],R_POP=[[60,30,90],[190,60,150],[255,150,110],[255,240,190]],R_SICK=[[70,40,110],[185,144,230],[250,225,255]];
+const dens=new Float32Array(BW*BH);
+function renderOverlay(){ovDirty=false;const d=ovD.data,v=UI.view,own=W.owner,bd=W.border,tr=S.tribes,showB=UI.ov.borders;
+ if(v==='population'||v==='health'){dens.fill(0);for(const a of S.agents){if(v==='health'&&!a.sick)continue;dens[((a.y/BUCK)|0)*BW+((a.x/BUCK)|0)]++;}}
+ for(let i=0,j=0;i<NC;i++,j+=4){let r=0,g=0,b=0,al=0;const land=W.pass[i]===2;
+  if(v==='terrain'){if(W.farm[i]){r=222;g=196;b=96;al=W.farm[i]>1?105:75;}if(showB&&own[i]>=0){const c=tr[own[i]].col;if(bd[i]){r=c[0];g=c[1];b=c[2];al=150;}else if(!al){r=c[0];g=c[1];b=c[2];al=30;}}}
+  else if(v==='political'){if(own[i]>=0){const c=tr[own[i]].col;r=c[0];g=c[1];b=c[2];al=bd[i]?235:land?140:70;}else if(land){r=14;g=24;b=40;al=95;}}
+  else if(v==='climate'){const c=ramp(R_TEMP,W.temp[i]+W.tempMod[i]);r=c[0];g=c[1];b=c[2];al=land?220:70;}
+  else if(v==='rain'){if(land){const c=ramp(R_RAIN,W.moist[i]);r=c[0];g=c[1];b=c[2];al=220;}}
+  else if(v==='fertility'){if(land){const c=ramp(R_FERT,foodAt(i)/3.2);r=c[0];g=c[1];b=c[2];al=225;}}
+  else if(v==='resources'){if(land){const c=ramp(R_SITE,W.site[i]);r=c[0];g=c[1];b=c[2];al=205;}}
+  else{const q=dens[((i/GW/BUCK)|0)*BW+((i%GW/BUCK)|0)];if(q>0){const c=ramp(v==='health'?R_SICK:R_POP,Math.log(1+q)/(v==='health'?3.2:4.6));r=c[0];g=c[1];b=c[2];al=215;}else if(land){r=10;g=18;b=32;al=120;}}
+  d[j]=r;d[j+1]=g;d[j+2]=b;d[j+3]=al;}
+ ovCtx.putImageData(ovD,0,0);}
+function labelText(ctx,txt,x,y,fill,stroke){ctx.strokeStyle=stroke||'rgba(8,16,28,.9)';ctx.lineWidth=3;ctx.strokeText(txt,x,y);ctx.fillStyle=fill;ctx.fillText(txt,x,y);}
+function drawSett(ctx,s,sx,sy,z){const k=clamp(z/5,.8,1.9),r=(2.6+s.level*1.6)*k;ctx.fillStyle=s.tribe.css;ctx.strokeStyle='#08121f';ctx.lineWidth=1.5;ctx.beginPath();
+ if(s.level===0)ctx.arc(sx,sy,r,0,TAU);else if(s.level===1)ctx.rect(sx-r,sy-r,2*r,2*r);
+ else if(s.level===2){ctx.moveTo(sx-r,sy+r);ctx.lineTo(sx-r,sy-r*.25);ctx.lineTo(sx,sy-r*1.25);ctx.lineTo(sx+r,sy-r*.25);ctx.lineTo(sx+r,sy+r);ctx.closePath();}
+ else if(s.level===3){for(let q=0;q<6;q++){const a=q*TAU/6-Math.PI/2;ctx.lineTo(sx+Math.cos(a)*r*1.1,sy+Math.sin(a)*r*1.1);}ctx.closePath();}
+ else{for(let q=0;q<10;q++){const a=q*TAU/10-Math.PI/2,rr2=q%2?r*.62:r*1.3;ctx.lineTo(sx+Math.cos(a)*rr2,sy+Math.sin(a)*rr2);}ctx.closePath();}
+ ctx.fill();ctx.stroke();
+ if(s===s.tribe.capital){ctx.fillStyle='#08121f';ctx.beginPath();ctx.arc(sx,sy,Math.max(1.2,r*.3),0,TAU);ctx.fill();}
+ if(s.walls){ctx.strokeStyle='rgba(236,228,207,.85)';ctx.lineWidth=1;ctx.setLineDash([3,2]);ctx.beginPath();ctx.arc(sx,sy,r+3.5,0,TAU);ctx.stroke();ctx.setLineDash([]);}
+ if(S.tick-s.threat<120||s.siege>2){ctx.strokeStyle='rgba(229,96,74,'+(.5+.4*Math.sin(frame*.25))+')';ctx.lineWidth=2;ctx.beginPath();ctx.arc(sx,sy,r+6+2*Math.sin(frame*.25),0,TAU);ctx.stroke();}
+ if(s.sick>2){ctx.strokeStyle='rgba(185,144,230,.9)';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(sx,sy,r+5,0,TAU);ctx.stroke();}
+ return r;}
+function render(p){const ctx=p.drawingContext,z=cam.z;frame++;
+ ctx.save();ctx.fillStyle='#112642';ctx.fillRect(0,0,cw,ch);const ox=cw/2-cam.x*z,oy=ch/2-cam.y*z;
+ ctx.imageSmoothingEnabled=true;ctx.drawImage(baseC,ox,oy,GW*z,GH*z);
+ if(ovDirty||frame%30===0)renderOverlay();ctx.drawImage(ovC,ox,oy,GW*z,GH*z);
+ const v=viewRect(),X=x=>ox+x*z,Y=y=>oy+y*z,vis=(x,y,m)=>x>v.x0-m&&x<v.x1+m&&y>v.y0-m&&y<v.y1+m;
+ // climate event zones
+ if(UI.ov.events)for(const e of S.events){if(!vis(e.x,e.y,e.r))continue;const c=EV_COL[e.type];ctx.beginPath();ctx.arc(X(e.x),Y(e.y),e.r*z,0,TAU);ctx.globalAlpha=.13;ctx.fillStyle=c;ctx.fill();ctx.globalAlpha=.9;ctx.strokeStyle=c;ctx.lineWidth=1.5;ctx.setLineDash([6,5]);ctx.lineDashOffset=-frame*.3;ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=1;
+  if(e.moving){ctx.fillStyle=c;for(let k=0;k<26;k++){const a=h2(k,e.t0,1)*TAU+frame*.02*(k%2?1:-1),rd=Math.sqrt(h2(k,e.t0,2))*e.r*z;ctx.fillRect(X(e.x)+Math.cos(a)*rd,Y(e.y)+Math.sin(a)*rd,2,2);}}
+  ctx.font='600 12px "Barlow Semi Condensed",sans-serif';ctx.textAlign='center';labelText(ctx,EV_NAME[e.type].toUpperCase(),X(e.x),Y(e.y-e.r)+14,c);}
+ // resources
+ if(UI.ov.resources||UI.view==='resources'){const big=z>=5.5;for(const r of W.resList){if(!vis(r.x,r.y,1))continue;const sx=X(r.x),sy=Y(r.y);ctx.fillStyle=RES_T[r.t].c;
+   if(big){const q=Math.min(5,z*.34);ctx.beginPath();ctx.arc(sx,sy,q,0,TAU);ctx.fill();ctx.strokeStyle='rgba(8,16,28,.85)';ctx.lineWidth=1;ctx.stroke();}else ctx.fillRect(sx-1,sy-1,2.2,2.2);}
+  if(z>=13){ctx.font='500 10px "Barlow Semi Condensed",sans-serif';ctx.textAlign='center';for(const r of W.resList){if(!vis(r.x,r.y,1))continue;const i=r.i,t=r.t;if(W.res[i-1]===t||W.res[i-GW]===t||W.res[i-GW-1]===t||W.res[i-GW+1]===t)continue;labelText(ctx,RES_T[t].n,X(r.x),Y(r.y)+z*.34+10,'#ece4cf');}}}
+ // trade routes
+ if(UI.ov.routes){ctx.lineCap='round';for(const r of S.routeDraw){const a=r.a,b=r.b;if(!a.alive||!b.alive)continue;if(!vis(a.x,a.y,2)&&!vis(b.x,b.y,2))continue;const x1=X(a.x),y1=Y(a.y),x2=X(b.x),y2=Y(b.y),mx=(x1+x2)/2-(y2-y1)*.12,my=(y1+y2)/2+(x2-x1)*.12;
+   ctx.beginPath();ctx.moveTo(x1,y1);ctx.quadraticCurveTo(mx,my,x2,y2);ctx.strokeStyle='rgba(255,214,120,'+Math.min(.9,.25+r.vol/50)+')';ctx.lineWidth=.8+Math.min(3,Math.log(1+r.vol)*.5);ctx.setLineDash([5,5]);ctx.lineDashOffset=-frame*.25;ctx.stroke();}ctx.setLineDash([]);
+  for(const w of S.wars){const a=w.a.capital,b=w.b.capital;if(!a||!b)continue;const x1=X(a.x),y1=Y(a.y),x2=X(b.x),y2=Y(b.y);ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.strokeStyle='rgba(229,96,74,.55)';ctx.lineWidth=1.5;ctx.setLineDash([2,6]);ctx.stroke();ctx.setLineDash([]);
+   const mx=(x1+x2)/2,my=(y1+y2)/2;ctx.strokeStyle='#e5604a';ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(mx-5,my-5);ctx.lineTo(mx+5,my+5);ctx.moveTo(mx+5,my-5);ctx.lineTo(mx-5,my+5);ctx.stroke();}}
+ // agents
+ if(UI.ov.agents){const A=S.agents,sz=z<3?1.7:z<6?2.3:Math.min(6.5,z*.42),hs=sz/2,x0=v.x0-1,x1=v.x1+1,y0=v.y0-1,y1=v.y1+1,health=UI.view==='health';let last=null;
+  if(z>=4){ctx.fillStyle='rgba(6,12,22,.7)';for(let i=0;i<A.length;i++){const a=A[i];if(a.x<x0||a.x>x1||a.y<y0||a.y>y1)continue;ctx.fillRect(ox+a.x*z-hs-.8,oy+a.y*z-hs-.8,sz+1.6,sz+1.6);}}
+  for(let i=0;i<A.length;i++){const a=A[i];if(a.x<x0||a.x>x1||a.y<y0||a.y>y1)continue;const c=health?(a.sick?'#d9b3ff':'#3d5878'):a.tribe.css;if(c!==last){ctx.fillStyle=c;last=c;}ctx.fillRect(ox+a.x*z-hs,oy+a.y*z-hs,sz,sz);}
+  if(z>=7){ctx.lineWidth=1.5;for(let i=0;i<A.length;i++){const a=A[i];if(a.x<x0||a.x>x1||a.y<y0||a.y>y1)continue;const c=a.sick?'#b990e6':a.st===ST.RAID?'#e5604a':a.st===ST.TRADE?'#ffd678':null;if(!c)continue;ctx.strokeStyle=c;ctx.strokeRect(ox+a.x*z-hs-2,oy+a.y*z-hs-2,sz+4,sz+4);}}}
+ // battle flashes
+ for(let k=S.flashes.length-1;k>=0;k--){const f=S.flashes[k];f.t++;if(f.t>40){S.flashes.splice(k,1);continue;}ctx.strokeStyle=f.c;ctx.globalAlpha=1-f.t/40;ctx.lineWidth=2;ctx.beginPath();ctx.arc(X(f.x),Y(f.y),3+f.t*.5,0,TAU);ctx.stroke();}ctx.globalAlpha=1;
+ // settlements + labels
+ const lab=UI.ov.labels;ctx.textAlign='center';
+ for(const s of S.setts){if(!s.alive||!vis(s.x,s.y,3))continue;const sx=X(s.x),sy=Y(s.y),r=drawSett(ctx,s,sx,sy,z);
+  if(lab&&(s.level>=3||(s.level===2&&z>3.4)||(s.level===1&&z>5.5)||z>8.5)){ctx.font=(s.level>=3?'italic 15px':'italic 13px')+' "IM Fell English",Georgia,serif';labelText(ctx,s.name,sx,sy-r-5,'#f4ecd6');
+   if(z>6.5){ctx.font='600 11px "Barlow Semi Condensed",sans-serif';labelText(ctx,s.pop+' · '+LEVELS[s.level],sx,sy+r+12,'#c6d2de');}}}
+ if(lab&&(UI.view==='political'||z<fitZ()*2.2)){for(const T of S.tribes){if(!T.alive||T.area<30)continue;const fs=clamp(Math.sqrt(T.area)*z*.11,12,34);ctx.font=`${fs}px "IM Fell English SC","IM Fell English",Georgia,serif`;ctx.globalAlpha=UI.view==='political'?.95:.7;
+   const t=T.name.toUpperCase().split('').join(' ');labelText(ctx,t,X(T.cx),Y(T.cy)+(T.capital&&Math.abs(T.capital.y-T.cy)<3?fs*1.2:0),'#fff8e6','rgba(8,16,28,.75)');}ctx.globalAlpha=1;}
+ // selection
+ const sel=UI.sel;if(sel){let x,y,r=10;if(sel.kind==='agent'){x=sel.ref.x;y=sel.ref.y;if(sel.ref.hasT&&!sel.ref.dead){ctx.strokeStyle='rgba(236,228,207,.5)';ctx.setLineDash([3,4]);ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(X(x),Y(y));ctx.lineTo(X(sel.ref.tx),Y(sel.ref.ty));ctx.stroke();ctx.setLineDash([]);}}
+  else if(sel.kind==='sett'){x=sel.ref.x;y=sel.ref.y;r=sel.ref.radius*z;}else{x=sel.x+.5;y=sel.y+.5;r=Math.max(6,z*.7);}
+  ctx.strokeStyle='#ece4cf';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(X(x),Y(y),r,0,TAU);ctx.stroke();if(sel.kind==='agent'){ctx.beginPath();ctx.arc(X(x),Y(y),r+4+2*Math.sin(frame*.15),0,TAU);ctx.globalAlpha=.5;ctx.stroke();ctx.globalAlpha=1;}}
+ ctx.restore();}
+
+/* ================================================================== interface */
+const $=id=>document.getElementById(id);
+const fmt=n=>n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e4?(n/1e3).toFixed(1)+'k':Math.round(n).toLocaleString('en-US');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function pushToasts(){const box=$('toasts');while(S.toasts.length){const n=S.toasts.shift();if(S.toasts.length>5)continue;const b=document.createElement('button');b.type='button';b.className='toast '+n.kind;b.innerHTML=`<small>Year ${yearOf(n.t)}</small>${esc(n.msg)}`;
+  b.onclick=()=>{focusOn(n.x,n.y,fitZ()*2.6);b.remove();};box.appendChild(b);while(box.children.length>4)box.firstChild.remove();setTimeout(()=>{b.classList.add('out');setTimeout(()=>b.remove(),650);},7000);}}
+function setLegend(){const L=$('legend'),v=UI.view;const g=(st,a,b,t)=>`<div>${t}</div><div class="ramp" style="background:linear-gradient(90deg,${st.map(c=>`rgb(${c})`).join(',')})"></div><div class="ends"><span>${a}</span><span>${b}</span></div>`;
+ L.innerHTML=v==='climate'?g(R_TEMP,'Polar','Scorching','Temperature, with current heat and cold events'):v==='rain'?g(R_RAIN,'Arid','Drenched','Rainfall and moisture'):v==='fertility'?g(R_FERT,'Bare','Abundant','Food on the land right now')
+ :v==='resources'?g(R_SITE,'Poor','Prized','Value of land for settling')+'<div class="keys" style="margin-top:4px">'+RES_T.slice(1).map(r=>`<span><span class="dot" style="background:${r.c}"></span>${r.n}</span>`).join('')+'</div>'
+ :v==='population'?g(R_POP,'Few','Crowded','People per district'):v==='health'?g(R_SICK,'Few sick','Many sick','Infected people per district')
+ :v==='political'?'<div>Territory by tribe. Bright lines are borders.</div>':'<div class="keys"><span><span class="dot" style="background:#dec460"></span>Farmland</span><span><span class="dot" style="background:#ffd678"></span>Trade route</span><span><span class="dot" style="background:#e5604a"></span>War</span><span><span class="dot" style="background:#b990e6"></span>Plague</span></div>';}
+function relTags(T){let h='';for(const id of T.wars){const o=S.tribes[id];if(o.alive)h+=`<span class="tag war">at war with ${esc(o.name)}</span>`;}for(const id of T.allies){const o=S.tribes[id];if(o.alive)h+=`<span class="tag ally">allied with ${esc(o.name)}</span>`;}
+ for(const id of T.rivals){const o=S.tribes[id];if(o.alive&&!T.wars.has(id))h+=`<span class="tag rival">rival of ${esc(o.name)}</span>`;}return h;}
+function barRow(name,v,base){const d=base==null?0:v-base;return `<div class="row"><span>${name}</span><span class="bar"><i style="width:${(v*100).toFixed(1)}%"></i>${base==null?'':`<s style="left:${(base*100).toFixed(1)}%"></s>`}</span><span class="n">${(v*100).toFixed(0)} <span class="${d>.004?'up':d<-.004?'dn':'muted'}">${base==null?'':(d>=0?'+':'')+(d*100).toFixed(0)}</span></span></div>`;}
+let chartHover=-1,chartGeom=null;
+function drawChart(){const c=$('chart');if(!c)return;const dpr=Math.min(2,window.devicePixelRatio||1),w=c.clientWidth,h=c.clientHeight;if(c.width!==w*dpr){c.width=w*dpr;c.height=h*dpr;}const x=c.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,w,h);
+ const H=S.hist;if(H.length<2){x.fillStyle='#9db0c4';x.font='500 12px "Barlow Semi Condensed",sans-serif';x.fillText('History builds as the years pass.',8,20);return;}
+ const top=S.tribes.filter(t=>t.alive).sort((a,b)=>b.pop-a.pop).slice(0,6).sort((a,b)=>a.id-b.id),ids=top.map(t=>t.id);let mx=0;for(const s of H)if(s.tot>mx)mx=s.tot;const step=Math.pow(10,Math.floor(Math.log10(mx||1)));const ymax=Math.ceil(mx/step*2)/2*step||1;
+ const L=34,R=6,Tp=6,B=16,pw=w-L-R,ph=h-Tp-B,n=H.length,px=i=>L+i/(n-1)*pw,py=v=>Tp+ph-v/ymax*ph;
+ x.font='500 11px "Barlow Semi Condensed",sans-serif';x.textBaseline='middle';x.strokeStyle='rgba(157,176,196,.18)';x.fillStyle='#9db0c4';x.lineWidth=1;x.textAlign='right';
+ for(let k=0;k<=2;k++){const v=ymax*k/2,y=py(v);x.beginPath();x.moveTo(L,y);x.lineTo(w-R,y);x.stroke();x.fillText(fmt(v),L-5,y);}
+ x.textBaseline='alphabetic';x.textAlign='left';x.fillText('Year '+yearOf(H[0].t),L,h-3);x.textAlign='right';x.fillText('Year '+yearOf(H[n-1].t),w-R,h-3);
+ const stack=new Float32Array(n),series=[];for(let s=0;s<=ids.length;s++){const vals=new Float32Array(n);for(let i=0;i<n;i++){const hh=H[i];if(s<ids.length){const q=hh.ids.indexOf(ids[s]);vals[i]=q>=0?hh.pops[q]:0;}else{let o=hh.tot;for(const id of ids){const q=hh.ids.indexOf(id);if(q>=0)o-=hh.pops[q];}vals[i]=Math.max(0,o);}}series.push(vals);}
+ for(let s=0;s<series.length;s++){const vals=series[s];x.beginPath();for(let i=0;i<n;i++)x.lineTo(px(i),py(stack[i]+vals[i]));for(let i=n-1;i>=0;i--)x.lineTo(px(i),py(stack[i]));x.closePath();x.fillStyle=s<ids.length?top[s].css:'#5b7088';x.globalAlpha=.82;x.fill();x.globalAlpha=1;
+  x.beginPath();for(let i=0;i<n;i++){stack[i]+=vals[i];x.lineTo(px(i),py(stack[i]));}x.strokeStyle='#132a45';x.lineWidth=1.5;x.stroke();}
+ x.fillStyle='#ece4cf';x.beginPath();x.arc(px(n-1),py(stack[n-1]),3,0,TAU);x.fill();
+ chartGeom={L,pw,n,top,series};
+ if(chartHover>=0&&chartHover<n){const i=chartHover;x.strokeStyle='rgba(236,228,207,.7)';x.lineWidth=1;x.beginPath();x.moveTo(px(i),Tp);x.lineTo(px(i),Tp+ph);x.stroke();
+  const tip=$('chartTip');let hh=`<b>Year ${yearOf(H[i].t)}</b> · ${fmt(H[i].tot)} people`;for(let s=series.length-1;s>=0;s--)if(series[s][i]>0)hh+=`<br><span class="sw" style="background:${s<top.length?top[s].css:'#5b7088'}"></span>${s<top.length?esc(top[s].name):'Others'} ${fmt(series[s][i])}`;tip.innerHTML=hh;tip.style.display='block';tip.style.left=(px(i)>w/2?px(i)-tip.offsetWidth-8:px(i)+8)+'px';}
+ $('chartLegend').innerHTML=top.map(t=>`<span><span class="sw" style="background:${t.css}"></span>${esc(t.name)}</span>`).join('')+'<span><span class="sw" style="background:#5b7088"></span>Others</span>';}
+function paneWorld(){const st=S.stats,L=S.tribes.filter(t=>t.alive);let wealth=0,food=0;const goods=new Float32Array(NR);for(const s of S.setts){wealth+=s.wealth;food+=s.food;for(let k=3;k<NR;k++)goods[k]+=s.goods[k];}
+ let sick=0;for(const D of S.diseases)sick+=D.active;let bestT=0,known=0;for(const T of L)if(T.techN>bestT)bestT=T.techN;for(let k=0;k<NT;k++)if(S.techFirst[k]>=0)known++;
+ const cities=S.setts.filter(s=>s.level>=3).length,d=st.deaths,dt=d.age+d.famine+d.plague+d.war+d.climate||1;
+ let h=`<div class="tiles"><div class="tile"><span>People</span><b>${fmt(S.agents.length)}</b></div><div class="tile"><span>Settlements</span><b>${S.setts.length}</b></div><div class="tile"><span>Cities</span><b>${cities}</b></div><div class="tile"><span>Tribes</span><b>${L.length}</b></div>
+ <div class="tile"><span>Wealth</span><b>${fmt(wealth)}</b></div><div class="tile"><span>Trade / yr</span><b>${fmt(st.tradeYr)}</b></div><div class="tile ${S.wars.length?'hot':''}"><span>Wars</span><b>${S.wars.length}</b></div><div class="tile ${sick?'sick':''}"><span>Infected</span><b>${fmt(sick)}</b></div></div>
+ <h3>Population by tribe</h3><div id="chartWrap"><canvas id="chart"></canvas><div id="chartTip"></div></div><div class="legendrow" id="chartLegend"></div>
+ <h3>Evolving traits <small>world average · mark = founding generation</small></h3>`;
+ for(let k=0;k<NG;k++)h+=barRow(TRAITS[k],st.avg[k],st.base?st.base[k]:null);
+ h+=`<h3>Wars and alliances <small>${st.warsTotal} wars so far</small></h3><div class="list">`;
+ if(!S.wars.length)h+='<div class="muted">The world is at peace.</div>';
+ for(const w of S.wars)h+=`<button type="button" class="item" data-focus="${((w.a.cx+w.b.cx)/2).toFixed(1)},${((w.a.cy+w.b.cy)/2).toFixed(1)}"><div class="hd"><span><span class="sw" style="background:${w.a.css}"></span>${esc(w.a.name)} against <span class="sw" style="background:${w.b.css}"></span>${esc(w.b.name)}</span><span>${yearOf(S.tick-w.start)} yrs</span></div><div class="sub">${w.dA} and ${w.dB} dead</div></button>`;
+ const al=[];for(const T of L)for(const id of T.allies)if(id>T.id&&S.tribes[id].alive)al.push(`${esc(T.name)} and ${esc(S.tribes[id].name)}`);if(al.length)h+=`<div class="muted">Alliances: ${al.join('; ')}</div>`;
+ h+=`</div><h3>Trade <small>${S.routes.size} active routes</small></h3><div class="list">`;
+ const rt=[...S.routes.values()].sort((a,b)=>b.vol-a.vol).slice(0,4);if(!rt.length)h+='<div class="muted">No caravans on the road yet.</div>';
+ for(const r of rt)h+=`<button type="button" class="item" data-focus="${((r.a.x+r.b.x)/2).toFixed(1)},${((r.a.y+r.b.y)/2).toFixed(1)}"><div class="hd"><span>${esc(r.a.name)} to ${esc(r.b.name)}</span><span>${fmt(r.vol)}</span></div><div class="sub">${r.n} journeys${r.a.tribe!==r.b.tribe?' · between '+esc(r.a.tribe.name)+' and '+esc(r.b.tribe.name):' · within the '+esc(r.a.tribe.name)}</div></button>`;
+ h+=`</div><h3>Economy</h3><dl class="kv"><dt>Food in granaries</dt><dd>${fmt(food)}</dd><dt>Stockpiles</dt><dd>${[3,4,5,6,7,8,9,10,11].filter(k=>goods[k]>=1).sort((a,b)=>goods[b]-goods[a]).slice(0,5).map(k=>RES_T[k].n+' '+fmt(goods[k])).join(' · ')||'none yet'}</dd>
+ <dt>Technologies known</dt><dd>${known} of ${NT} (best tribe ${bestT})</dd><dt>Births</dt><dd>${fmt(st.births)}</dd></dl>
+ <h3>Causes of death</h3>`;
+ for(const [k,n] of [['Old age',d.age],['Famine',d.famine],['Plague',d.plague],['War',d.war],['Climate',d.climate]])h+=`<div class="row"><span>${k}</span><span class="bar"><i style="width:${(n/dt*100).toFixed(1)}%;background:var(--muted)"></i></span><span class="n">${fmt(n)}</span></div>`;
+ if(S.diseases.length){h+='<h3>Active plagues</h3><div class="list">';for(const D of S.diseases)h+=`<div class="item" style="cursor:default"><div class="hd"><span>${esc(D.name)}</span><span>${D.active} sick</span></div><div class="sub">from ${esc(D.origin)}, year ${yearOf(D.start)} · ${D.deaths} dead · ${D.recovered} recovered</div></div>`;h+='</div>';}
+ return h;}
+function paneTribes(){const L=S.tribes.filter(t=>t.alive).sort((a,b)=>b.pop-a.pop);let h='<div class="list">';
+ for(const T of L){const c=T.capital;h+=`<button type="button" class="item ${UI.selTribe===T.id?'sel':''}" data-tribe="${T.id}"><div class="hd"><span><span class="sw" style="background:${T.css}"></span>${esc(T.name)}</span><span>${fmt(T.pop)}</span></div>
+ <div class="sub">${cultureOf(T)}${T.foreign?' · '+esc(T.label):''} · ${T.settsN} settlement${T.settsN===1?'':'s'}${c?' · capital '+esc(c.name):''}<br>Wealth ${fmt(T.wealth)} · ${T.techN} of ${NT} technologies${T.target>=0?' · studying '+TECHS[T.target].n:''}</div><div>${relTags(T)}</div></button>`;}
+ const gone=S.tribes.filter(t=>!t.alive);if(gone.length)h+=`<div class="muted" style="margin-top:8px">Lost to history: ${gone.map(t=>esc(t.name)).join(', ')}</div>`;return h+'</div>';}
+function selTribeObj(){let T=S.tribes[UI.selTribe];if(!T||!T.alive){T=S.tribes.filter(t=>t.alive).sort((a,b)=>b.techN-a.techN||b.pop-a.pop)[0];}return T;}
+function paneTech(){const T=selTribeObj();if(!T)return '<div class="muted">No tribes remain.</div>';const L=S.tribes.filter(t=>t.alive);
+ let h=`<h3><span class="sw" style="background:${T.css}"></span>${esc(T.name)} <small>${T.techN} of ${NT} · pick another tribe in the Tribes tab</small></h3><div class="list">`;
+ for(let k=0;k<NT;k++){const c=TECHS[k],kn=T.tech[k],now=T.target===k,who=L.filter(t=>t.tech[k]);const first=S.techFirst[k]>=0?S.tribes[S.techFirst[k]]:null;
+  h+=`<div class="tech ${kn?'known':now?'now':''}"><b>${c.n}</b><span class="muted">${kn?'known':now?'researching':c.req.every(q=>T.tech[q])?'available':'needs '+c.req.filter(q=>!T.tech[q]).map(q=>TECHS[q].n).join(', ')}</span>
+  <div class="d">${c.d}${first?' First: '+esc(first.name)+'.':''} ${who.map(t=>`<span class="sw" title="${esc(t.name)}" style="background:${t.css};margin:0 1px"></span>`).join('')}</div>${kn?'':`<div class="bar"><i style="width:${Math.min(100,T.prog[k]/c.cost*100).toFixed(1)}%;background:var(--verd)"></i></div>`}</div>`;}
+ return h+'</div>';}
+function agentName(a){if(!a.name){const s=_seed;srand(a.id*7919+13);a.name=word(a.origin.lang,1+ri(2));srand(s);_seed=s;}return a.name;}
+function paneInspect(){const s=UI.sel;if(!s)return '<div class="muted">Click a settlement, a person or any patch of land on the map to inspect it here.</div>';
+ if(s.kind==='sett'){const q=s.ref,T=q.tribe;if(!q.alive)return `<h3>${esc(q.name)}</h3><div class="muted">This settlement is gone.</div>`;const gd=[];for(let k=3;k<NR;k++)if(q.goods[k]>=.5)gd.push(RES_T[k].n+' '+q.goods[k].toFixed(0));
+  const near=[...new Set(q.resCells.map(r=>RES_T[r.t].n))];
+  return `<h3>${esc(q.name)} <small>${LEVELS[q.level]}</small></h3><dl class="kv"><dt>Tribe</dt><dd><span class="sw" style="background:${T.css}"></span>${esc(T.name)}${q===T.capital?' (capital)':''}</dd><dt>Founded</dt><dd>Year ${yearOf(q.founded)}</dd>
+  <dt>People</dt><dd>${q.pop} of ${q.cap} supportable</dd><dt>Granary</dt><dd>${fmt(q.food)} (${q.pc.toFixed(1)} per head)</dd><dt>Wealth</dt><dd>${fmt(q.wealth)}</dd><dt>Walls</dt><dd>${['none','palisade','stone wall','great wall'][q.walls]}</dd>
+  <dt>Sick</dt><dd>${q.sick}</dd><dt>Stockpile</dt><dd>${gd.join(' · ')||'empty'}</dd><dt>Resources in reach</dt><dd>${near.join(', ')||'none'}</dd><dt>Exports</dt><dd>${q.exportType>=0?RES_T[q.exportType].n:'nothing'}</dd>
+  <dt>Land value</dt><dd>${(W.site[q.ci]*100).toFixed(0)} / 100</dd>${q.raidTarget?`<dt>Raiding</dt><dd>${esc(q.raidTarget.name)}</dd>`:''}${S.tick-q.threat<120?'<dt>Status</dt><dd class="dn">under attack</dd>':''}</dl><div style="margin-top:6px">${relTags(T)}</div>`;}
+ if(s.kind==='agent'){const a=s.ref,T=a.tribe;let h=`<h3>${esc(agentName(a))} <small>${a.dead?'deceased':ST_N[a.st]}</small></h3><dl class="kv"><dt>Tribe</dt><dd><span class="sw" style="background:${T.css}"></span>${esc(T.name)}${a.origin!==T?' (born '+esc(a.origin.name)+')':''}</dd>
+  <dt>Age</dt><dd>${yearOf(a.age)} years${a.age<MATURE?' (child)':''}</dd><dt>Home</dt><dd>${a.home?esc(a.home.name):'none, nomad'}</dd><dt>Health</dt><dd>${(Math.max(0,a.hp)*100).toFixed(0)}%${a.sick?' · sick with '+esc(a.sick.name):''}</dd><dt>Fed</dt><dd>${(a.en*100).toFixed(0)}%</dd>
+  <dt>Carrying</dt><dd>${a.cq>0?a.cq.toFixed(1)+' '+RES_T[a.ct].n.toLowerCase():'nothing'}</dd><dt>Coin</dt><dd>${a.gold.toFixed(1)}</dd><dt>Life so far</dt><dd>${a.trips} journeys · ${a.kids} children · ${a.kills} kills</dd></dl><h3>Genome</h3>`;
+  for(let k=0;k<NG;k++)h+=barRow(TRAITS[k],a.g[k],T.avg[k]);
+  h+='<div class="muted" style="font-size:12px">Mark = tribe average.</div><h3>Memory</h3><dl class="kv">';
+  h+=`<dt>Best foraging ground</dt><dd>${a.mfq>.1?`${a.mfx|0}, ${a.mfy|0} (yield ${a.mfq.toFixed(1)})`:'none yet'}</dd><dt>Trusted market</dt><dd>${a.mts&&a.mts.alive?esc(a.mts.name)+' (earned '+a.mtp.toFixed(1)+')':'none'}</dd>
+  <dt>Promising site seen</dt><dd>${a.msq>.2?`${a.msx|0}, ${a.msy|0} (value ${(a.msq*100).toFixed(0)})`:'none'}</dd><dt>Grudge</dt><dd>${a.mgr>=0&&S.tribes[a.mgr]?'against the '+esc(S.tribes[a.mgr].name):'none'}</dd>
+  <dt>Danger remembered</dt><dd>${S.tick-a.mdt<3000?`${a.mdx|0}, ${a.mdy|0}, ${yearOf(S.tick-a.mdt)} yrs ago`:'none'}</dd><dt>Immunities</dt><dd>${a.imm?a.imm.toString(2).split('1').length-1:0} diseases survived</dd></dl>`;return h;}
+ const i=s.y*GW+s.x,o=W.owner[i],so=W.ownerS[i]>=0?S.settMap.get(W.ownerS[i]):null;
+ return `<h3>${BIOMES[W.biome[i]].n} <small>${s.x}, ${s.y}</small></h3><dl class="kv"><dt>Temperature</dt><dd>${((W.temp[i]+W.tempMod[i])*55-18).toFixed(0)} °C</dd><dt>Rainfall</dt><dd>${(W.moist[i]*100).toFixed(0)} / 100</dd>
+ <dt>Food here now</dt><dd>${foodAt(i).toFixed(1)} of ${foodCap(i).toFixed(1)}</dd><dt>Resource</dt><dd>${W.res[i]?RES_T[W.res[i]].n:'none'}</dd><dt>River</dt><dd>${W.river[i]?'yes':'no'}</dd><dt>Farmland</dt><dd>${W.farm[i]?(W.farm[i]>1?'irrigated':'yes'):'no'}</dd>
+ <dt>Land value</dt><dd>${(W.site[i]*100).toFixed(0)} / 100</dd><dt>Held by</dt><dd>${o>=0?`<span class="sw" style="background:${S.tribes[o].css}"></span>${esc(S.tribes[o].name)}${so?' ('+esc(so.name)+')':''}`:'no one'}</dd></dl>`;}
+function paneLog(){let h='';for(let k=0;k<Math.min(140,S.log.length);k++){const n=S.log[k];h+=`<button type="button" class="log ${n.kind}" data-focus="${n.x.toFixed(1)},${n.y.toFixed(1)}"><small>Y${yearOf(n.t)}</small>${esc(n.msg)}</button>`;}return h||'<div class="muted">Nothing recorded yet.</div>';}
+let lastPane='';
+function updateUI(force){$('yr').textContent='Year '+yearOf(S.tick);$('popTop').textContent=fmt(S.agents.length)+' / '+fmt(S.maxPop);
+ const lag=!UI.paused&&UI.eff<UI.speed-.6;$('speedVal').innerHTML=UI.speed+'×'+(lag?` <em>(${UI.eff.toFixed(0)}× reached)</em>`:'');
+ for(const k of ['boredom','migration','trade','war']){const u=document.querySelector(`.ev[data-ev="${k}"] u`);if(u)u.style.width=(S.mood[k]*100).toFixed(0)+'%';}
+ const pane=$('pane'),tab=UI.tab;if(tab==='world'){const st=pane.scrollTop;pane.innerHTML=paneWorld();pane.scrollTop=st;drawChart();const c=$('chart');c.onpointermove=e=>{if(!chartGeom)return;const r=c.getBoundingClientRect();chartHover=clamp(Math.round((e.clientX-r.left-chartGeom.L)/chartGeom.pw*(chartGeom.n-1)),0,chartGeom.n-1);drawChart();};c.onpointerleave=()=>{chartHover=-1;$('chartTip').style.display='none';};}
+ else{const html=tab==='tribes'?paneTribes():tab==='tech'?paneTech():tab==='inspect'?paneInspect():paneLog();if(html!==lastPane||force){const st=pane.scrollTop;pane.innerHTML=html;pane.scrollTop=st;lastPane=html;}}}
+function setTab(t){UI.tab=t;lastPane='';for(const b of document.querySelectorAll('#tabs button'))b.setAttribute('aria-selected',b.dataset.tab===t?'true':'false');$('pane').scrollTop=0;updateUI(true);}
+function pickAt(sx,sy){const z=cam.z,wx=cam.x+(sx-cw/2)/z,wy=cam.y+(sy-ch/2)/z;let best=null,bd=Math.max(1.6,14/z);for(const s of S.setts){const d=Math.hypot(s.x-wx,s.y-wy);if(d<bd){bd=d;best=s;}}if(best)return{kind:'sett',ref:best};
+ let ba=null;bd=Math.max(.5,9/z);for(const a of S.agents){const dx=a.x-wx,dy=a.y-wy;if(dx>bd||dx<-bd||dy>bd||dy<-bd)continue;const d=Math.hypot(dx,dy);if(d<bd){bd=d;ba=a;}}if(ba)return{kind:'agent',ref:ba};
+ if(wx<0||wy<0||wx>=GW||wy>=GH)return null;return{kind:'cell',x:wx|0,y:wy|0};}
+function showTip(sx,sy){const tip=$('tip'),p=pickAt(sx,sy);if(!p){tip.style.display='none';return;}let h;
+ if(p.kind==='sett'){const s=p.ref;h=`<b>${esc(s.name)}</b> · ${LEVELS[s.level]} of the ${esc(s.tribe.name)}<br>${s.pop} people · food ${fmt(s.food)} · wealth ${fmt(s.wealth)}`;}
+ else if(p.kind==='agent'){const a=p.ref;h=`<b>${esc(a.tribe.name)}</b> · ${yearOf(a.age)} yrs · ${ST_N[a.st].toLowerCase()}${a.sick?' · sick':''}`;}
+ else{const i=p.y*GW+p.x,o=W.owner[i];h=`<b>${BIOMES[W.biome[i]].n}</b>${W.res[i]?' · '+RES_T[W.res[i]].n:''}${W.river[i]?' · river':''}${o>=0?'<br>'+esc(S.tribes[o].name)+' land':''}`;}
+ tip.innerHTML=h;tip.style.display='block';tip.style.left=Math.min(cw-tip.offsetWidth-8,sx+14)+'px';tip.style.top=Math.min(ch-tip.offsetHeight-8,sy+14)+'px';}
+
+function buildUI(){
+ const chips=$('ovChips');for(const [k,n] of [['borders','Borders'],['routes','Routes'],['resources','Resources'],['labels','Labels'],['agents','People'],['events','Events']]){const b=document.createElement('button');b.type='button';b.className='chip';b.textContent=n;b.id='ov-'+k;b.setAttribute('aria-pressed','true');b.onclick=()=>{UI.ov[k]=!UI.ov[k];b.setAttribute('aria-pressed',UI.ov[k]);ovDirty=true;};chips.appendChild(b);}
+ const eb=$('evBtns');for(const [k,n,c] of EVENTS){const b=document.createElement('button');b.type='button';b.className='ev';b.dataset.ev=k;b.id='ev-'+k;b.style.setProperty('--c',c);b.innerHTML=`<i></i>${n}<u></u>`;b.title='Trigger: '+n;b.onclick=()=>{triggerEvent(k,true);pushToasts();updateUI(true);};eb.appendChild(b);}
+ const ar=$('arch');for(const k in ARCH){const o=document.createElement('option');o.value=k;o.textContent=ARCH[k].label;ar.appendChild(o);}
+ $('landBtn').onclick=()=>{const s=landForeign(ar.value);if(s){focusOn(s.x,s.y,fitZ()*2.4);UI.sel={kind:'sett',ref:s};}pushToasts();updateUI(true);};
+ $('pauseBtn').onclick=togglePause;$('resetBtn').onclick=()=>start((Math.random()*2**31)|0);
+ $('speed').oninput=e=>{UI.speed=+e.target.value;UI.eff=UI.speed;updateUI();};
+ $('maxPop').oninput=e=>{UI.maxPop=S.maxPop=+e.target.value;$('maxPopVal').textContent=fmt(UI.maxPop);};
+ $('view').onchange=e=>{UI.view=e.target.value;ovDirty=true;setLegend();};
+ $('zin').onclick=()=>{cam.z*=1.5;clampCam();};$('zout').onclick=()=>{cam.z/=1.5;clampCam();};$('zfit').onclick=()=>{cam.x=GW/2;cam.y=GH/2;cam.z=fitZ();};
+ $('tabs').onclick=e=>{const b=e.target.closest('button');if(b)setTab(b.dataset.tab);};
+ $('pane').onclick=e=>{const f=e.target.closest('[data-focus]');if(f){const [x,y]=f.dataset.focus.split(',').map(Number);focusOn(x,y,fitZ()*2.4);return;}
+  const t=e.target.closest('[data-tribe]');if(t){UI.selTribe=+t.dataset.tribe;const T=S.tribes[UI.selTribe];if(T&&T.capital)focusOn(T.capital.x,T.capital.y,fitZ()*2);lastPane='';updateUI(true);}};
+ window.addEventListener('keydown',e=>{if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;if(e.code==='Space'){e.preventDefault();togglePause();}else if(e.key==='+'||e.key==='='){cam.z*=1.3;clampCam();}else if(e.key==='-'){cam.z/=1.3;clampCam();}
+  else if(e.key.startsWith('Arrow')){const d=40/cam.z;if(e.key==='ArrowLeft')cam.x-=d;if(e.key==='ArrowRight')cam.x+=d;if(e.key==='ArrowUp')cam.y-=d;if(e.key==='ArrowDown')cam.y+=d;clampCam();e.preventDefault();}});
+ setLegend();}
+function togglePause(){UI.paused=!UI.paused;const b=$('pauseBtn');b.textContent=UI.paused?'Resume':'Pause';b.classList.toggle('primary',!UI.paused);}
+function bindCanvas(cv){const pts=new Map();let moved=0,pinch=0,downT=0;
+ cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.offsetX,y:e.offsetY});moved=0;downT=performance.now();cv.classList.add('drag');if(pts.size===2){const [a,b]=[...pts.values()];pinch=Math.hypot(a.x-b.x,a.y-b.y);}$('tip').style.display='none';});
+ cv.addEventListener('pointermove',e=>{const p=pts.get(e.pointerId);if(!p){if(e.pointerType==='mouse')UI.hover={x:e.offsetX,y:e.offsetY};return;}const dx=e.offsetX-p.x,dy=e.offsetY-p.y;p.x=e.offsetX;p.y=e.offsetY;
+  if(pts.size===1){cam.x-=dx/cam.z;cam.y-=dy/cam.z;moved+=Math.abs(dx)+Math.abs(dy);clampCam();}
+  else if(pts.size===2){const [a,b]=[...pts.values()],d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch>0){const mx=(a.x+b.x)/2,my=(a.y+b.y)/2;zoomAt(mx,my,d/pinch);}pinch=d;moved+=10;}});
+ const up=e=>{if(!pts.has(e.pointerId))return;pts.delete(e.pointerId);if(!pts.size)cv.classList.remove('drag');if(moved<6&&performance.now()-downT<600){const p=pickAt(e.offsetX,e.offsetY);UI.sel=p;if(p){if(p.kind==='sett')UI.selTribe=p.ref.tribe.id;setTab('inspect');}}};
+ cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);cv.addEventListener('pointerleave',()=>{UI.hover=null;$('tip').style.display='none';});
+ cv.addEventListener('wheel',e=>{e.preventDefault();zoomAt(e.offsetX,e.offsetY,Math.exp(-e.deltaY*.0016));},{passive:false});}
+function zoomAt(sx,sy,f){const z0=cam.z,wx=cam.x+(sx-cw/2)/z0,wy=cam.y+(sy-ch/2)/z0;cam.z=clamp(z0*f,fitZ()*.95,40);cam.x=wx-(sx-cw/2)/cam.z;cam.y=wy-(sy-ch/2)/cam.z;clampCam();}
+
+function start(seed){initWorld(seed);renderBase();UI.sel=null;UI.selTribe=-1;ovDirty=true;$('toasts').innerHTML='';cam.x=GW/2;cam.y=GH/2;cam.z=fitZ();lastPane='';pushToasts();updateUI(true);}
+function boot(data){data=data||{};if(data.speed){UI.speed=clamp(data.speed|0,1,20);$('speed').value=UI.speed;}if(data.maxPop){UI.maxPop=data.maxPop|0;$('maxPop').value=UI.maxPop;$('maxPopVal').textContent=fmt(UI.maxPop);}
+ new p5(p=>{P=p;
+  p.setup=()=>{const el=$('map');cw=el.clientWidth||800;ch=el.clientHeight||500;p.pixelDensity(Math.min(2,window.devicePixelRatio||1));const c=p.createCanvas(cw,ch);c.parent(el);p.frameRate(60);
+   buildUI();bindCanvas(c.elt);start(data.seed||((Math.random()*2**31)|0));
+   new ResizeObserver(()=>{const w=el.clientWidth,h=el.clientHeight;if(w>0&&h>0&&(w!==cw||h!==ch)){const wasFit=cam.z<=fitZ()*1.02;cw=w;ch=h;p.resizeCanvas(w,h);if(wasFit)cam.z=fitZ();clampCam();}}).observe(el);};
+  p.draw=()=>{if(!S)return;
+   if(!UI.paused){const t0=performance.now();let n=0;while(n<UI.speed){simTick();n++;if(performance.now()-t0>22)break;}UI.eff=UI.eff*.9+n*.1;}
+   render(p);
+   if(S.toasts.length)pushToasts();
+   if(p.frameCount%20===0)updateUI();
+   if(UI.hover&&p.frameCount%6===0)showTip(UI.hover.x,UI.hover.y);};
+ });
+ try{window.claude&&window.claude.hot&&window.claude.hot.snapshot&&window.claude.hot.snapshot(()=>({seed:W.seed,speed:UI.speed,maxPop:UI.maxPop}));}catch(e){}
+ window.__civ={get S(){return S;},W,UI,cam,simTick,triggerEvent,landForeign,start};}
+if(window.claude&&window.claude.hot&&window.claude.hot.ready)window.claude.hot.ready(boot);else boot((window.claude&&window.claude.hot&&window.claude.hot.data)||{});
+})();
+</script>
+</body>
+</html>

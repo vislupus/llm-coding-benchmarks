@@ -1,0 +1,1183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Interactive Equal Earth Map — SVG.js</title>
+
+  <!--
+    Single external dependency: SVG.js.
+    For fully offline use, replace this script tag with the contents of svg.min.js.
+    All map geometry and application logic are embedded below.
+  -->
+  <script src="https://cdn.jsdelivr.net/npm/@svgdotjs/svg.js@3.2.4/dist/svg.min.js"></script>
+
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #172532;
+      --muted: #607181;
+      --line: #dbe4ea;
+      --accent: #176b87;
+      --panel: rgba(255, 255, 255, 0.96);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+                   "Segoe UI", sans-serif;
+      color: var(--ink);
+      background: #f5f8fa;
+    }
+
+    button, input { font: inherit; }
+
+    #app {
+      width: 100%;
+      height: 100dvh;
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+
+    #toolbar {
+      position: relative;
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px 18px;
+      padding: 11px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+      box-shadow: 0 2px 12px rgba(31, 54, 70, 0.05);
+    }
+
+    #heading {
+      margin-right: auto;
+      min-width: 210px;
+    }
+
+    #heading h1 {
+      margin: 0;
+      font-size: 17px;
+      line-height: 1.25;
+      letter-spacing: -0.01em;
+    }
+
+    #heading p {
+      margin: 3px 0 0;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    #marker-form {
+      display: flex;
+      align-items: end;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .field {
+      display: grid;
+      gap: 3px;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 650;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .field input {
+      width: 112px;
+      height: 32px;
+      padding: 5px 8px;
+      color: var(--ink);
+      background: #fff;
+      border: 1px solid #cbd8e0;
+      border-radius: 6px;
+      outline: none;
+    }
+
+    .field input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(23, 107, 135, 0.12);
+    }
+
+    button {
+      height: 32px;
+      padding: 5px 12px;
+      border: 1px solid #cbd8e0;
+      border-radius: 6px;
+      color: #28404f;
+      background: #fff;
+      cursor: pointer;
+    }
+
+    button:hover { background: #f0f5f7; }
+
+    button.primary {
+      color: #fff;
+      border-color: var(--accent);
+      background: var(--accent);
+    }
+
+    button.primary:hover { background: #125a72; }
+
+    #map-wrap {
+      position: relative;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 50% 40%, #ffffff 0, #f7fafc 55%, #edf3f6 100%);
+    }
+
+    #map {
+      position: absolute;
+      inset: 0;
+    }
+
+    #map svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+    }
+
+    #map svg.dragging { cursor: grabbing; }
+
+    .ocean {
+      fill: #e8f3f8;
+      stroke: none;
+    }
+
+    .graticule {
+      fill: none;
+      stroke: #b7d0dd;
+      stroke-width: 0.7;
+      opacity: 0.65;
+      vector-effect: non-scaling-stroke;
+    }
+
+    .graticule.equator {
+      stroke: #8fb4c6;
+      stroke-width: 1;
+      opacity: 0.85;
+    }
+
+    .land {
+      fill: #d7e5d2;
+      stroke: #78917d;
+      stroke-width: 0.85;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+      vector-effect: non-scaling-stroke;
+    }
+
+    .map-outline {
+      fill: none;
+      stroke: #7297aa;
+      stroke-width: 1.2;
+      stroke-linejoin: round;
+      vector-effect: non-scaling-stroke;
+    }
+
+    .marker-halo {
+      fill: #e63946;
+      opacity: 0.2;
+    }
+
+    .marker-dot {
+      fill: #e63946;
+      stroke: #fff;
+      stroke-width: 2;
+    }
+
+    .overlay-panel {
+      position: absolute;
+      z-index: 3;
+      max-width: min(440px, calc(100% - 32px));
+      padding: 10px 13px;
+      border: 1px solid rgba(203, 216, 224, 0.9);
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.93);
+      box-shadow: 0 4px 18px rgba(33, 57, 71, 0.09);
+      backdrop-filter: blur(5px);
+      pointer-events: none;
+    }
+
+    #readout {
+      left: 16px;
+      bottom: 16px;
+    }
+
+    #readout .caption {
+      margin-bottom: 4px;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    #coordinates {
+      font-size: 14px;
+      font-weight: 650;
+      line-height: 1.35;
+    }
+
+    #details {
+      margin-top: 3px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      line-height: 1.45;
+    }
+
+    #help {
+      right: 16px;
+      bottom: 16px;
+      color: var(--muted);
+      font-size: 11px;
+      text-align: right;
+    }
+
+    #zoom-readout {
+      color: var(--ink);
+      font-weight: 650;
+    }
+
+    @media (max-width: 720px) {
+      #toolbar { gap: 9px; padding: 9px 11px; }
+      #heading { min-width: 100%; }
+      #heading p { display: none; }
+      .field input { width: 96px; }
+      #help { display: none; }
+      #readout { left: 10px; bottom: 10px; }
+    }
+  </style>
+</head>
+
+<body>
+<div id="app">
+  <header id="toolbar">
+    <div id="heading">
+      <h1>Equal Earth Explorer</h1>
+      <p>Forward and inverse projection with zoom/pan-aware coordinates</p>
+    </div>
+
+    <form id="marker-form">
+      <label class="field">
+        Latitude °
+        <input id="latitude" type="number" min="-90" max="90"
+               step="any" value="51.5074" required>
+      </label>
+
+      <label class="field">
+        Longitude °
+        <input id="longitude" type="number" min="-180" max="180"
+               step="any" value="-0.1278" required>
+      </label>
+
+      <button class="primary" type="submit">Plot marker</button>
+      <button id="reset-view" type="button">Reset view</button>
+      <button id="clear-markers" type="button">Clear</button>
+    </form>
+  </header>
+
+  <main id="map-wrap">
+    <div id="map"></div>
+
+    <section id="readout" class="overlay-panel" aria-live="polite">
+      <div class="caption">Geographic coordinates</div>
+      <div id="coordinates">Click anywhere inside the map</div>
+      <div id="details">The inverse projection will display latitude and longitude.</div>
+    </section>
+
+    <aside id="help" class="overlay-panel">
+      Mouse wheel: zoom &nbsp;•&nbsp; Drag: pan<br>
+      <span id="zoom-readout">Zoom 1.00×</span>
+    </aside>
+  </main>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  /* ================================================================
+     1. Embedded, simplified land outlines
+     ----------------------------------------------------------------
+     Coordinates are [longitude, latitude] in degrees. Keeping the
+     geometry here avoids any GeoJSON/TopoJSON network requests.
+     ================================================================ */
+
+  const LAND = [
+    {
+      name: "North America",
+      points: [
+        [-168,71],[-158,71],[-150,70],[-141,69],[-137,60],[-132,57],
+        [-129,54],[-125,51],[-124,47],[-123,42],[-121,38],[-118,34],
+        [-114,32],[-111,31],[-108,31],[-106,29],[-103,29],[-100,27],
+        [-97,26],[-97,23],[-94,18],[-90,18],[-87,21],[-86,21],
+        [-83,23],[-81,25],[-80,27],[-81,30],[-79,33],[-76,35],
+        [-75,39],[-74,40],[-70,43],[-67,45],[-64,46],[-60,47],
+        [-56,50],[-55,54],[-60,58],[-64,60],[-68,58],[-72,61],
+        [-76,62],[-79,60],[-82,58],[-85,55],[-88,56],[-92,57],
+        [-95,59],[-94,64],[-102,68],[-110,68],[-115,70],[-125,70],
+        [-130,70],[-135,69],[-140,70],[-145,70],[-150,71],
+        [-155,72],[-160,73],[-166,72]
+      ]
+    },
+    {
+      name: "Central America",
+      points: [
+        [-97,23],[-94,18],[-91,16],[-88,16],[-86,15],[-84,11],
+        [-82,9],[-79,9],[-77,8],[-78,7],[-82,8],[-85,11],
+        [-88,13],[-91,14],[-94,16],[-97,18]
+      ]
+    },
+    {
+      name: "South America",
+      points: [
+        [-81,9],[-77,8],[-75,10],[-72,12],[-68,11],[-64,10],
+        [-60,8],[-55,6],[-51,4],[-49,0],[-44,-2],[-39,-4],
+        [-35,-6],[-37,-11],[-39,-17],[-40,-22],[-45,-24],
+        [-48,-28],[-52,-33],[-57,-38],[-62,-41],[-65,-45],
+        [-68,-50],[-69,-55],[-73,-53],[-75,-48],[-74,-43],
+        [-73,-38],[-71,-33],[-70,-27],[-70,-20],[-75,-15],
+        [-78,-10],[-81,-5],[-80,0],[-77,4]
+      ]
+    },
+    {
+      name: "Greenland",
+      points: [
+        [-73,60],[-60,60],[-48,61],[-42,65],[-40,70],[-32,72],
+        [-22,75],[-20,80],[-30,83],[-45,84],[-60,82],[-68,78],
+        [-72,72]
+      ]
+    },
+    {
+      name: "Africa",
+      points: [
+        [-17,21],[-16,28],[-10,31],[-6,35],[0,36],[10,37],
+        [12,33],[20,32],[25,31],[32,31],[34,27],[35,23],
+        [37,18],[43,12],[51,12],[48,5],[44,2],[42,-2],
+        [40,-7],[37,-12],[35,-18],[33,-25],[28,-32],[20,-35],
+        [16,-29],[12,-20],[9,-10],[8,-1],[3,4],[-3,5],
+        [-8,4],[-13,8],[-17,15]
+      ]
+    },
+    {
+      name: "Eurasia",
+      points: [
+        [-10,36],[-9,39],[-9,43],[-2,43],[-1,46],[-5,48],
+        [-2,50],[2,51],[7,54],[8,57],[6,59],[5,62],
+        [10,65],[15,69],[20,71],[26,71],[30,70],[33,69],
+        [40,66],[45,68],[55,70],[65,69],[70,72],[80,73],
+        [90,75],[100,77],[110,76],[120,73],[130,71],[140,72],
+        [150,70],[160,69],[170,67],[180,65],[178,60],[172,60],
+        [170,57],[163,58],[160,54],[156,52],[155,50],[150,45],
+        [143,45],[140,40],[135,36],[130,34],[126,35],[126,40],
+        [122,39],[120,35],[121,31],[121,27],[117,24],[110,21],
+        [108,18],[106,10],[103,10],[100,6],[104,1],[100,0],
+        [97,5],[98,10],[95,16],[92,21],[89,22],[88,21],
+        [86,20],[82,16],[80,10],[77,8],[75,12],[73,18],
+        [70,22],[66,25],[61,25],[57,26],[56,24],[52,24],
+        [50,16],[45,13],[43,12],[40,18],[37,22],[35,28],
+        [34,31],[36,36],[30,36],[27,37],[26,40],[23,40],
+        [22,37],[19,40],[16,42],[13,45],[12,44],[8,44],
+        [3,43],[0,40],[-1,37],[-6,36]
+      ]
+    },
+    {
+      name: "Australia",
+      points: [
+        [113,-22],[114,-28],[115,-34],[122,-34],[130,-32],
+        [135,-35],[140,-38],[146,-39],[150,-37],[153,-31],
+        [153,-25],[150,-21],[146,-18],[142,-11],[137,-12],
+        [135,-15],[130,-12],[125,-14],[122,-17],[118,-20]
+      ]
+    },
+    {
+      name: "Antarctica",
+      points: [
+        [-180,-78],[-160,-78],[-140,-75],[-120,-73],[-100,-73],
+        [-80,-72],[-70,-67],[-62,-64],[-58,-64],[-60,-70],
+        [-45,-72],[-30,-76],[-10,-72],[10,-70],[30,-69],
+        [50,-67],[70,-67],[90,-66],[110,-66],[130,-66],
+        [150,-70],[170,-72],[180,-78],[180,-90],[-180,-90]
+      ]
+    },
+    {
+      name: "United Kingdom",
+      points: [[-6,50],[-5,53],[-3,54],[-5,56],[-3,58],[-2,59],[0,57],[1,54],[0,51]]
+    },
+    {
+      name: "Ireland",
+      points: [[-10,51],[-10,54],[-8,55],[-6,55],[-6,52],[-8,51]]
+    },
+    {
+      name: "Iceland",
+      points: [[-24,64],[-22,66],[-18,66],[-14,65],[-16,64],[-20,63]]
+    },
+    {
+      name: "Cuba",
+      points: [[-85,22],[-80,23],[-75,20],[-78,20],[-82,21]]
+    },
+    {
+      name: "New Guinea",
+      points: [[141,-3],[146,-5],[150,-8],[147,-10],[143,-9],[138,-7],[134,-4],[137,-2]]
+    },
+    {
+      name: "Borneo",
+      points: [[109,7],[117,7],[119,3],[117,-3],[112,-4],[108,-1]]
+    },
+    {
+      name: "Sumatra",
+      points: [[95,5],[99,2],[103,-1],[106,-5],[103,-6],[99,-3],[96,1]]
+    },
+    {
+      name: "Java",
+      points: [[105,-6],[114,-7],[115,-9],[108,-8]]
+    },
+    {
+      name: "Sulawesi",
+      points: [[120,1],[123,2],[125,1],[123,-2],[125,-4],[121,-5],[119,-3]]
+    },
+    {
+      name: "Philippines",
+      points: [[120,18],[123,16],[122,12],[126,9],[124,6],[121,10],[119,14]]
+    },
+    {
+      name: "Japan",
+      points: [[130,31],[132,34],[135,34],[137,37],[140,40],[141,44],[144,44],[142,40],[140,36],[136,33],[133,32]]
+    },
+    {
+      name: "Sri Lanka",
+      points: [[80,10],[82,8],[81,6],[80,7]]
+    },
+    {
+      name: "Madagascar",
+      points: [[49,-12],[50,-16],[48,-22],[45,-25],[44,-20],[46,-15]]
+    },
+    {
+      name: "New Zealand",
+      points: [[172,-35],[176,-38],[178,-39],[175,-42],[170,-44],[166,-46],[168,-42],[170,-40]]
+    },
+    {
+      name: "Tasmania",
+      points: [[145,-40],[148,-41],[147,-44],[144,-43]]
+    }
+  ];
+
+  /* ================================================================
+     2. Equal Earth projection
+     ----------------------------------------------------------------
+     This is the spherical Equal Earth projection used by d3-geo.
+     Input to forward(): longitude and latitude in degrees.
+     Output: dimensionless projected coordinates.
+
+     Input to inverse(): projected coordinates.
+     Output: longitude/latitude in degrees, or null outside the map.
+     ================================================================ */
+
+  const A1 = 1.340264;
+  const A2 = -0.081106;
+  const A3 = 0.000893;
+  const A4 = 0.003796;
+  const M = Math.sqrt(3) / 2;
+
+  const DEG = Math.PI / 180;
+  const RAD = 180 / Math.PI;
+  const EPSILON = 1e-12;
+
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+  function forward(longitudeDegrees, latitudeDegrees) {
+    const lambda = longitudeDegrees * DEG;
+    const phi = latitudeDegrees * DEG;
+
+    const theta = Math.asin(M * Math.sin(phi));
+    const theta2 = theta * theta;
+    const theta6 = theta2 * theta2 * theta2;
+
+    // Derivative of the y polynomial, also used in the x denominator.
+    const denominator =
+      A1 +
+      3 * A2 * theta2 +
+      theta6 * (7 * A3 + 9 * A4 * theta2);
+
+    const x =
+      lambda * Math.cos(theta) / (M * denominator);
+
+    const y =
+      theta * (
+        A1 +
+        A2 * theta2 +
+        theta6 * (A3 + A4 * theta2)
+      );
+
+    return { x, y };
+  }
+
+  function thetaFromProjectedY(y) {
+    // y(theta) is monotonic over the projection domain. Newton's method
+    // converges quickly; theta = y is a useful initial approximation.
+    let theta = y;
+
+    for (let i = 0; i < 30; i++) {
+      const theta2 = theta * theta;
+      const theta6 = theta2 * theta2 * theta2;
+
+      const fy =
+        theta * (
+          A1 +
+          A2 * theta2 +
+          theta6 * (A3 + A4 * theta2)
+        ) - y;
+
+      const derivative =
+        A1 +
+        3 * A2 * theta2 +
+        theta6 * (7 * A3 + 9 * A4 * theta2);
+
+      const delta = fy / derivative;
+      theta -= delta;
+
+      if (Math.abs(delta) < EPSILON) break;
+    }
+
+    return theta;
+  }
+
+  const MAX_PROJECTED_Y = forward(0, 90).y;
+
+  function inverse(x, y) {
+    if (
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      Math.abs(y) > MAX_PROJECTED_Y + 1e-9
+    ) {
+      return null;
+    }
+
+    const theta = thetaFromProjectedY(y);
+    const theta2 = theta * theta;
+    const theta6 = theta2 * theta2 * theta2;
+
+    const denominator =
+      A1 +
+      3 * A2 * theta2 +
+      theta6 * (7 * A3 + 9 * A4 * theta2);
+
+    const cosTheta = Math.cos(theta);
+
+    // At this projected y, longitude +/-180 degrees gives the maximum
+    // permissible |x|. This rejects clicks outside the map outline.
+    const xLimit = Math.PI * cosTheta / (M * denominator);
+
+    if (Math.abs(x) > xLimit + 1e-7) return null;
+
+    const lambda = M * x * denominator / cosTheta;
+    const phi = Math.asin(clamp(Math.sin(theta) / M, -1, 1));
+
+    return {
+      longitude: clamp(lambda * RAD, -180, 180),
+      latitude: clamp(phi * RAD, -90, 90)
+    };
+  }
+
+  /* ================================================================
+     3. Fixed projected drawing space
+     ----------------------------------------------------------------
+     Geography is projected once into this coordinate system. Zooming
+     and panning are only camera transforms, so no projection distortion
+     is introduced at any scale.
+     ================================================================ */
+
+  const CENTER_X = 600;
+  const CENTER_Y = 320;
+  const DRAWING_UNITS = 190;
+
+  function projectedToDrawing(point) {
+    return {
+      x: CENTER_X + DRAWING_UNITS * point.x,
+      y: CENTER_Y - DRAWING_UNITS * point.y
+    };
+  }
+
+  function drawingToProjected(point) {
+    return {
+      x: (point.x - CENTER_X) / DRAWING_UNITS,
+      y: (CENTER_Y - point.y) / DRAWING_UNITS
+    };
+  }
+
+  function geoToDrawing(longitude, latitude) {
+    return projectedToDrawing(forward(longitude, latitude));
+  }
+
+  function pathFromPoints(points, close = false) {
+    if (!points.length) return "";
+
+    return points.map((point, index) =>
+      `${index === 0 ? "M" : "L"}${point.x.toFixed(3)},${point.y.toFixed(3)}`
+    ).join(" ") + (close ? " Z" : "");
+  }
+
+  // Densify geographic polygon edges before projection so long coastline
+  // segments follow the projection smoothly rather than as long chords.
+  function projectedRing(points, maximumStepDegrees = 2) {
+    const output = [];
+
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i];
+      const b = points[(i + 1) % points.length];
+
+      const distance = Math.max(
+        Math.abs(b[0] - a[0]),
+        Math.abs(b[1] - a[1])
+      );
+
+      const steps = Math.max(1, Math.ceil(distance / maximumStepDegrees));
+
+      for (let j = 0; j < steps; j++) {
+        const t = j / steps;
+        const longitude = a[0] + (b[0] - a[0]) * t;
+        const latitude = a[1] + (b[1] - a[1]) * t;
+        output.push(geoToDrawing(longitude, latitude));
+      }
+    }
+
+    return output;
+  }
+
+  /* ================================================================
+     4. SVG.js drawing
+     ================================================================ */
+
+  const mapElement = document.getElementById("map");
+  const mapWrap = document.getElementById("map-wrap");
+  const coordinatesElement = document.getElementById("coordinates");
+  const detailsElement = document.getElementById("details");
+  const zoomElement = document.getElementById("zoom-readout");
+
+  let viewportWidth = 0;
+  let viewportHeight = 0;
+
+  const draw = SVG().addTo("#map").size(1, 1);
+  draw.node.setAttribute("role", "img");
+  draw.node.setAttribute(
+    "aria-label",
+    "Interactive world map in the Equal Earth projection"
+  );
+
+  const world = draw.group().attr("pointer-events", "none");
+  const markerLayer = draw.group().attr("pointer-events", "none");
+
+  // Construct the projected Earth outline by walking its four boundaries.
+  const outlineGeographic = [];
+
+  for (let lon = -180; lon <= 180; lon += 3) {
+    outlineGeographic.push([lon, 90]);
+  }
+  for (let lat = 87; lat >= -90; lat -= 3) {
+    outlineGeographic.push([180, lat]);
+  }
+  for (let lon = 177; lon >= -180; lon -= 3) {
+    outlineGeographic.push([lon, -90]);
+  }
+  for (let lat = -87; lat < 90; lat += 3) {
+    outlineGeographic.push([-180, lat]);
+  }
+
+  const outlineDrawing = outlineGeographic.map(
+    ([lon, lat]) => geoToDrawing(lon, lat)
+  );
+
+  const outlinePath = pathFromPoints(outlineDrawing, true);
+
+  world.path(outlinePath).addClass("ocean");
+
+  // Graticule: meridians.
+  for (let longitude = -150; longitude <= 150; longitude += 30) {
+    const points = [];
+
+    for (let latitude = -90; latitude <= 90; latitude += 2) {
+      points.push(geoToDrawing(longitude, latitude));
+    }
+
+    world.path(pathFromPoints(points)).addClass("graticule");
+  }
+
+  // Graticule: parallels.
+  for (let latitude = -60; latitude <= 60; latitude += 30) {
+    const points = [];
+
+    for (let longitude = -180; longitude <= 180; longitude += 2) {
+      points.push(geoToDrawing(longitude, latitude));
+    }
+
+    const line = world.path(pathFromPoints(points)).addClass("graticule");
+    if (latitude === 0) line.addClass("equator");
+  }
+
+  // Land polygons.
+  for (const feature of LAND) {
+    const projected = projectedRing(feature.points);
+    const land = world
+      .path(pathFromPoints(projected, true))
+      .addClass("graticule") // ensure vector stroke settings in older browsers
+      .addClass("land");
+
+    land.removeClass("graticule");
+
+    const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+    title.textContent = feature.name;
+    land.node.appendChild(title);
+  }
+
+  world.path(outlinePath).addClass("graticule").addClass("map-outline")
+    .removeClass("graticule");
+
+  const projectedBounds = outputBounds(outputPoints(outlineDrawing));
+
+  // The helpers above are intentionally simple: compute the local bounds
+  // of the projected outline before fitting the camera.
+  function outputPoints(points) {
+    return points;
+  }
+
+  function outputBounds(points) {
+    const xs = points.map(p => p.x);
+    const ys = points.map(p => p.y);
+
+    const minX = Math.min(...xs);
+    const minY = Math.min(...ys);
+    const maxX = Math.max(...xs);
+    const maxY = Math.max(...ys);
+
+    return {
+      x: minX,
+      y: minY,
+      width: maxX - minX,
+      height: maxY - minY,
+      centerX: (minX + maxX) / 2,
+      centerY: (minY + maxY) / 2
+    };
+  }
+
+  /* ================================================================
+     5. Camera: screen = translation + uniformScale * drawingCoordinate
+     ================================================================ */
+
+  let scale = 1;
+  let translateX = 0;
+  let translateY = 0;
+  let homeScale = 1;
+
+  function drawingToScreen(point) {
+    return {
+      x: translateX + scale * point.x,
+      y: translateY + scale * point.y
+    };
+  }
+
+  function screenToDrawing(point) {
+    return {
+      x: (point.x - translateX) / scale,
+      y: (point.y - translateY) / scale
+    };
+  }
+
+  function geoToScreen(longitude, latitude) {
+    return drawingToScreen(geoToDrawing(longitude, latitude));
+  }
+
+  // SVG coordinates, not client coordinates. Use clientToSvg() for events.
+  function screenToGeo(x, y) {
+    const drawingPoint = screenToDrawing({ x, y });
+    const projectedPoint = drawingToProjected(drawingPoint);
+    return inverse(projectedPoint.x, projectedPoint.y);
+  }
+
+  function drawingToProjected(point) {
+    return drawingToProjectedPoint(point);
+  }
+
+  // Kept as a separate function to make the camera/projection boundary
+  // explicit and easy to inspect.
+  function drawingToProjectedPoint(point) {
+    return {
+      x: (point.x - CENTER_X) / DRAWING_UNITS,
+      y: (CENTER_Y - point.y) / DRAWING_UNITS
+    };
+  }
+
+  function updateCamera() {
+    world.node.setAttribute(
+      "transform",
+      `matrix(${scale} 0 0 ${scale} ${translateX} ${translateY})`
+    );
+
+    for (const marker of markers) {
+      const p = drawingToScreen(marker.drawingPoint);
+      marker.group.node.setAttribute(
+        "transform",
+        `translate(${p.x} ${p.y})`
+      );
+    }
+
+    zoomElement.textContent =
+      `Zoom ${(scale / homeScale).toFixed(2)}×`;
+  }
+
+  function resetView() {
+    const padding = 30;
+
+    homeScale = Math.max(
+      0.001,
+      Math.min(
+        (viewportWidth - padding * 2) / projectedBounds.width,
+        (viewportHeight - padding * 2) / projectedBounds.height
+      )
+    );
+
+    scale = homeScale;
+
+    translateX =
+      viewportWidth / 2 - scale * projectedBounds.centerX;
+    translateY =
+      viewportHeight / 2 - scale * projectedBounds.centerY;
+
+    updateCamera();
+  }
+
+  function resizeCanvas() {
+    const oldWidth = viewportWidth;
+    const oldHeight = viewportHeight;
+
+    let oldCenter = null;
+    let oldRelativeZoom = 1;
+
+    if (oldWidth > 0 && oldHeight > 0) {
+      oldCenter = screenToDrawing({
+        x: oldWidth / 2,
+        y: oldHeight / 2
+      });
+      oldRelativeZoom = scale / homeScale;
+    }
+
+    viewportWidth = Math.max(1, mapWrap.clientWidth);
+    viewportHeight = Math.max(1, mapWrap.clientHeight);
+
+    draw.size(viewportWidth, viewportHeight);
+
+    if (!oldCenter) {
+      resetView();
+      return;
+    }
+
+    const padding = 30;
+
+    homeScale = Math.max(
+      0.001,
+      Math.min(
+        (viewportWidth - padding * 2) / projectedBounds.width,
+        (viewportHeight - padding * 2) / projectedBounds.height
+      )
+    );
+
+    scale = homeScale * oldRelativeZoom;
+
+    translateX =
+      viewportWidth / 2 - scale * oldCenter.x;
+    translateY =
+      viewportHeight / 2 - scale * oldCenter.y;
+
+    updateCamera();
+  }
+
+  /* ================================================================
+     6. Forward-projection markers
+     ================================================================ */
+
+  const markers = [];
+
+  function addMarker(latitude, longitude) {
+    const projected = forward(longitude, latitude);
+    const drawingPoint = projectedToDrawing(projected);
+
+    const group = markerLayer.group();
+
+    group.circle(15).center(0, 0).addClass("marker-halo");
+    group.circle(6.5).center(0, 0).addClass("marker-dot");
+
+    const title = document.createElementNS(
+      "http://www.w3.org/2000/svg",
+      "title"
+    );
+    title.textContent =
+      `Latitude ${latitude.toFixed(6)}°, longitude ${longitude.toFixed(6)}°`;
+    group.node.appendChild(title);
+
+    markers.push({
+      latitude,
+      longitude,
+      projected,
+      drawingPoint,
+      group
+    });
+
+    updateCamera();
+
+    const screenPoint = drawingToScreen(drawingPoint);
+
+    setReadout(
+      `Marker: ${formatLatitude(latitude)}, ${formatLongitude(longitude)}`,
+      `forward: x=${projected.x.toFixed(6)}, y=${projected.y.toFixed(6)}` +
+      `  |  SVG screen: ${screenPoint.x.toFixed(1)}, ${screenPoint.y.toFixed(1)}`
+    );
+
+    console.log("Equal Earth forward projection", {
+      longitude,
+      latitude,
+      projected,
+      screen: screenPoint
+    });
+  }
+
+  document.getElementById("marker-form").addEventListener("submit", event => {
+    event.preventDefault();
+
+    const latitudeInput = document.getElementById("latitude");
+    const longitudeInput = document.getElementById("longitude");
+
+    const latitude = latitudeInput.valueAsNumber;
+    const longitude = longitudeInput.valueAsNumber;
+
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      setReadout(
+        "Invalid coordinates",
+        "Latitude must be within [-90, 90]; longitude within [-180, 180]."
+      );
+      return;
+    }
+
+    addMarker(latitude, longitude);
+  });
+
+  document.getElementById("clear-markers").addEventListener("click", () => {
+    for (const marker of markers) marker.group.remove();
+    markers.length = 0;
+
+    setReadout(
+      "Markers cleared",
+      "Click the map for inverse projection, or enter coordinates to plot a marker."
+    );
+  });
+
+  document.getElementById("reset-view").addEventListener("click", resetView);
+
+  /* ================================================================
+     7. Mouse/pointer input and inverse projection
+     ================================================================ */
+
+  function clientToSvg(event) {
+    const matrix = draw.node.getScreenCTM();
+    if (!matrix) return { x: 0, y: 0 };
+
+    const point = draw.node.createSVGPoint();
+    point.x = event.clientX;
+    point.y = event.clientY;
+
+    const transformed = point.matrixTransform(matrix.inverse());
+    return { x: transformed.x, y: transformed.y };
+  }
+
+  function inspectMapPosition(event) {
+    const screenPoint = clientToSvg(event);
+
+    // First undo pan and zoom.
+    const drawingPoint = screenToDrawing(screenPoint);
+
+    // Then convert from drawing coordinates to raw Equal Earth coordinates.
+    const projectedPoint = drawingToProjected(drawingPoint);
+
+    // Finally apply the inverse Equal Earth projection.
+    const geographic = inverse(projectedPoint.x, projectedPoint.y);
+
+    if (!geographic) {
+      setReadout(
+        "Outside the map",
+        "This position lies outside the finite Equal Earth projection outline."
+      );
+      return;
+    }
+
+    setReadout(
+      `${formatLatitude(geographic.latitude)}, ` +
+      `${formatLongitude(geographic.longitude)}`,
+      `inverse: lat=${geographic.latitude.toFixed(6)}°, ` +
+      `lon=${geographic.longitude.toFixed(6)}°  |  ` +
+      `projected x=${projectedPoint.x.toFixed(6)}, ` +
+      `y=${projectedPoint.y.toFixed(6)}`
+    );
+
+    console.log("Equal Earth inverse projection", {
+      screen: screenPoint,
+      drawing: drawingPoint,
+      projected: projectedPoint,
+      geographic
+    });
+  }
+
+  const svg = draw.node;
+  let dragState = null;
+
+  svg.addEventListener("wheel", event => {
+    event.preventDefault();
+
+    const mouse = clientToSvg(event);
+
+    // Drawing coordinate beneath the pointer before zooming.
+    const anchor = screenToDrawing(mouse);
+
+    const zoomFactor = Math.exp(-event.deltaY * 0.0015);
+    const minimumScale = homeScale * 0.6;
+    const maximumScale = homeScale * 60;
+
+    const nextScale = clamp(
+      scale * zoomFactor,
+      minimumScale,
+      maximumScale
+    );
+
+    // Keep the same drawing coordinate underneath the pointer.
+    translateX = mouse.x - anchor.x * nextScale;
+    translateY = mouse.y - anchor.y * nextScale;
+    scale = nextScale;
+
+    updateCamera();
+  }, { passive: false });
+
+  svg.addEventListener("pointerdown", event => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+
+    event.preventDefault();
+
+    dragState = {
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startPoint: clientToSvg(event),
+      startTranslateX: translateX,
+      startTranslateY: translateY,
+      moved: false
+    };
+
+    svg.setPointerCapture(event.pointerId);
+    svg.classList.add("dragging");
+  });
+
+  svg.addEventListener("pointermove", event => {
+    if (!dragState || event.pointerId !== dragState.pointerId) return;
+
+    const currentPoint = clientToSvg(event);
+
+    const clientDistance = Math.hypot(
+      event.clientX - dragState.startClientX,
+      event.clientY - dragState.startClientY
+    );
+
+    if (clientDistance > 4) dragState.moved = true;
+
+    translateX =
+      dragState.startTranslateX +
+      currentPoint.x - dragState.startPoint.x;
+
+    translateY =
+      dragState.startTranslateY +
+      currentPoint.y - dragState.startPoint.y;
+
+    updateCamera();
+  });
+
+  function finishPointer(event, cancelled) {
+    if (!dragState || event.pointerId !== dragState.pointerId) return;
+
+    const shouldReadCoordinates = !cancelled && !dragState.moved;
+
+    dragState = null;
+    svg.classList.remove("dragging");
+
+    try {
+      svg.releasePointerCapture(event.pointerId);
+    } catch (_) {
+      // Pointer capture may already have been released by the browser.
+    }
+
+    if (shouldReadCoordinates) inspectMapPosition(event);
+  }
+
+  svg.addEventListener("pointerup", event => finishPointer(event, false));
+  svg.addEventListener("pointercancel", event => finishPointer(event, true));
+
+  /* ================================================================
+     8. Readout formatting and console API
+     ================================================================ */
+
+  function setReadout(primary, secondary) {
+    coordinatesElement.textContent = primary;
+    detailsElement.textContent = secondary;
+  }
+
+  function formatLatitude(value) {
+    return `${Math.abs(value).toFixed(5)}° ${value >= 0 ? "N" : "S"}`;
+  }
+
+  function formatLongitude(value) {
+    return `${Math.abs(value).toFixed(5)}° ${value >= 0 ? "E" : "W"}`;
+  }
+
+  /*
+    Useful from the browser console:
+
+      equalEarth.forward(-74.006, 40.7128)
+      equalEarth.inverse(x, y)
+
+      equalEarth.geoToScreen(-74.006, 40.7128)
+      equalEarth.screenToGeo(svgX, svgY)
+
+    geoToScreen/screenToGeo use the root SVG's current screen coordinate
+    system and automatically account for zoom and pan.
+  */
+  window.equalEarth = Object.freeze({
+    forward,
+    inverse,
+    geoToScreen,
+    screenToGeo,
+    resetView
+  });
+
+  window.addEventListener("resize", resizeCanvas);
+  resizeCanvas();
+})();
+</script>
+</body>
+</html>

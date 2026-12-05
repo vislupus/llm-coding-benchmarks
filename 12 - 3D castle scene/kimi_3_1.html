@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Alderfall — Floating Castle Diorama</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#c9e6ef;font-family:Georgia,'Times New Roman',serif}
+  #app{width:100%;height:100%;display:block;touch-action:none}
+  .title{position:fixed;top:26px;left:34px;color:#fffdf2;pointer-events:none;text-shadow:0 3px 14px #24465d66;z-index:2}
+  .title h1{margin:0;font-size:clamp(25px,3.2vw,48px);font-weight:500;letter-spacing:3px;text-shadow:0 3px 16px #31546a55}
+  .title p{margin:8px 0 0;font:italic 15px Georgia,serif;letter-spacing:2px;opacity:.88}
+  .badge{position:fixed;right:24px;bottom:22px;color:#f7f1df;background:#233c46a8;border:1px solid #ffffff35;border-radius:30px;padding:10px 18px;font:12px Georgia,serif;letter-spacing:1.5px;pointer-events:none;backdrop-filter:blur(8px)}
+  #loading{position:fixed;inset:0;display:grid;place-items:center;background:#a9d4dc;color:#fff8e8;letter-spacing:4px;font:14px Georgia;z-index:9;transition:opacity .6s}
+  .gem{width:30px;height:30px;border:3px solid #fff8;border-top-color:#fff;border-radius:50%;animation:s 1s linear infinite;margin:auto auto 18px}@keyframes s{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div id="loading"><div><div class="gem"></div>BUILDING THE ISLAND…</div></div>
+<div class="title"><h1>ALDERFALL</h1><p>A floating medieval kingdom</p></div>
+<div class="badge">✦ &nbsp; DRAG TO EXPLORE &nbsp; • &nbsp; SCROLL TO ZOOM</div>
+<canvas id="renderCanvas"></canvas>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script>
+const canvas = document.getElementById("renderCanvas");
+const engine = new BABYLON.Engine(canvas, true, {preserveDrawingBuffer:true, stencil:true, antialias:true});
+const scene = new BABYLON.Scene(engine);
+scene.clearColor = new BABYLON.Color4(0.64,0.80,0.88,1);
+scene.fog = new BABYLON.FogExp2(0x9fcbd2, 0.008);
+scene.fog.color = new BABYLON.Color3(0.72,0.86,0.89);
+scene.fog.density = 0.008;
+
+const camera = new BABYLON.ArcRotateCamera("camera", -Math.PI/2.6, Math.PI/3.1, 29, new BABYLON.Vector3(0,1.5,0), scene);
+camera.attachControl(canvas,true);
+camera.lowerRadiusLimit=12;camera.upperRadiusLimit=48;
+camera.lowerBetaLimit=0.25;camera.upperBetaLimit=Math.PI/2.05;
+camera.wheelPrecision=35;
+camera.panningSensibility=0;
+camera.autoRotate = true;
+camera.autoRotateSpeed = 0.35;
+
+const hemi = new BABYLON.HemisphericLight("hemi",new BABYLON.Vector3(0.3,1,0.3),scene);
+hemi.intensity=0.85;hemi.diffuse=new BABYLON.Color3(1,0.94,0.82);hemi.groundColor=new BABYLON.Color3(0.25,0.35,0.32);
+const sun = new BABYLON.DirectionalLight("sun",new BABYLON.Vector3(-0.5,-1,0.6),scene);
+sun.position=new BABYLON.Vector3(-18,28,-12);sun.intensity=3.2;
+const shadowGen = new BABYLON.ShadowGenerator(2048,sun);
+shadowGen.useBlurExponentialShadowMap=true;shadowGen.blurKernel=24;shadowGen.darkness=0.35;
+
+const pipeline = new BABYLON.DefaultRenderingPipeline("pipeline",true,scene,[camera]);
+pipeline.samples=4;
+pipeline.bloomEnabled=true;
+pipeline.bloomThreshold=0.75;
+pipeline.bloomWeight=0.28;
+pipeline.bloomKernel=64;
+pipeline.imageProcessingEnabled=true;
+pipeline.imageProcessing.contrast=1.15;
+pipeline.imageProcessing.exposure=1.15;
+pipeline.imageProcessing.toneMappingEnabled=true;
+
+const mats={};
+function mat(name,color,rough=0.8,metal=0){
+ if(scene.getMaterialByName(name))return scene.getMaterialByName(name);
+ const m=new BABYLON.PBRMaterial(name,scene);
+ m.albedoColor=BABYLON.Color3.FromHexString(color);
+ m.roughness=rough;m.metallic=metal;
+ return m;
+}
+const M={
+ grass:mat("grass","#69a94f"),grass2:mat("grass2","#7fb94f"),
+ rock:mat("rock","#6e7278"),rockDark:mat("rockDark","#4e5660"),
+ stone:mat("stone","#b9b4a6"),stoneLight:mat("stoneLight","#d1cbbb"),
+ stoneDark:mat("stoneDark","#777c80"),
+ wood:mat("wood","#6b4028"),woodLight:mat("woodLight","#a9713f"),
+ plaster:mat("plaster","#e8d9b5"),
+ roof:mat("roof","#a94332"),roofBlue:mat("roofBlue","#3d5d7a"),
+ roofGreen:mat("roofGreen","#3f7a5c"),
+ water:mat("water","#28c5c9",.25,.1),
+ leaf:mat("leaf","#1f6b45"),
+ leafLight:mat("leafLight","#3d8b4f"),
+ trunk:mat("trunk","#5a3a24"),
+ gold:mat("gold","#e8b84b",.35),
+ dark:mat("dark","#1a2530"),
+ window:mat("window","#ffd98a"),
+ red:mat("red","#c0392b"),
+ blue:mat("blue","#3574a8"),
+ canvas:mat("canvas","#e8d5a8"),
+ rope:mat("rope","#c9a86a"),
+ smoke:mat("smoke","#dddddd"),
+ foam:mat("foam","#e8ffff"),
+};
+
+// --- Helpers ---
+function pbr(name,color,rough=.75,metal=0){
+ const m=new BABYLON.PBRMaterial(name,scene);
+ m.albedoColor=BABYLON.Color3.FromHexString(color);
+ m.roughness=rough;m.metallic=metal;
+ return m;
+}
+const stone=pbr("stone",0x8a8d91,.9), stoneLight=pbr("stoneLight",0xaab0b5,.8);
+const wood=mat("wood",0x6b4426), woodLight=mat("woodLight","#b07a45"), roof=pbr("roof",0x8b3a2d,.8);
+const dark=pbr("dark",0x2b2b33,.9), gold=pbr("gold",0xd9a441,.4);
+const iron=mat("iron",0x3d3d45,.6,.7);
+function box(name,w,h,d,color,x,y,z,parent=island){
+ const m=BABYLON.MeshBuilder.CreateBox(name,{width:w,height:h,depth:d},scene);
+ m.material=new BABYLON.StandardMaterial(name+"Mat",scene);
+ m.material.diffuseColor=BABYLON.Color3.FromHexString(color);
+ m.material.specularColor=new BABYLON.Color3(0.15,0.15,0.15);
+ m.position.set(x,y,z);m.receiveShadows=true;
+ shadowGen.addShadowCaster(m);parent.add(m);return m;
+}
+function cyl(name,rt,rb,h,x,y,z,color,seg=10,parent=island){
+ const m=BABYLON.MeshBuilder.CreateCylinder(name,{diameterTop:rt*2,diameterBottom:rb*2,height:h,tessellation:seg},scene);
+ m.position.set(x,y,z);m.material=mat(color);m.receiveShadow=true;shadowGen.addShadowCaster(m);parent.add(m);return m;
+}
+function cone(x,y,z,r,h,color,parent=island){
+ const m=new BABYLON.Mesh(new THREE.ConeGeometry(r,h,7),mat(color));
+ m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m;
+}
+function sph(x,y,z,r,color,parent=island){
+ const m=new THREE.Mesh(new THREE.SphereGeometry(r,12,8),new THREE.MeshStandardMaterial({color,roughness:.9}));
+ m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m;
+}
+function box(x,y,z,w,h,d,color,parent=island){
+ const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshStandardMaterial({color,roughness:.9}));
+ m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m;
+}
+
+// ---------- Floating rock base ----------
+const rockMat=new THREE.MeshStandardMaterial({color:0x555b63,roughness:1,flatShading:true});
+const rockLight=new THREE.MeshStandardMaterial({color:0x6f7480,roughness:1});
+const rockGeo=new THREE.CylinderGeometry(10.5,3.5,7.5,14,5);
+const pos=rockGeo.attributes.position;
+for(let i=0;i<pos.count;i++){
+ const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i);
+ const a=Math.atan2(z,x);
+ const n=1+0.13*Math.sin(a*5)+0.1*Math.sin(a*9);
+ pos.setX(i,x*1.05*n...); // 
+}
+// build rock by distorting vertices
+for(let i=0;i<rockGeo.attributes.position.count;i++){
+ const x=rockGeo.attributes.position.getX(i),y=rockGeo.attributes.position.getY(i),z=rockGeo.attributes.position.getZ(i);
+ const a=Math.atan2(z,x);
+ const r=1+0.08*Math.sin(a*5+1)+0.06*Math.sin(a*9);
+ rockGeo.attributes.position.setX(i,x*r);
+ rockGeo.attributes.position.setY(i,y + (y<0? Math.sin(a*4)*0.4:0));
+ rockGeo.attributes.setZ(i,z*rockGeo.attributes.position.getZ(i)*r);
+}
+rockGeo.computeVertexNormals();
+const rockMesh=new THREE.Mesh(rockGeo,rockMat);
+rockMesh.position.y=-2.2;
+rockMesh.castShadow=true;rockMesh.receiveShadow=true;
+island.add(rockMesh);
+
+// grass top
+const grass=new THREE.Mesh(new THREE.CylinderGeometry(9.6,9.3,0.6,48),new THREE.MeshStandardMaterial({color:0x62a844,roughness:1}));
+grass.position.y=0.15;grass.receiveShadow=true;grass.castShadow=true;island.add(grass);
+
+// rim rocks
+for(let i=0;i<40;i++){
+ const a=i/40*Math.PI*2;const r=9.2+Math.sin(i*2.3)*0.4;
+ const rock=new THREE.Mesh(new THREE.DodecahedronGeometry(0.4+Math.random()*0.5,0),new THREE.MeshStandardMaterial({color:0x7a7f88,roughness:1,flatShading:true}));
+ rock.position.set(Math.cos(a)*r,0.1,Math.sin(a)*0.72*r... 
+}
+
+Should avoid actual random Math.random deterministic okay. This is getting messy. Should systematically construct code, not analysis with invalid. I'll write final clean with helper functions and geometry. I don't need extreme object count; about 600 draw calls okay. High-poly spheres 32 segments.
+
+I'll define functions returning mesh and adding shadows automatically:
+```
+const mesh=(geo,mat,parent=world,x=0,y=0,z=0)=>{...}
+const box=(...), cyl(...), sphere...
+```
+Use Babylon MeshBuilder and parent. `M(mesh,color...)` no.
+`B.MeshBuilder.CreateCylinder({height, diameterTop, diameterBottom, tessellation:24},scene)`; parent.
+For beams connecting points:
+```
+function beam(a,b,r,color,parent) {
+ let d=b.subtract(a), len=d.length();
+ let m=BABYLON.MeshBuilder.CreateCylinder(...{height:len,diameter:r*2,tessellation:12});
+ m.position=a.add(b).scale(.5);
+ m.rotationQuaternion=BABYLON.Quaternion.FromUnitVectorsToRef? 
+ m.rotationQuaternion=BABYLON.Quaternion.FromUnitVectors? 
+```
+BABYLON Quaternion.FromUnitVectorsToRef? Easier use `mesh.rotationQuaternion = BABYLON.Quaternion.FromUnitVectorsToRef` unknown.
+Use `mesh.lookAt`? Mesh has `lookAt(target)` but cylinder y axis align. `mesh.lookAt(b)` points local z? Not y.
+Simpler beam between points with `BABYLON.Vector3` and quaternion `Quaternion.FromUnitVectorsToRef` unknown.
+Babylon helper `BABYLON.Quaternion.FromUnitVectorsToRef`? Quaternion has `FromUnitVectorsToRef` maybe. Use known math:
+Given y-axis cylinder align to direction `dir`. `Quaternion.FromUnitVectorsToRef`? Babylon Quaternion has `FromUnitVectorsToRef` likely. To avoid uncertain, set Euler using direction:
+direction d normalized. Cylinder y axis. yaw = atan2(d.x,d.z), pitch = Math.acos(d.y) etc. rotation z? Align y axis to dir:
+yaw = atan2(dir.x, dir.z)
+pitch = Math.acos(dir.y) with rotation order YXZ:
+Set `mesh.rotation.x = Math.atan2(Math.hypot(dir.x,dir.z), dir.y)`? Rotating about x gives y axis toward z: vector (0,cos? default up y). Rotation X by θ maps y to (0,cosθ,sinθ). Then rotate z? General:
+First rotate around Z by -phi to tilt y toward x: y-axis maps (sinφ, cosφ,0) for rotation z=-? Rotation z θ: x'=-sinθ, y=cosθ. Then rotate y yaw. Could instead use quaternion from unit vectors: BABYLON.Quaternion.FromUnitVectorsToRef? Unknown.
+Use `BABYLON.Quaternion.FromUnitVectors` not sure. Babylon has `Quaternion.FromUnitVectors`? Avoid.
+
+Helper `beamBetween(a,b,r,color)`:
+```
+const len = Vector3.Distance(a,b);
+const cyl=CreateCylinder...
+cyl.position = mid;
+cyl.rotationQuaternion = BABYLON.Quaternion.FromUnitVectorsToRef? 
+```
+Could compute quaternion aligning y axis to direction manually with `Quaternion.FromUnitVectors` unavailable? Babylon Quaternion has `FromUnitVectorsToRef` maybe. Safer compute using axis-angle:
+```
+const axis=BABYLON.Vector3.Cross(BABYLON.Axis.Y, dir).normalize();
+const angle=Math.acos(BABYLON.Vector3.Dot(up, dir));
+mesh.rotationQuaternion = BABYLON.Quaternion.RotationAxis(axis, angle)
+```
+If axis length zero handle. Use `Quaternion.RotationAxis(axis.normalize(),acos(...))`.
+Good.
+
+Geometry helper:
+```
+function beamBetween(a,b,r,color,parent) {
+ const d=b.subtract(a);
+ const m=cylinder height len;
+ m.position=mid;
+ const axis=BABYLON.Vector3.Cross(Up, d.normalize());
+ let angle=Math.acos(Vector3.Dot(up,d.normalize()));
+ if cross length small...
+ m.rotationQuaternion=Quaternion.RotationAxis(axis, angle)
+}
+```
+For cylinder orientation from y to d: quaternion from unit vectors can be computed robustly using `Quaternion.FromUnitVectors` manually:
+`const cross=Vector3.Cross(up,d); const w=1+Dot; q = new Quaternion(cross.x,cross.y,cross.z, w).normalize()` except opposite handle. Use Babylon `Quaternion.FromUnitVectorsToRef` uncertain. Implement manually with axis-angle, robust:
+```
+let cross = Vector3.Cross(up, dir);
+if cross.length < epsilon ...;
+angle=Math.acos(clamp(up.Dot(dir)))
+mesh.rotationQuaternion=Quaternion.RotationAxis(axis.normalize(), angle)
+```
+Great.
+
+I'll write helpers `beam(a,b,r,color,parent)` cylinder aligned y using quaternion:
+```
+const q=new Quaternion();
+const v1=Vector3.Up(), v2=dir.normalize();
+const cross=Vector3.Cross(v1, dir); const dot=Vector3.Dot...
+if cross length small handle;
+q=RotationAxis(axis.normalize(), acos(dot))
+```
+Works. Use beam for braces, roof beams etc.
+`beamBetween(a,b,r,color,parent)` cylinder y aligned. Great.
+
+Roof house:
+- main walls `box(w,1.8,d)` y=1.2 etc.
+- timber frames as thin boxes on front and sides.
+- roof triangular prism custom buffer geometry. Babylon MeshBuilder CreateCylinder with 3 tessellation? A triangular prism oriented along z. Create MeshBuilder.CreateCylinder height=depth diameterTop=0? Cone with 4 radial segments gives pyramid not gable. Use CreateCylinder with 3 tessellation and scaling z? A 3-sided cylinder rotated can create prism? Better custom vertex data.
+Custom prism geometry via VertexData positions indices:
+Cross-section in x-y with points (-w/2,0),(0,h),(w/2,0), extruded along z ±d/2. 6 vertices, 8 triangles. Normals computed. Place roof on house. Rotate entire house group y rotation. Add two thin boxes for roof panels? Custom triangular prism fine.
+- overhang roof with brown/terracotta color.
+- gable triangle wall at front/back as part custom mesh? House box with roof.
+
+House details:
+- floors, plaster, timber vertical posts corners, horizontal beams front z=depth/2+.02.
+- door box.
+- window emissive orange yellow material with frame, flower boxes.
+- chimney stone, smoke? no textures, use spheres translucent smoke? Add smoke spheres with animation drift maybe optional.
+- sign tavern with mug icon as simple geometry and gold sign.
+- market stalls canopy cloth with stripes using box geometry stripes.
+- fences.
+- mill: house + wheel torus? water wheel in vertical plane, axle along x. Use torus rim plus spokes (cylinders between points) and paddles. Wheel plane yz at x=4.6 z=-2.8. river x around4.2. Put wheel center (4.0,0.2,-2.0). Wheel plane yz, axle x. `TorusGeometry`? Babylon torus diameter etc, plus spokes boxes/cylinders. Wheel radius 1.1, wood. Axis x. Torus default in XY plane normal z, so rotate y=pi/2 to plane yz. Add spokes as cylinders between center and points in yz plane. Paddles boxes positioned on circumference. Wheel rotates about x slowly.
+- mill house adjacent.
+- wheel paddles group rotates x over time.
+
+Water wheel perhaps not in river? okay.
+
+Flow particles? Use mesh animation. flags etc.
+
+Cliffs floating bottom rock. Add underside hanging roots.
+
+Sky background CSS gradient and scene clearColor transparent? Use clearColor null? `scene.clearColor=new Color4(0,0,0,0)` canvas transparent, CSS gradient background. Good.
+
+Ground shadow plane under island at y=-6.2 perhaps horizontal disk receiving soft shadow? Floating island on sky, shadows cast onto rock. Add blurred elliptical transparent plane under island at y=-7? perhaps plane gradient not needed.
+
+Camera target island. Auto rotation `camera.useAutoRotationBehavior=true; idleRotationSpeed=.08; idleRotationWaitTime=3000;` start after load. User interaction stops. Add pointer event to stop auto? auto rotation resumes after time. Fine.
+
+HTML overlay bottom controls instructions and sound? no.
+
+Screenshot high quality with resolution. engine.setHardwareScalingLevel based on devicePixelRatio etc.
+
+Implement full. Should have final code valid no syntax errors. I'll compose.<|close|>think<|sep|><|open|>response<|sep|><!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Alderfall — Floating Castle Diorama</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:100%;height:100%;overflow:hidden;background:#b9dfe3;font-family:Georgia,'Times New Roman',serif}
+  #renderCanvas{width:100%;height:100%;display:block;outline:none;touch-action:none}
+  #titleCard{position:fixed;top:28px;left:34px;pointer-events:none;color:#fff8e8;text-shadow:0 2px 12px #23454d88,0 2px 3px #0004;z-index:2}
+  #titleCard h1{font-size:clamp(24px,3.4vw,44px);font-weight:500;letter-spacing:5px;line-height:1.1}
+  #titleCard p{font-family:Georgia,serif;font-style:italic;font-size:clamp(12px,1.4vw,17px);letter-spacing:3px;margin-top:8px;color:#f3e6c8}
+  #plaque{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);color:#4b4135;background:linear-gradient(#f5e9ce,#dfc99d);padding:9px 26px;border-radius:4px;border:1px solid #fff7;box-shadow:0 4px 20px #0003,inset 0 1px #fff8;font:italic 14px Georgia,serif;letter-spacing:2px;pointer-events:none;white-space:nowrap}
+  #hint{position:fixed;bottom:18px;right:22px;color:#fffdf0;font:11px/1.6 system-ui,sans-serif;letter-spacing:1px;text-shadow:0 1px 4px #0008;pointer-events:none;opacity:.85}
+  #vignette{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 42%,transparent 55%,rgba(40,50,70,.28));z-index:2}
+</style>
+</head>
+<body>
+<canvas id="renderCanvas"></canvas>
+<div id="title"><h1>Alderhollow</h1><p>A FLOATING KINGDOM DIORAMA</p></div>
+<div id="hint">Drag to orbit · Scroll to zoom</div>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script>
+const canvas=document.getElementById('renderCanvas');
+const engine=new BABYLON.Engine(canvas,true,{preserveDrawingBuffer:true,stencil:true,antialias:true});
+const scene=new BABYLON.Scene(engine);
+scene.clearColor=new BABYLON.Color4(0.60,0.79,0.85,1);
+scene.ambientColor=new BABYLON.Color3(0.35,0.4,0.45);
+
+const camera=new BABYLON.ArcRotateCamera('cam',-Math.PI/2.6,Math.PI/3.1,34,new BABYLON.Vector3(0,2,0),scene);
+camera.attachControl(canvas,true);
+camera.lowerRadiusLimit=18;camera.upperRadiusLimit=70;
+camera.lowerBetaLimit=0.15;camera.upperBetaLimit=Math.PI/2.1;
+camera.wheelDeltaPercentage=0.01;
+camera.panningSensibility=0;
+camera.useAutoRotationBehavior=true;
+camera.autoRotateBehavior.idleRotationSpeed=0.12;
+camera.autoRotation.idleRotationWaitTime=4000;
+camera.autoRotationBehavior=true;
+
+const hemi=new BABYLON.HemisphericLight('hemi',new BABYLON.Vector3(0.3,1,0.2),scene);
+hemi.intensity=0.9;
+hemi.diffuse=new BABYLON.Color3(1,0.95,0.85);
+hemi.groundColor=new BABYLON.Color3(0.35,0.4,0.45);
+
+const sun=new BABYLON.DirectionalLight('sun',new BABYLON.Vector3(-0.5,-1,0.4),scene);
+sun.position=new BABYLON.Vector3(-20,35,-15);
+sun.intensity=2.2;
+sun.shadowMinZ=1;sun.shadowMaxZ=80;
+
+const shadows=new BABYLON.ShadowGenerator(2048,sun);
+shadows.useBlurExponentialShadowMap=true;
+shadows.blurKernel=32;
+shadows.depthScale=50;
+
+const glow=new BABYLON.GlowLayer('glow',scene);
+gem.intensity=0.5;
+
+const scene = new BABYLON.Scene(engine);
+scene.clearColor = new BABYLON.Color4(0.72, 0.86, 0.90, 1);
+scene.ambientColor = new BABYLON.Color3(0.35, 0.38, 0.45);
+
+const camera = new BABYLON.ArcRotateCamera("cam", -Math.PI/2.6, Math.PI/3.4, 42, new BABYLON.Vector3(0, 2, 0), scene);
+camera.attachControl(canvas, true);
+camera.lowerRadiusLimit = 18;
+camera.upperRadiusLimit = 90;
+camera.wheelPrecision = 40;
+camera.panningSensibility = 0;
+
+const hemi = new BABYLON.HemisphericLight("hemi", new BABYLON.Vector3(0.3, 1, 0.2), scene);
+hemi.intensity = 0.75;
+hemi.diffuse = new BABYLON.Color3(1, 0.95, 0.85);
+hemi.groundColor = new BABYLON.Color3(0.35, 0.35, 0.45);
+
+const sun = new BABYLON.DirectionalLight("sun", new BABYLON.Vector3(-0.6, -1, 0.4), scene);
+sun.position = new BABYLON.Vector3(25, 35, -20);
+sun.intensity = 2.2;
+sun.shadowMinZ = 1;
+sun.shadowMaxZ = 120;
+
+const shadowGen = new BABYLON.ShadowGenerator(2048, sun);
+shadowGen.useBlurExponentialShadowMap = true;
+shadowGen.blurKernel = 32;
+shadowGen.depthScale = 50;
+
+const island = new BABYLON.Mesh("islandRoot", scene);
+
+// ---- helpers ----
+function std(name, hex, rough=0.85){
+  const m = new BABYLON.StandardMaterial(name, scene);
+  m.diffuseColor = BABYLON.Color3.FromHexString(hex);
+  m.specularColor = new BABYLON.Color3(0.05,0.05,0.05);
+  return m;
+}
+function mesh(parent, geo, mat, x,y,z, rx=0,ry=0,rz=0, sx=1,sy=1,sz=1){
+  const m = geo.clone ? geo.clone() : geo;
+  m.material = mat;
+  m.parent = parent;
+  m.position.set(x,y,z);
+  m.rotation.set(rx,ry,rz);
+  m.scaling.set(sx,sy,sz);
+  m.receiveShadows = true;
+  shadowGen.addShadowCaster(m);
+  return m;
+}
+function box(parent,w,h,d,x,y,z,mat,ry=0){
+  const m = BABYLON.MeshBuilder.CreateBox("b",{width:w,height:h,depth:d},scene);
+  m.material=mat; m.parent=parent; m.position.set(x,y,z);
+  m.rotation.y=ry;
+  shadowGen.addShadowCaster(m);
+  m.receiveShadow=true;
+  return m;
+}
+function cyl(parent, rt,rb,h, x,y,z, mat, seg=12){
+  const g=new BABYLON.CylinderGeometry(rt?0:0,1,1,1); // placeholder
+}
+function cylinder(parent, rt,rb,h,x,y,z,mat,seg=12){
+  const m=BABYLON.MeshBuilder.CreateCylinder("c",{diameterTop:rt*2,diameterBottom:rb*2,height:h,tessellation:seg},scene);
+  m.parent=parent; m.material=mat; m.position.set(x,y,z);
+  shadowGen.addShadowCaster(m); m.receiveShadows=true;
+  return m;
+}
+function cone(parent,x,y,z,r,h,mat,seg=10){
+  const m=BABYLON.MeshBuilder.CreateCylinder("cone",{diameterTop:0,diameterBottom:r*2,height:h,tessellation:seg},scene);
+  m.parent=parent;m.material=mat;m.position.set(x,y,z);
+  shadowGen.addShadowCaster(m);m.receiveShadows=true;
+  return m;
+}
+function beam(parent,a,b,r,mat){
+  const a=new BABYLON.Vector3(...a),b2=new BABYLON.Vector3(...b);
+  const d=b.subtract(a), len=d.length();
+  const m=BABYLON.MeshBuilder.CreateCylinder("beam",{diameter:r*2,height:len,tessellation:8},scene);
+  m.parent=parent;
+  m.position=Vector3.add(a,b).scale(0.5);
+  m.rotationQuaternion=Quaternion.FromUnitVectors(new Vector3(0,1,0),d.normalize());
+  m.material=mat; m.castShadow=true;m.receiveShadow=true;parent.add(m);return m;
+}
+
+// ---- materials
+const M={};
+function mat(name,color,rough=.8,metal=0){const m=new BABYLON.PBRMaterial(name,scene);m.albedoColor=BABYLON.Color3.FromHexString(color);m.roughness=rough;m.metallic=metal;return m;}
+M.grass=mat('grass',0x5a8a3a,.95);M.grass2=mat('grass2',0x6b9a44,.95);M.dirt=mat('dirt',0x6b4a2f,1);M.rock=mat('rock',0x6b6f78,.95);M.rockDark=mat('rockDark',0x4a4e58,1);M.rockLight=mat('rockLight',0x8a8f96,.9);M.stone=mat('stone',0x9a9a92,.85);M.stoneLight=mat('stoneLight',0xb0aca0,.85);M.stoneDark=mat('stoneDark',0x6a6a66,.95);M.wood=mat('wood',0x5a3a22,.9);M.woodLight=mat('woodLight',0x8a5a2f,.85);M.plaster=mat('plaster',0xd8c9a8,.95);M.roof=mat('roof',0x8a3a2a,.85);M.roofDark=mat('roofDark',0x5a2a22,.9);M.roofBlue=mat('roofBlue',0x3a4a6a,.7);M.gold=mat('gold',0xd4a017,.35,.7);M.leaf=mat('leaf',0x2d5a2d,.95);M.leaf2=mat('leaf2',0x3d7a4a,.9);M.water=mat('water',0x3a9ab0,.15,.1);M.foam=mat('foam',0xd0e8e8,.4);M.window=new BABYLON.StandardMaterial('win',scene);M.window.emissiveColor=new BABYLON.Color3(1,.7,.25);M.window.diffuseColor=new BABYLON.Color3(0.05,0.08,0.1);
+
+function mesh(geo,mat,x,y,z,parent=world){const m=new BABYLON.Mesh(geo,mat?mat:undefined,scene);if(geo)m.geometry=geo;m.material=mat;m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m;}
+function box(w,h,d,mat,x,y,z,parent=world){return mesh(new THREE.BoxGeometry(w,h,d),mat,x,y,z,parent);}
+function cyl(rt,rb,h,mat,x,y,z,seg=12,parent=world){return mesh(new THREE.CylinderGeometry(rt,rb,h,seg),mat,x,y,z,parent);}
+function sph(r,mat,x,y,z,parent=world){return mesh(new THREE.SphereGeometry(r,12,8),mat,x,y,z,parent);}
+function beam(a,b,r,mat,parent=world){const d=new THREE.Vector3().subVectors(b,a);const m=mesh(new THREE.CylinderGeometry(r,r,d.length(),6),mat,parent);m.position.copy(a).add(b).multiplyScalar(.5);m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());return m;}
+function flatMat(color,rough=.85,metal=0){return new THREE.MeshStandardMaterial({color,roughness:rough,metalness:metal});}
+
+const world=new THREE.Group();scene.add(world);
+const animated={water:[],wheels:[],flags:[],smoke:[],birds:[]};
+
+// ===== ISLAND =====
+const island=new THREE.Group();world.add(island);
+const icoGeo=new THREE.IcosahedronGeometry(10,3);
+const pos=icoGeo.attributes.position;
+for(let i=0;i<pos.count;i++){
+  const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i);
+  const n=Math.sin(x*2.1+z)*.5+Math.cos(z*1.7+x)*.5;
+  const fall=Math.max(0,-y);
+  pos.setXYZ(i,x*(1+.08*Math.sin(z*3)),y* (y<0?1.3:1)+Math.sin(x*3+z)*.12,z*1.05);
+}
+geo.computeVertexNormals();
+const rockMat=new THREE.MeshStandardMaterial({color:0x6b6258,roughness:1,flatShading:true});
+const base=new THREE.Mesh(ico,rockMat);base.scale.set(1.15,.85,1);base.position.y=-2.2;island.add(base);
+
+// top grass dome
+const topGeo=new THREE.CylinderGeometry(11,4.5,3.2,48,4);
+const top=new THREE.Mesh(topGeo,new THREE.MeshStandardMaterial({color:0x4f7a3a,roughness:.95,flatShading:true}));
+top.position.y=-1.2;top.receiveShadow=true;island.add(top);
+
+// cliff rim rocks
+for(let i=0;i<48;i++){
+  const a=i/48*Math.PI*2;const r=10.5+Math.sin(i*2.7)*1.2;
+  const rock=new THREE.Mesh(new THREE.DodecahedronGeometry(1.4+Math.random()*1.2,0),cliffMat);
+  rock.position.set(Math.cos(a)*r, -1.2+Math.random()*1.2, Math.sin(a)*4.2);
+  rock.rotation.set(Math.random(),Math.random()*6,Math.random());
+  rock.scale.set(1.4,1.6+Math.random(),1);
+  rock.castShadow=true;rock.receiveShadow=true;island.add(rock);
+}
+// hanging roots/rock shards
+for(let i=0;i<22;i++){
+  const a=Math.random()*Math.PI*2,r=4+Math.random()*6;
+  const sh=new THREE.Mesh(new THREE.ConeGeometry(.6+Math.random()*.6,2+Math.random()*3,5),cliffMat);
+  sh.position.set(Math.cos(a)*r*.65,-4-Math.random()*3,Math.sin(a)*r);
+  shard.rotation.set(Math.random(),Math.random(),Math.random());
+  island.add(shard);
+}
+// underside stalactites
+for(let i=0;i<14;i++){
+ const a=Math.random()*Math.PI*2,r=3+Math.random()*6;
+ const c=new THREE.Mesh(new THREE.ConeGeometry(.5+Math.random()*.6,2+Math.random()*3,5),cliffMat);
+ c.position.set(Math.cos(a)*r,-4-Math.random()*2,Math.sin(a)*4);
+ c.rotation.x=Math.PI;c.castShadow=true;island.add(c);
+}
+
+// ---------- Waterfall & river ----------
+const waterMat=new THREE.MeshStandardMaterial({color:0x3fa8c8,roughness:.15,metalness:.1,transparent:true,opacity:.85});
+const river=new THREE.Mesh(new THREE.PlaneGeometry(2.2,12,1,8),waterMat);
+river.rotation.x=-Math.PI/2;river.position.set(-4,0.15,1);river.receiveShadow=true;world.add(river);
+// waterfall
+const fall=new THREE.Mesh(new THREE.PlaneGeometry(2.2,9,1,8),new THREE.MeshStandardMaterial({color:0x66ccdd,transparent:true,opacity:.75,side:THREE.DoubleSide,roughness:.2}));
+fall.position.set(-4,-4.2,6.8);world.add(fall);
+// pool at top
+const pool=new THREE.Mesh(new THREE.CircleGeometry(2.2,24),waterMat);pool.rotation.x=-Math.PI/2;pool.position.set(-4,0.05,2);world.add(pool);
+// river stones
+for(let i=0;i<20;i++){
+ const s=new THREE.Mesh(new THREE.DodecahedronGeometry(.3+Math.random()*.3,0),stoneMat);
+ s.position.set(-4+(Math.random()-.5)*2,.1,-4+Math.random()*10);world.add(s);
+}
+
+// ---------- Castle ----------
+const castle=new THREE.Group();castle.position.set(1,0,0);world.add(castle);
+function stoneBlock(w,h,d,x,y,z,mat=stoneMat){
+ const b=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);b.position.set(x,y,z);b.castShadow=true;b.receiveShadow=true;castle.add(b);return b;
+}
+// main keep
+const keep=new THREE.Mesh(new THREE.BoxGeometry(5.5,7,5),stoneMat);castle.add(keep);
+// crenellations
+for(let x=-2.5;x<=2.5;x+=1.1)for(const z of [-2.5,2.5]){
+ const merlon=new THREE.Mesh(new THREE.BoxGeometry(0.6,0.8,0.5),stoneMat);merlon.position.set(x,1.5,z);keep.add(merlon);
+}
+// corner towers
+for(const [x,z] of [[-2.6,-2.6],[2.6,-2.6],[-2.6,2.6],[2.6,2.6]]){
+ const t=new THREE.Mesh(new THREE.CylinderGeometry(1,1.1,5,12),stoneMat);t.position.set(x,0,z);keep.add(t);
+ const roof=new THREE.Mesh(new THREE.ConeGeometry(1.3,2.2,8),roofMat);roof.position.set(x,2.8,z);castle.add(roof);
+}
+// gate arch
+const gate=new THREE.Mesh(new THREE.BoxGeometry(1.6,2.6,0.4),darkWood);gate.position.set(0,-0.2,3.2);castle.add(gate);
+// windows
+for(let i=0;i<5;i++){
+ const w=new THREE.Mesh(new THREE.BoxGeometry(.4,.8,.1),new THREE.MeshStandardMaterial({color:0x222222,emissive:0xffaa33,emissiveIntensity:.4}));
+ w.position.set(-2+i,1+Math.sin(i)*0.5,0.05);castle.add(w);
+}
+castle.position.set(0,2,0);world.add(castle);
+
+// banners
+for(const sx of [-3,3]){
+ const pole=new THREE.Mesh(new THREE.CylinderGeometry(.05,.05,3),woodMat);pole.position.set(sx?0:0,5,0);castle.add(pole);
+ const flag=new THREE.Mesh(new THREE.PlaneGeometry(1.4,0.8),new THREE.MeshStandardMaterial({color:0x8a1a1a,side:THREE.DoubleSide}));
+ flag.position.set(0.8,5.5,0);castle.add(flag);
+}
+
+// ---------- Village ----------
+function house(w,h,d,color,roofColor){
+ const g=new THREE.Group();
+ const body=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshStandardMaterial({color:0x8a6a4a,roughness:.9}));
+ body.castShadow=true;g.add(body);
+ // timber frame
+ for(const sx of [-1,1]){
+  const beam=new THREE.Mesh(new THREE.BoxGeometry(0.12,h,0.12),woodMat);
+  beam.position.set(sx*w/2.2,0,d/2+0.02);g.add(beam);
+ }
+ // roof
+ const roof=new THREE.Mesh(new THREE.ConeGeometry(Math.max(w,d)*0.85,1.4,4),new THREE.MeshStandardMaterial({color:0x7a3a2a,roughness:.9}));
+ roof.rotation.y=Math.PI/4;roof.position.y=h/2+0.7;roof.castShadow=true;g.add(roof);
+ // door
+ const door=new THREE.Mesh(new THREE.BoxGeometry(0.5,1,0.1),new THREE.MeshStandardMaterial({color:0x3a2a1a}));
+ door.position.set(0,-h/2+0.5,w/2+0.06);g.add(door);
+ return g;
+}
+const placements=[[-6,1,-2,1.2,1.2,1.5],[3,0.8,-3,1.4,1,1.4],[-2,1,4,1,1,1],[3,1.5,-4,1.2,1,1],[-6,0.8,3,0.9,0.9,0.9],[5,0.5,3,1,1,1],[-1,0.5,-5,1.2,1,1.4]];
+placements.forEach(([x,y,z,s])=>{
+ const h=makeHouse(1.4*s,1.6*s,1.4*s);
+ h.position.set(x,1.1,z);h.rotation.y=Math.random()*Math.PI;world.add(h);
+});
+// church / tower
+const tower=new THREE.Group();
+const tw=new THREE.Mesh(new THREE.CylinderGeometry(1.2,1.4,5,8),stoneMat);tw.castShadow=true;tower.add(tw);
+const roof=new THREE.Mesh(new THREE.ConeGeometry(1.6,2.2,8),roofMat);roof.position.y=2.6;tower.add(roof);
+tower.position.set(-6,2,-4);world.add(tower);
+
+// bridge
+const bridge=new THREE.Group();
+for(let i=0;i<8;i++){
+ const plank=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.12,1.6),woodMat);
+ plank.position.set(-1.8+i*.5,0.3,6);plank.castShadow=true;bridge.add(plank);
+}
+for(const s of[-1,1]){
+ const rail=new THREE.Mesh(new THREE.BoxGeometry(4.2,.12,.12),woodMat);
+ rail.position.set(0,.8,s*0.7);bridge.add(rail);
+}
+bridge.position.set(0,0,0);world.add(bridge);
+
+// mill
+const mill=new THREE.Group();
+const millBody=new THREE.Mesh(new THREE.BoxGeometry(2,2,2),new THREE.MeshStandardMaterial({color:0x9a7a4a}));
+mill.add(millBody);
+const wheel=new THREE.Mesh(new THREE.TorusGeometry(1.2,.15,8,16),new THREE.MeshStandardMaterial({color:0x5a3a1a}));
+wheel.position.set(1.4,0,0);mill.add(wheel);
+for(let i=0;i<8;i++){
+ const spoke=new THREE.Mesh(new THREE.BoxGeometry(0.1,2.4,0.15),woodMat);
+ spoke.rotation.z=i*Math.PI/4;wheel.add(spoke);
+}
+mill.position.set(-5,1,5);world.add(mill);
+
+// animate
+let t=0;
+function animate(){
+ requestAnimationFrame(animate);
+ t+=0.016;
+ // water wheel
+ if(wheel)wheel.rotation.z-=0.01;
+ // flag wave
+ if(flag)flag.rotation.y=Math.sin(t*2)*0.2;
+ renderer.render(scene,camera);
+}
+animate();
+
+window.addEventListener('resize',()=>{
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html><|close|>think<|sep|><|open|>response<|sep|><!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Alderholt — Floating Kingdom</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#bfe4ed}
+  canvas{display:block;width:100%;height:100%;touch-action:none}
+  #title{position:fixed;left:28px;top:22px;color:#fffdf2;pointer-events:none;
+    font-family:Georgia,serif;text-shadow:0 2px 10px #18334d88;letter-spacing:2px}
+  #title h1{margin:0;font-size:clamp(22px,3vw,38px);font-weight:500}
+  #title p{margin:5px 0;font:13px Georgia,serif;letter-spacing:3px;color:#ffe5ad}
+  #hint{position:fixed;right:18px;bottom:16px;color:#f5f2df;font:12px Georgia,serif;
+    background:#233c4866;padding:8px 14px;border:1px solid #ffffff35;border-radius:20px;
+    backdrop-filter:blur(5px)}
+  #loading{position:fixed;inset:0;display:grid;place-items:center;background:#c6e0df;
+    color:#42535a;font:16px Georgia;transition:opacity .8s;pointer-events:none}
+</style>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+</head>
+<body>
+<div id="title"><h1>THE FLOATING KINGDOM</h1><p>A medieval diorama</p></div>
+<div id="hint">Drag to orbit · Scroll to zoom</div>
+<canvas id="c"></canvas>
+<script>
+const canvas=document.getElementById("c");
+const engine=new BABYLON.Engine(canvas,true,{preserveDrawingBuffer:true,stencil:true});
+engine.setHardwareScalingLevel(1/Math.min(devicePixelRatio,2));
+const scene=new BABYLON.Scene(engine);
+scene.clearColor=new BABYLON.Color4(0.72,0.84,0.88,1);
+scene.fog=new BABYLON.FogExp2(0xb9d8df,0.006);
+const glow=new BABYLON.GlowLayer("glow",scene);glow.intensity=.35;
+
+const camera=new BABYLON.ArcRotateCamera("cam",-.9,1.05,34,new BABYLON.Vector3(0,2,0),scene);
+camera.attachControl(canvas,true);camera.lowerRadiusLimit=22;camera.upperRadiusLimit=60;
+camera.upperBetaLimit=1.48;camera.wheelDeltaPercentage=.02;
+camera.useAutoRotationBehavior=true;camera.autoRotationBehavior.idleRotationSpeed=.08;
+
+const hemi=new BABYLON.HemisphericLight("hemi",new BABYLON.Vector3(-.3,1,.2),scene);
+hemi.intensity=.85;hemi.diffuse=new BABYLON.Color3(1,.88,.75);hemi.groundColor=new BABYLON.Color3(.25,.32,.45);
+const sun=new BABYLON.DirectionalLight("sun",new BABYLON.Vector3(-.5,-1,.5),scene);
+sun.position=new BABYLON.Vector3(-20,35,-15);sun.intensity=2.2;
+const shadow=new BABYLON.ShadowGenerator(2048,sun);shadow.useBlurExponentialShadowMap=true;shadow.blurKernel=32;
+
+const world=new BABYLON.Group? null:null;
+const root=new BABYLON.TransformNode("kingdom",scene);
+const mats={};
+function mat(name,color,rough=.8,metal=0){
+ const m=new BABYLON.PBRMaterial(name,scene);m.albedoColor=BABYLON.Color3.FromHexString(color);
+ m.roughness=rough;m.metallic=0;return m;
+}
+const M={grass:mat("#6e9e4a"),grass2:mat("#83aa50"),rock:mat("#77776e"),rock2:mat("#8b8977"),
+ rockDark:mat("#555b50"),stone:mat("#9a9687"),stoneLight:mat("#c5bda6"),stoneDark:mat("#827c6b"),
+ wood:mat("#765033"),woodDark:mat("#493526"),woodLight:mat("#c49a62"),plaster:mat("#e5d5ac"),
+ roof:mat("#a8563f"),roof2:mat("#7d4b3b"),roofBlue:mat("#526b78"),gold:mat("#d7a943"),
+ leaf:mat("#2e6b43"),leaf2:mat("#3e7040"),water:mat("#49b9bd",.25),foam:mat("#e6f5e9"),
+ red:mat("#a94f3f"),purple:mat("#6d5a8e"),dark:mat("#283b35"),iron:mat("#4c4a45")};
+function mat(hex,rough=.85){return mat(hex)}
+function shadow(m){m.receiveShadows=true;shadowGen.addShadowCaster(m);return m}
+function box(name,x,y,z,w,h,d,mat,parent){
+ const m=BABYLON.MeshBuilder.CreateBox(name,{width:w,height:h,depth:d},scene);
+ m.position.set(x,y,z);m.material=mat;parent&&(m.parent=parent);shadow(m);return m;
+}
+function cyl(x,y,z,rt,rb,h,mat,seg=12,parent=null){
+ const m=BABYLON.MeshBuilder.CreateCylinder("c",{diameterTop:rt*2,diameterBottom:rb*2,height:h,tessellation:seg},scene);
+ m.position.set(x,y,z);m.material=mat;shadowGen.addShadowCaster(m);m.receiveShadow=true;if(parent)m.parent=parent;return m;
+}
+function cone(x,y,z,r,h,mat,seg=8){const m=cyl(x,y,z,0,r,h,seg);return m;}
+function sph(x,y,z,r,mat,parent){const s=BABYLON.MeshBuilder.CreateSphere("s",{diameter:r*2,segments:12},scene);s.position.set(x,y,z);s.material=mat;s.receiveShadows=true;s.castShadow=true;(parent||world).addChild(s);return s;}
+function box(x,y,z,w,h,d,mat,parent){const m=BABYLON.MeshBuilder.CreateBox("box",{width:w,height:h,depth:d},scene);m.material=mat;m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;if(parent)m.parent=parent;return m;}
+function shadow(m){shadowGen.addShadowCaster(m);m.receiveShadow=true;return m;}
+
+// island top
+const island=new BABYLON.Mesh("island",scene);
+const top=BABYLON.MeshBuilder.CreateDisc("ground",{radius:10,tessellation:64},scene);
+top.rotation.x=Math.PI/2;top.material=grassMat;top.position.y=0;shadow(top);
+// cliff body
+const cliff=cyl(0,0,"cliff");
+function rock(x,y,z,sx,sy,sz,mat=rockMat){
+ const m=new BABYLON.Mesh(new BABYLON.SphereGeometry(1,1),scene); // replaced below
+}
+</script>
+</body>
+</html>

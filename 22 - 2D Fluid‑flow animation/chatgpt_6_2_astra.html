@@ -1,0 +1,597 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vortex Tube — Interactive Fluid Simulation</title>
+<style>
+  :root {
+    color-scheme: dark;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: #0a1018;
+    color: #e1edf4;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { width: min(1120px, 95vw); margin: clamp(16px, 5vh, 54px) auto; }
+  h1 { margin: 4px 0 6px; font-size: clamp(26px, 4vw, 42px); font-weight: 650; }
+  p { color: #aebfce; line-height: 1.5; }
+  .eyebrow, .ends {
+    font: 11px ui-monospace, monospace;
+    letter-spacing: .13em;
+    text-transform: uppercase;
+    color: #83bbce;
+  }
+  .panel {
+    background: #111c28; border: 1px solid #2a3c4c;
+    border-radius: 14px; overflow: hidden;
+  }
+  .ends, .readout, .controls {
+    display: flex; align-items: center; gap: 12px;
+    padding: 12px 16px;
+  }
+  .ends, .readout { justify-content: space-between; }
+  #tank { background: #101b28; aspect-ratio: 3 / 1; }
+  #tank canvas {
+    display: block; width: 100% !important; height: auto !important;
+    cursor: grab; touch-action: none;
+  }
+  #tank canvas:active { cursor: grabbing; }
+  .readout { flex-wrap: wrap; border-bottom: 1px solid #2a3c4c; }
+  .legend { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  #key { width: 92px; height: 8px; border-radius: 5px; }
+  #hud { color: #a5c1cf; font: 12px ui-monospace, monospace; }
+  .controls { flex-wrap: wrap; align-items: flex-end; gap: 16px 20px; }
+  .stack { display: grid; gap: 6px; color: #c5d6e0; font-size: 13px; }
+  output { color: #79d9ec; font-variant-numeric: tabular-nums; }
+  input { accent-color: #61cadd; }
+  input[type=range] { width: 130px; margin: 5px 0; }
+  select, button {
+    background: #192a39; color: #e1edf4; border: 1px solid #395164;
+    border-radius: 6px; padding: 7px 10px; font: inherit;
+  }
+  button { font-size: 13px; cursor: pointer; }
+  button:hover, select:hover { border-color: #70b4c8; }
+  .checks { display: grid; gap: 4px; font-size: 13px; }
+  .buttons { display: flex; gap: 6px; }
+  .help { font-size: 13px; }
+  .help b { color: #daeaf1; }
+</style>
+</head>
+<body>
+<main>
+  <div class="eyebrow">Flow lab / D2Q9 lattice Boltzmann</div>
+  <h1>Vortex tube</h1>
+  <p>Watch a von Kármán vortex street develop behind a movable obstacle.</p>
+
+  <section class="panel">
+    <div class="ends"><span>Velocity inlet →</span><span>Pressure outlet →</span></div>
+    <div id="tank"></div>
+
+    <div class="readout">
+      <div class="legend">
+        <span id="keyL"></span><i id="key"></i><span id="keyR"></span>
+      </div>
+      <span id="hud">Starting flow…</span>
+    </div>
+
+    <div class="controls">
+      <label class="stack">Obstacle
+        <select id="shape">
+          <option value="circle">Circle</option>
+          <option value="ellipse">Ellipse</option>
+          <option value="rectangle">Rectangle</option>
+        </select>
+      </label>
+      <label class="stack">
+        <span>Size <output id="sizeOut"></output></span>
+        <input id="size" type="range" min="12" max="28" step="0.5" value="18">
+      </label>
+      <label class="stack">
+        <span>Rotation <output id="angleOut"></output></span>
+        <input id="angle" type="range" min="0" max="360" step="any" value="0">
+      </label>
+      <label class="stack">Color field
+        <select id="field">
+          <option value="curl">Signed vorticity</option>
+          <option value="speed">Flow speed</option>
+        </select>
+      </label>
+      <div class="checks">
+        <label><input type="checkbox" id="traces" checked> Flow tracers</label>
+        <label><input type="checkbox" id="vectors"> Velocity arrows</label>
+      </div>
+      <div class="buttons">
+        <button id="pause" type="button">Pause</button>
+        <button id="reset" type="button">Reset demo</button>
+      </div>
+    </div>
+  </section>
+
+  <p class="help">
+    <b>Drag</b> to move, <b>Shift-drag</b> to turn, or <b>scroll</b> over the
+    tube to resize. Click an empty spot to place the obstacle there.
+    For the clearest street, leave several obstacle widths of open water downstream.
+    Re is based on peak inlet speed and the obstacle’s projected height.
+  </p>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/p5@1.11.3/lib/p5.min.js"></script>
+<script>
+(() => {
+  "use strict";
+
+  const $ = id => document.getElementById(id);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const TAU = 2 * Math.PI;
+
+  // One lattice cell is one length unit; one solver step is one time unit.
+  // A one-cell halo lets the hot streaming loop use direct neighbor reads.
+  const W = 288, H = 96, S = W + 2, N = S * (H + 2), SCALE = 4;
+  const U0 = 0.075, NU = 0.012;
+  const ex  = [0, 1, 0,-1, 0, 1,-1,-1, 1];
+  const ey  = [0, 0, 1, 0,-1, 1, 1,-1,-1]; // screen y increases downward
+  const opp = [0, 3, 4, 1, 2, 7, 8, 5, 6];
+  const wt  = [4/9, 1/9, 1/9, 1/9, 1/9, 1/36, 1/36, 1/36, 1/36];
+  const off = ex.map((v, q) => v + S * ey[q]);
+
+  let f = new Float32Array(9*N), nextF = new Float32Array(9*N);
+  const U = new Float32Array(N), V = new Float32Array(N);
+  const R = new Float32Array(N);
+  const inlet = new Float32Array(H + 2);
+  const omega = new Float64Array(W + 1);
+
+  for (let y = 1; y <= H; y++) {
+    const h = (y - 0.5) / H;
+    inlet[y] = 4 * U0 * h * (1 - h); // parabolic tube inflow
+  }
+  for (let x = 1; x <= W; x++) {
+    // A short, more viscous fringe softens disturbances reaching the outlet.
+    const t = Math.max(0, (x - (W - 14)) / 14);
+    omega[x] = 1 / (0.5 + 3 * (NU + 0.045*t*t));
+  }
+
+  // mask: 0 = fluid, 1 = obstacle, 2 = exterior halo
+  const halo = new Uint8Array(N);
+  halo.fill(2, 0, S);
+  halo.fill(2, (H+1)*S);
+  for (let y = 0; y < H+2; y++) halo[y*S] = halo[y*S+W+1] = 2;
+  let mask = halo.slice(), spare = halo.slice();
+
+  const home = { x: 0.205*W, y: 0.48*H, d: 18, theta: 0, shape: "circle" };
+  const body = { ...home };
+  let lastBody = { ...body }, dirty = true, paused = false;
+  let previousSteps = 5, ticks = 0, warningUntil = 0;
+
+  // Each boundary link copies one outgoing population into a ghost location,
+  // where the next pull reads it as an incoming, reflected population.
+  const linkFrom = [], linkTo = [], wallKick = [];
+  let links = 0;
+
+  function geometry() {
+    const rect = body.shape === "rectangle";
+    const ellipse = body.shape === "ellipse";
+    const rx = body.d * (rect ? 0.64 : ellipse ? 0.76 : 0.5);
+    const ry = body.d * (rect ? 0.42 : ellipse ? 0.39 : 0.5);
+    const c = Math.cos(body.theta), s = Math.sin(body.theta);
+    const hx = rect ? Math.abs(rx*c)+Math.abs(ry*s) : Math.hypot(rx*c, ry*s);
+    const hy = rect ? Math.abs(rx*s)+Math.abs(ry*c) : Math.hypot(rx*s, ry*c);
+    return { rect, rx, ry, c, s, hx, hy };
+  }
+
+  function equilibrium(i, r, u, v) {
+    R[i] = r; U[i] = u; V[i] = v;
+    const base = 1 - 1.5*(u*u + v*v);
+    for (let q = 0; q < 9; q++) {
+      const cu = ex[q]*u + ey[q]*v;
+      f[9*i+q] = wt[q]*r*(base + 3*cu + 4.5*cu*cu);
+    }
+  }
+
+  function rebuildBoundary(moveSteps) {
+    const g = geometry();
+    body.x = clamp(body.x, g.hx+5, W-g.hx-15);
+    body.y = clamp(body.y, g.hy+3, H-g.hy-3);
+
+    const old = mask;
+    mask = spare; spare = old;
+    const ax = 1/(g.rx*g.rx), ay = 1/(g.ry*g.ry);
+    for (let y = 1; y <= H; y++) {
+      const dy = y - 0.5 - body.y;
+      for (let x = 1; x <= W; x++) {
+        const dx = x - 0.5 - body.x;
+        const lx = g.c*dx + g.s*dy, ly = -g.s*dx + g.c*dy;
+        mask[y*S+x] = g.rect
+          ? +(Math.abs(lx) <= g.rx && Math.abs(ly) <= g.ry)
+          : +(lx*lx*ax + ly*ly*ay <= 1);
+      }
+    }
+
+    const inv = moveSteps ? 1/moveSteps : 0;
+    const tx = (body.x-lastBody.x)*inv, ty = (body.y-lastBody.y)*inv;
+    const da = body.theta-lastBody.theta;
+    const spin = Math.atan2(Math.sin(da), Math.cos(da))*inv;
+    const dilate = (body.d-lastBody.d)/body.d*inv;
+
+    links = 0;
+    for (let y = 1; y <= H; y++) for (let x = 1; x <= W; x++) {
+      const i = y*S+x;
+      if (mask[i]) { U[i] = V[i] = 0; R[i] = 1; continue; }
+
+      // A moved solid can uncover cells containing obsolete ghost data.
+      // Refill only those cells, preserving the rest of the existing wake.
+      if (old[i] === 1) {
+        let sr = 0, su = 0, sv = 0, count = 0;
+        for (let q = 1; q < 9; q++) {
+          const j = i+off[q];
+          if (!old[j] && !mask[j]) {
+            sr += R[j]; su += U[j]; sv += V[j]; count++;
+          }
+        }
+        if (count) equilibrium(i, sr/count, su/count, sv/count);
+        else equilibrium(i, 1, inlet[y], 0);
+      }
+
+      for (let q = 1; q < 9; q++) {
+        const j = i-off[q];
+        if (!mask[j]) continue;
+        linkFrom[links] = 9*i+opp[q];
+        linkTo[links] = 9*j+q;
+        let kick = 0;
+        if (moveSteps && mask[j] === 1) {
+          // Moving-wall bounce-back at the midpoint of the fluid/solid link.
+          const rx = x-0.5-body.x-0.5*ex[q], ry = y-0.5-body.y-0.5*ey[q];
+          const vx = tx-spin*ry+dilate*rx, vy = ty+spin*rx+dilate*ry;
+          // A mouse teleport must not inject a supersonic lattice velocity.
+          const limit = Math.min(1, 0.045/(Math.hypot(vx,vy)+1e-12));
+          kick = 6*wt[q]*R[i]*limit*(ex[q]*vx + ey[q]*vy);
+        }
+        wallKick[links++] = kick;
+      }
+    }
+    lastBody = { ...body };
+    dirty = false;
+  }
+
+  function step(moving) {
+    const a = f, b = nextF, row = 9*S;
+    if (moving) {
+      for (let k = 0; k < links; k++)
+        a[linkTo[k]] = a[linkFrom[k]] + wallKick[k];
+    } else {
+      for (let k = 0; k < links; k++)
+        a[linkTo[k]] = a[linkFrom[k]];
+    }
+
+    for (let y = 1; y <= H; y++) for (let x = 1; x <= W; x++) {
+      const i = y*S+x;
+      if (mask[i]) continue;
+      const k = 9*i;
+
+      // Pull-stream the nine distributions. North is up on the screen.
+      const z = a[k], s = a[k-row+2], n = a[k+row+4];
+      let e = a[k-9+1], w = a[k+9+3];
+      let se = a[k-row-9+5], sw = a[k-row+9+6];
+      let nw = a[k+row+9+7], ne = a[k+row-9+8];
+
+      // Zou/He velocity inlet and fixed-density (pressure) outlet.
+      // These replace the unknown incoming populations on the open ends.
+      if (x === 1) {
+        const u = inlet[y];
+        const jx = u*(z+s+n+2*(w+sw+nw))/(1-u);
+        e  = w  + 2*jx/3;
+        se = nw + (n-s)/2 + jx/6;
+        ne = sw + (s-n)/2 + jx/6;
+      } else if (x === W) {
+        const jx = z+s+n+2*(e+se+ne)-1; // prescribed rho = 1
+        const jy = V[i-1];               // extrapolated transverse velocity
+        w  = e  - 2*jx/3;
+        sw = ne + (n-s)/2 - jx/6 + jy/2;
+        nw = se + (s-n)/2 - jx/6 - jy/2;
+      }
+
+      const diag = se+sw+nw+ne;
+      const r = z+e+s+w+n+diag;
+      if (!(r > 0.5 && r < 1.6)) return false;
+      const jx = e-w+se+ne-sw-nw, jy = s-n+se+sw-nw-ne;
+      const invR = 1/r, u = jx*invR, v = jy*invR;
+      R[i] = r; U[i] = u; V[i] = v;
+
+      // Regularized D2Q9 collision: relax the second-order stress toward
+      // equilibrium, then reconstruct populations from density, momentum
+      // and stress. Filtering higher-order modes helps at moving boundaries.
+      const om = omega[x], keep = 1-om;
+      const pxx = keep*(e+w+diag-r/3) + om*jx*u;
+      const pyy = keep*(s+n+diag-r/3) + om*jy*v;
+      const pxy = keep*(se+nw-sw-ne) + om*jx*v;
+      const tr = pxx+pyy, base = r-1.5*tr;
+      const xx = (base+4.5*pxx)/9, yy = (base+4.5*pyy)/9;
+      const d1 = (r+3*tr+9*pxy)/36, d2 = (r+3*tr-9*pxy)/36;
+
+      b[k]   = 4*base/9;
+      b[k+1] = xx+jx/3;       b[k+3] = xx-jx/3;
+      b[k+2] = yy+jy/3;       b[k+4] = yy-jy/3;
+      b[k+5] = d1+(jx+jy)/12; b[k+7] = d1-(jx+jy)/12;
+      b[k+6] = d2+(jy-jx)/12; b[k+8] = d2-(jy-jx)/12;
+    }
+    f = b; nextF = a; ticks++;
+    return true;
+  }
+
+  // Passive tracers are visualization only; they do not drive the solver.
+  const NP = 460, px = new Float32Array(NP), py = new Float32Array(NP);
+  const life = new Float32Array(NP);
+  const cell = (x,y) => (Math.floor(y)+1)*S + Math.floor(x)+1;
+
+  function spawn(k, anywhere) {
+    do {
+      px[k] = anywhere ? 0.6+Math.random()*(W-1.2) : 0.6+Math.random()*2;
+      py[k] = 0.6+Math.random()*(H-1.2);
+    } while (mask[cell(px[k],py[k])]);
+    life[k] = 1600+Math.random()*5000;
+  }
+
+  function startFlow() {
+    f.fill(0); nextF.fill(0); U.fill(0); V.fill(0); R.fill(1);
+    rebuildBoundary(0);
+    for (let y = 1; y <= H; y++) for (let x = 1; x <= W; x++) {
+      const i = y*S+x;
+      if (mask[i]) continue;
+      const dx = (x-0.5-body.x)/body.d-0.8, dy = (y-0.5-body.y)/body.d;
+      // ONE weak initial transverse perturbation breaks mirror symmetry.
+      // There is no periodic forcing or imposed downstream vortex pattern.
+      equilibrium(i, 1, inlet[y], 0.006*Math.exp(-2*dx*dx-4*dy*dy));
+    }
+    for (let k = 0; k < NP; k++) spawn(k, true);
+    ticks = 0;
+  }
+
+  function drawTracers(c, dt) {
+    c.beginPath();
+    c.strokeStyle = "rgba(232,251,255,.57)";
+    c.lineWidth = 0.24;
+    for (let k = 0; k < NP; k++) {
+      const x = px[k], y = py[k];
+      const gx = x+0.5, gy = y+0.5, ix = Math.floor(gx), iy = Math.floor(gy);
+      const i = iy*S+ix, ax = gx-ix, ay = gy-iy;
+      const a = (1-ax)*(1-ay), b = ax*(1-ay), d = (1-ax)*ay, e = ax*ay;
+      const u = a*U[i]+b*U[i+1]+d*U[i+S]+e*U[i+S+1];
+      const v = a*V[i]+b*V[i+1]+d*V[i+S]+e*V[i+S+1];
+      const nx = x+dt*u, ny = y+dt*v;
+      life[k] -= dt;
+      if (nx < 0.5 || nx >= W-0.5 || ny < 0.5 || ny >= H-0.5 ||
+          mask[cell(nx,ny)] || life[k] <= 0) {
+        spawn(k, life[k] <= 0);
+        continue;
+      }
+      px[k] = nx; py[k] = ny;
+      c.moveTo(nx-17*u, ny-17*v);
+      c.lineTo(nx,ny);
+    }
+    c.stroke();
+  }
+
+  function drawArrows(c) {
+    c.strokeStyle = "rgba(246,252,255,.77)";
+    c.lineWidth = 0.25;
+    c.beginPath();
+    for (let y = 5; y < H; y += 10) for (let x = 5; x < W; x += 10) {
+      const i = cell(x,y);
+      if (mask[i]) continue;
+      const dx = 47*U[i], dy = 47*V[i], tx = x+dx, ty = y+dy;
+      c.moveTo(x,y); c.lineTo(tx,ty);
+      c.lineTo(tx-0.28*dx+0.16*dy,ty-0.28*dy-0.16*dx);
+      c.moveTo(tx,ty);
+      c.lineTo(tx-0.28*dx-0.16*dy,ty-0.28*dy+0.16*dx);
+    }
+    c.stroke();
+  }
+
+  const curlStops = [[125,244,255],[23,140,193],[13,24,38],
+                     [207,73,54],[255,222,127]];
+  const speedStops = [[11,21,35],[27,71,113],[23,137,162],
+                      [62,206,167],[255,226,126]];
+
+  function palette(stops) {
+    const lut = new Uint8ClampedArray(257*3);
+    for (let k = 0; k <= 256; k++) {
+      const h = k*(stops.length-1)/256, j = Math.min(stops.length-2, h|0);
+      for (let ch = 0; ch < 3; ch++)
+        lut[3*k+ch] = stops[j][ch]+(h-j)*(stops[j+1][ch]-stops[j][ch]);
+    }
+    return lut;
+  }
+
+  const curlLUT = palette(curlStops), speedLUT = palette(speedStops);
+  const tile = document.createElement("canvas");
+  tile.width = W; tile.height = H;
+  const tc = tile.getContext("2d");
+  const img = tc.createImageData(W,H), pixels = img.data;
+  pixels.fill(255); // alpha never changes
+  let curlMode = true;
+
+  function setLegend() {
+    curlMode = $("field").value === "curl";
+    const stops = curlMode ? curlStops : speedStops;
+    $("key").style.background =
+      "linear-gradient(90deg," + stops.map(s => `rgb(${s.join(",")})`).join(",") + ")";
+    $("keyL").textContent = curlMode ? "↺ Counterclockwise" : "Still";
+    $("keyR").textContent = curlMode ? "Clockwise ↻" : "≥ 0.12 cells/step";
+  }
+
+  function render(c, dt) {
+    const lut = curlMode ? curlLUT : speedLUT;
+    let p = 0;
+    for (let y = 1; y <= H; y++) for (let x = 1; x <= W; x++, p+=4) {
+      const i = y*S+x;
+      if (mask[i]) {
+        pixels[p]=111; pixels[p+1]=134; pixels[p+2]=145;
+        continue;
+      }
+      let value;
+      if (curlMode) {
+        // Central difference: dv/dx - du/dy, positive clockwise on screen.
+        const curl = 0.5*(V[i+1]-V[i-1]-U[i+S]+U[i-S]);
+        value = 128+7200*curl;
+      } else {
+        value = 256*Math.sqrt(U[i]*U[i]+V[i]*V[i])/(1.6*U0);
+      }
+      const j = 3*clamp(Math.round(value),0,256);
+      pixels[p]=lut[j]; pixels[p+1]=lut[j+1]; pixels[p+2]=lut[j+2];
+    }
+    tc.putImageData(img,0,0);
+
+    c.save();
+    c.setTransform(SCALE,0,0,SCALE,0,0);
+    c.imageSmoothingEnabled = true;
+    c.drawImage(tile,0,0);
+    if ($("traces").checked) drawTracers(c,dt);
+    if ($("vectors").checked) drawArrows(c);
+
+    const g = geometry();
+    c.save();
+    c.translate(body.x,body.y);
+    c.rotate(body.theta);
+    c.fillStyle="#d9e5e9"; c.strokeStyle="#f5fbff"; c.lineWidth=0.45;
+    c.beginPath();
+    if (g.rect) c.rect(-g.rx,-g.ry,2*g.rx,2*g.ry);
+    else c.ellipse(0,0,g.rx,g.ry,0,0,TAU);
+    c.fill(); c.stroke();
+    // Orientation mark makes rotation visible even on a circular obstacle.
+    c.strokeStyle="#426070"; c.lineWidth=0.75;
+    c.beginPath(); c.moveTo(0,0); c.lineTo(0.72*g.rx,0); c.stroke();
+    c.restore();
+
+    c.fillStyle="#87a5b1";
+    c.fillRect(0,0,W,0.45); c.fillRect(0,H-0.45,W,0.45);
+    c.restore();
+  }
+
+  function readControls() {
+    body.shape = $("shape").value;
+    body.d = +$("size").value;
+    body.theta = +$("angle").value*Math.PI/180;
+    $("sizeOut").textContent = `${body.d} cells`;
+    $("angleOut").textContent = `${Math.round(+$("angle").value)}°`;
+    dirty = true;
+  }
+
+  for (const id of ["shape","size","angle"])
+    $(id).addEventListener("input",readControls);
+  $("field").addEventListener("change",setLegend);
+  $("pause").onclick = () => {
+    paused = !paused;
+    $("pause").textContent = paused ? "Resume" : "Pause";
+  };
+  $("reset").onclick = () => {
+    Object.assign(body,home);
+    $("shape").value=home.shape; $("size").value=home.d; $("angle").value=0;
+    $("field").value="curl"; $("traces").checked=true; $("vectors").checked=false;
+    paused=false; $("pause").textContent="Pause"; warningUntil=0;
+    readControls(); setLegend(); startFlow();
+  };
+
+  function bindPointer(canvas) {
+    canvas.setAttribute("aria-label","Interactive fluid channel with draggable obstacle");
+    let drag = null;
+    function point(e) {
+      const r = canvas.getBoundingClientRect();
+      return [(e.clientX-r.left)*W/r.width, (e.clientY-r.top)*H/r.height];
+    }
+    function move(e) {
+      if (!drag || drag.id !== e.pointerId) return;
+      const [x,y] = point(e);
+      if (drag.rotate) {
+        const a = Math.atan2(y-body.y,x-body.x)-drag.offsetAngle;
+        $("angle").value = ((a*180/Math.PI)%360+360)%360;
+        readControls();
+      } else {
+        body.x = x+drag.ox; body.y = y+drag.oy;
+        dirty = true;
+      }
+    }
+    canvas.addEventListener("pointerdown",e => {
+      if (drag || e.button !== 0) return;
+      e.preventDefault();
+      const [x,y] = point(e), hit = mask[cell(x,y)] === 1;
+      drag = {
+        id:e.pointerId, rotate:e.shiftKey,
+        ox:hit ? body.x-x : 0, oy:hit ? body.y-y : 0,
+        offsetAngle:Math.atan2(y-body.y,x-body.x)-body.theta
+      };
+      canvas.setPointerCapture(e.pointerId);
+      move(e);
+    });
+    canvas.addEventListener("pointermove",move);
+    for (const type of ["pointerup","pointercancel","lostpointercapture"])
+      canvas.addEventListener(type,e => {
+        if (drag && drag.id === e.pointerId) drag=null;
+      });
+    canvas.addEventListener("wheel",e => {
+      e.preventDefault();
+      $("size").value = clamp(body.d-Math.sign(e.deltaY),12,28);
+      readControls();
+    },{ passive:false });
+  }
+
+  let lastHUD = performance.now(), frames = 0;
+  function frame(c) {
+    const edited = dirty;
+    if (edited) rebuildBoundary(paused ? 0 : previousSteps);
+
+    // Advance in fixed lattice steps, but adapt how many fit in a frame.
+    // Never use a large, unstable time step to catch up after a slow frame.
+    let n = 0;
+    if (!paused) {
+      const deadline = performance.now()+9;
+      do {
+        if (!step(edited)) {
+          startFlow();
+          warningUntil = performance.now()+2500;
+          n = 0;
+          break;
+        }
+        n++;
+      } while (n < 16 && performance.now() < deadline);
+      previousSteps = Math.max(1,n);
+    }
+    render(c,n);
+
+    frames++;
+    const now = performance.now(), elapsed = now-lastHUD;
+    if (elapsed > 350) {
+      const re = Math.round(U0*2*geometry().hy/NU);
+      const state = paused ? "paused" : `${Math.round(1000*frames/elapsed)} fps`;
+      $("hud").textContent = now < warningUntil ? "Flow reinitialized after a large edit"
+        : `${W} × ${H}  ·  Re ≈ ${re}  ·  ${state}  ·  ${ticks.toLocaleString()} steps`;
+      frames=0; lastHUD=now;
+    }
+  }
+
+  readControls(); setLegend(); startFlow();
+
+  // p5 hosts the canvas and animation loop. The hot rendering path writes
+  // one ImageData tile rather than issuing a p5 drawing call for every cell.
+  if (typeof window.p5 === "function") {
+    new window.p5(p => {
+      p.setup = () => {
+        p.pixelDensity(1);
+        const cv = p.createCanvas(W*SCALE,H*SCALE);
+        bindPointer(cv.elt);
+        p.frameRate(60);
+      };
+      p.draw = () => frame(p.drawingContext);
+    }, $("tank"));
+  } else {
+    // Offline fallback: identical solver, renderer, and interactions.
+    const cv = document.createElement("canvas");
+    cv.width=W*SCALE; cv.height=H*SCALE;
+    $("tank").appendChild(cv); bindPointer(cv);
+    const c = cv.getContext("2d");
+    function loop() { frame(c); requestAnimationFrame(loop); }
+    requestAnimationFrame(loop);
+  }
+})();
+</script>
+</body>
+</html>

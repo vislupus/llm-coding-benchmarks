@@ -1,0 +1,2229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+<title>GLYPH CITY — a living ASCII metropolis</title>
+<meta name="description" content="An explorable nighttime city rendered entirely in animated ASCII. Raw WebGL2, procedural generation, zero dependencies."/>
+<style>
+  :root{
+    --cy:#5ef2e0; --cy-d:#1d6f68; --am:#ffb454; --mg:#ff5ea8; --vi:#9b7dff;
+    --ink:#04070b; --panel:rgba(6,12,16,.62); --line:rgba(94,242,224,.22);
+    --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,"DejaVu Sans Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--ink);color:var(--cy);
+    font-family:var(--mono);-webkit-font-smoothing:antialiased;cursor:default}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block;image-rendering:auto}
+  body.playing{cursor:none}
+
+  /* faint CRT scanlines + vignette over the whole screen */
+  #crt{position:fixed;inset:0;pointer-events:none;z-index:20;
+    background:repeating-linear-gradient(180deg,rgba(0,0,0,0) 0 2px,rgba(0,0,0,.17) 2px 4px);
+    mix-blend-mode:multiply;opacity:.55}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:21;
+    background:radial-gradient(120% 100% at 50% 50%,rgba(0,0,0,0) 55%,rgba(0,0,0,.55) 100%)}
+
+  /* ---------------- HUD ---------------- */
+  .hud{position:fixed;z-index:30;pointer-events:none;text-shadow:0 0 8px rgba(94,242,224,.45)}
+  #top{left:14px;top:12px;font-size:11.5px;line-height:1.7;letter-spacing:.06em}
+  #top .dist{font-size:15px;letter-spacing:.26em;color:var(--am);text-shadow:0 0 12px rgba(255,180,84,.6)}
+  #top .row{color:#8fd8cf}
+  #top .k{color:var(--cy-d)}
+  #top b{color:var(--cy);font-weight:400}
+
+  #right{right:14px;top:12px;text-align:right;font-size:11.5px;line-height:1.7}
+  #right .big{font-size:13px;letter-spacing:.14em;color:var(--vi);text-shadow:0 0 10px rgba(155,125,255,.6)}
+  #right .lbl{color:var(--cy-d)}
+
+  #bot{left:14px;bottom:12px;font-size:11px;line-height:1.75;color:#79b8b0}
+  #bot .k{color:var(--cy-d)}
+
+  #cross{position:fixed;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;z-index:29;
+    pointer-events:none;opacity:.75}
+  #cross:before,#cross:after{content:"";position:absolute;background:var(--cy);box-shadow:0 0 6px var(--cy)}
+  #cross:before{left:10px;top:0;width:2px;height:22px}
+  #cross:after{top:10px;left:0;height:2px;width:22px}
+  #cross.locked{opacity:0}
+
+  /* interaction prompt */
+  #prompt{position:fixed;left:50%;top:58%;transform:translate(-50%,0);z-index:31;
+    font-size:12.5px;letter-spacing:.12em;color:var(--am);text-shadow:0 0 10px rgba(255,180,84,.7);
+    opacity:0;transition:opacity .18s;pointer-events:none;white-space:nowrap}
+  #prompt.on{opacity:1}
+  #prompt b{border:1px solid var(--am);padding:1px 6px;margin-right:8px;font-weight:400}
+
+  /* discovery toast */
+  #toasts{position:fixed;right:16px;top:44%;width:330px;z-index:32;display:flex;flex-direction:column;
+    gap:8px;align-items:flex-end;pointer-events:none}
+  .toast{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--am);
+    padding:9px 12px;border-radius:3px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+    animation:toast 7s forwards;max-width:100%}
+  .toast h4{margin:0 0 4px;font-size:10.5px;letter-spacing:.24em;color:var(--am);font-weight:400}
+  .toast p{margin:0;font-size:11.5px;line-height:1.55;color:#cfe9e4}
+  @keyframes toast{0%{opacity:0;transform:translateX(24px)}8%{opacity:1;transform:none}
+    80%{opacity:1;transform:none}100%{opacity:0;transform:translateX(24px)}}
+
+  /* help / start overlay */
+  #gate{position:fixed;inset:0;z-index:40;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:18px;background:radial-gradient(120% 90% at 50% 40%,#08131a 0%,#03060a 72%);
+    text-align:center;padding:24px;transition:opacity .5s}
+  #gate.gone{opacity:0;pointer-events:none}
+  #gate h1{margin:0;font-size:clamp(26px,6vw,58px);letter-spacing:.34em;font-weight:400;
+    color:var(--cy);text-shadow:0 0 24px rgba(94,242,224,.55)}
+  #gate h2{margin:0;font-size:clamp(9px,1.5vw,12px);letter-spacing:.42em;color:var(--am);text-transform:uppercase}
+  #gate p{margin:0;max-width:640px;font-size:12px;line-height:1.85;color:#8fd8cf}
+  #gate .keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:7px 16px;
+    max-width:660px;width:100%;font-size:11px;color:#79b8b0}
+  #gate .keys b{color:var(--cy);font-weight:400}
+  #gate .go{margin-top:6px;border:1px solid var(--cy);padding:12px 30px;color:var(--cy);
+    font-size:12px;letter-spacing:.28em;text-transform:uppercase;cursor:pointer;background:transparent;
+    font-family:var(--mono);transition:.25s}
+  #gate .go:hover{background:rgba(94,242,224,.14);box-shadow:0 0 24px rgba(94,242,224,.3)}
+  #gate .bar{width:min(520px,80vw);height:3px;background:rgba(94,242,224,.15);overflow:hidden}
+  #gate .bar i{display:block;height:100%;width:0;background:var(--cy);box-shadow:0 0 12px var(--cy);
+    transition:width .25s}
+  #gate .stat{font-size:10.5px;letter-spacing:.2em;color:var(--cy-d)}
+
+  /* discovered log */
+  #log{position:fixed;left:14px;bottom:96px;z-index:31;font-size:11px;line-height:1.8;pointer-events:none;
+    opacity:.85;max-width:330px}
+  #log h3{margin:0 0 5px;font-size:9.5px;letter-spacing:.24em;color:var(--vi);font-weight:400}
+  #log div{color:#8fd8cf}
+  #log i{color:var(--cy-d);font-style:normal}
+
+  #fps{position:fixed;right:14px;bottom:12px;z-index:30;font-size:10.5px;color:var(--cy-d);pointer-events:none}
+  #mute{position:fixed;right:14px;bottom:32px;z-index:31;font-size:10.5px;color:var(--cy-d);
+    pointer-events:none;letter-spacing:.14em}
+  @media (max-width:720px){ #log{display:none} #bot{display:none} }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="crt"></div>
+<div id="vig"></div>
+
+<div class="hud" id="top">
+  <div class="dist" id="district">— — —</div>
+  <div class="row"><span class="k">SECTOR</span> <b id="sector">—</b></div>
+  <div class="row"><span class="k">LOCAL</span> <b id="clock">00:00</b></div>
+  <div class="row"><span class="k">SKY</span> <b id="weather">—</b></div>
+</div>
+
+<div class="hud" id="right">
+  <div class="big" id="disc">0 / 9</div>
+  <div class="lbl">DISCOVERIES</div>
+  <div class="row" style="margin-top:6px"><span class="lbl">STAMINA</span> <b id="stam" style="color:var(--cy)">100%</b></div>
+</div>
+
+<div class="hud" id="bot">
+  <div><span class="k">POS</span> <b id="pos" style="color:var(--cy)">0.0, 0.0</b></div>
+  <div><span class="k">TRAFFIC</span> <b id="traffic" style="color:var(--cy)">0</b></div>
+  <div><span class="k">CHARGES</span> <b id="charges" style="color:var(--cy)">0</b></div>
+</div>
+
+<div id="cross" class="locked"></div>
+<div id="prompt"><b>E</b><span id="promptText">interact</span></div>
+<div id="toasts"></div>
+
+<div id="log"><h3>FIELD LOG</h3><div id="logBody"><i>no entries</i></div></div>
+<div id="mute">SOUND ON</div>
+<div id="fps">— FPS</div>
+
+<div id="gate">
+  <h2>an ascii metropolis</h2>
+  <h1>GLYPH CITY</h1>
+  <p>Nine hundred blocks of neon, rain and quiet. Everything you will see is a character.
+     Walk the streets, read the signs, and find what the city is hiding.</p>
+  <div class="keys">
+    <div><b>W A S D</b> move</div>
+    <div><b>MOUSE</b> look</div>
+    <div><b>SHIFT</b> sprint</div>
+    <div><b>E</b> interact</div>
+    <div><b>F</b> torch</div>
+    <div><b>M</b> sound</div>
+    <div><b>H</b> help</div>
+    <div><b>ESC</b> release</div>
+  </div>
+  <div class="bar"><i id="loadbar"></i></div>
+  <div class="stat" id="loadstat">BUILDING THE CITY…</div>
+  <button class="go" id="startBtn">ENTER THE CITY</button>
+</div>
+<script>
+/* ===================================================================
+   GLYPH CITY — core: math, procedural generation, atlases
+   =================================================================== */
+
+/* ---------------- math ---------------- */
+function mulberry32(a){
+  return function(){
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const TAU = Math.PI * 2;
+
+function m4(){ return new Float32Array(16); }
+function m4ident(o){
+  o[0]=1;o[1]=0;o[2]=0;o[3]=0; o[4]=0;o[5]=1;o[6]=0;o[7]=0;
+  o[8]=0;o[9]=0;o[10]=1;o[11]=0; o[12]=0;o[13]=0;o[14]=0;o[15]=1; return o;
+}
+function m4persp(o, fovy, aspect, near, far){
+  const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+  o[0]=f/aspect;o[1]=0;o[2]=0;o[3]=0;
+  o[4]=0;o[5]=f;o[6]=0;o[7]=0;
+  o[8]=0;o[9]=0;o[10]=(far+near)*nf;o[11]=-1;
+  o[12]=0;o[13]=0;o[14]=2*far*near*nf;o[15]=0; return o;
+}
+function m4mul(o, a, b){
+  for (let c = 0; c < 4; c++){
+    const b0=b[c*4],b1=b[c*4+1],b2=b[c*4+2],b3=b[c*4+3];
+    o[c*4  ] = b0*a[0]+b1*a[4]+b2*a[8 ]+b3*a[12];
+    o[c*4+1] = b0*a[1]+b1*a[5]+b2*a[9 ]+b3*a[13];
+    o[c*4+2] = b0*a[2]+b1*a[6]+b2*a[10]+b3*a[14];
+    o[c*4+3] = b0*a[3]+b1*a[7]+b2*a[11]+b3*a[15];
+  }
+  return o;
+}
+function m4rotY(o, a){
+  const c=Math.cos(a), s=Math.sin(a);
+  o[0]=c;o[1]=0;o[2]=-s;o[3]=0; o[4]=0;o[5]=1;o[6]=0;o[7]=0;
+  o[8]=s;o[9]=0;o[10]=c;o[11]=0; o[12]=0;o[13]=0;o[14]=0;o[15]=1; return o;
+}
+function m4trans(o, x, y, z){
+  m4ident(o); o[12]=x; o[13]=y; o[14]=z; return o;
+}
+function m4view(o, ex, ey, ez, cx, cy, cz, ux, uy, uz){
+  let zx=ex-cx, zy=ey-cy, zz=ez-cz;
+  let l=Math.hypot(zx,zy,zz)||1; zx/=l; zy/=l; zz/=l;
+  let xx=uy*zz-uz*zy, xy=uz*zx-ux*zz, xz=ux*zy-uy*zx;
+  l=Math.hypot(xx,xy,xz)||1; xx/=l; xy/=l; xz/=l;
+  const yx=zy*xz-zz*xy, yy=zz*xx-zx*xz, yz=zx*xy-zy*xx;
+  o[0]=xx;o[1]=yx;o[2]=zx;o[3]=0;
+  o[4]=xy;o[5]=yy;o[6]=zy;o[7]=0;
+  o[8]=xz;o[9]=yz;o[10]=zz;o[11]=0;
+  o[12]=-(xx*ex+xy*ey+xz*ez);
+  o[13]=-(yx*ex+yy*ey+yz*ez);
+  o[14]=-(zx*ex+zy*ey+zz*ez);
+  o[15]=1; return o;
+}
+function norm3(v){
+  const l = Math.hypot(v[0],v[1],v[2]) || 1;
+  return [v[0]/l, v[1]/l, v[2]/l];
+}
+
+/* ===================================================================
+   Textures built at runtime (Canvas 2D -> WebGL texture)
+   =================================================================== */
+
+/** 16x16 grid of ASCII glyphs, white on black, used by the ASCII pass */
+function buildGlyphAtlas(){
+  const N = 16, S = 1024, cell = S / N;
+  const c = document.createElement('canvas'); c.width = S; c.height = S;
+  const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+  g.fillStyle = '#fff';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  const ramp = ' .\'`^",:;Il!i><~+_-?}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$';
+  const chars = [];
+  for (let i = 0; i < N * N; i++) chars.push(ramp[i % ramp.length]);
+  g.font = Math.floor(cell * 0.78) + 'px ui-monospace, Menlo, Consolas, monospace';
+  for (let i = 0; i < N * N; i++){
+    const x = (i % N) * cell + cell / 2, y = Math.floor(i / N) * cell + cell / 2;
+    g.fillText(chars[i], x, y);
+  }
+  return { canvas: c, ramp: chars };
+}
+
+/** 16x16 atlas of neon shop / billboard faces */
+function buildSignAtlas(){
+  const N = 16, S = 1024, cell = S / N;
+  const c = document.createElement('canvas'); c.width = S; c.height = S;
+  const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+  const words = ['ORACLE','夜市','VOID','LOTUS-9','NOODLE','SHRINE','TRANSIT','MIRAGE',
+    'HOLLOW','VELVET','KILO-7','電脳','LUCKY','OPEN 24H','KITSUNE','NANO BAR',
+    'ZERO-C','雨月','BYTE','SAKURA','OMEN','HYPER','-terminal','DREAM','鬼灯','ION',
+    'ASHES','pocket /∞','GANTRY','CIRCUIT','夜光','WOLF','MOON','厩','ARC','LOOP',
+    'JIN-8','FUEL','残響','GHOST','ALLEY','v2.1','CYAN','雪','MUTE','PORTAL','帯'];
+  const hues = ['#5ef2e0','#ff5ea8','#ffb454','#9b7dff','#57ff9a','#ff6b4a','#7cc6ff','#ffe86a'];
+  for (let i = 0; i < N * N; i++){
+    const ox = (i % N) * cell, oy = Math.floor(i / N) * cell;
+    const col = hues[i % hues.length];
+    const vertical = i % 5 === 1;
+    g.save();
+    g.beginPath(); g.rect(ox, oy, cell, cell); g.clip();
+    // plate
+    g.fillStyle = 'rgba(4,8,12,0.94)'; g.fillRect(ox, oy, cell, cell);
+    // frame
+    g.strokeStyle = col; g.globalAlpha = 0.9; g.lineWidth = Math.max(2, cell * 0.035);
+    g.strokeRect(ox + cell * 0.06, oy + cell * 0.06, cell * 0.88, cell * 0.88);
+    g.globalAlpha = 1;
+    // glow
+    g.shadowColor = col; g.shadowBlur = cell * 0.22;
+    g.fillStyle = col;
+    const w = words[i % words.length];
+    if (vertical){
+      g.font = 'bold ' + Math.floor(cell * 0.42) + 'px ui-monospace, Menlo, monospace';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      for (let k = 0; k < w.length; k++){
+        g.fillText(w[k], ox + cell / 2, oy + cell * 0.18 + k * cell * 0.2);
+      }
+    } else {
+      g.font = 'bold ' + Math.floor(cell * (w.length > 6 ? 0.19 : 0.26)) + 'px ui-monospace, Menlo, monospace';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(w, ox + cell / 2, oy + cell * 0.52);
+      g.shadowBlur = cell * 0.1;
+      g.globalAlpha = 0.5;
+      g.fillRect(ox + cell * 0.18, oy + cell * 0.72, cell * 0.64, cell * 0.035);
+      g.globalAlpha = 1;
+    }
+    g.restore();
+  }
+  return c;
+}
+
+/* ===================================================================
+   City generation
+   =================================================================== */
+const CITY = {
+  size: 480, pitch: 60, street: 18, grid: 8,
+  verts: [], lights: [], signs: [], districts: {}, secrets: [],
+  solid: null, height: null, cell: 1,
+  spawn: { x: 0, y: 0, z: 0 }, blocks: []
+};
+
+const DISTRICT_MAP = {
+  '0,0':'IRONWASH','1,0':'KASAHARA','2,0':'VESPER','3,0':'MARKET',
+  '0,1':'BLOOM','1,1':'PLAZA','2,1':'PLAZA','3,1':'MARKET',
+  '0,2':'BLOOM','1,2':'KASAHARA','2,2':'IRONWASH','3,2':'MARKET',
+  '0,3':'KASAHARA','1,3':'IRONWASH','2,3':'BLOOM','3,3':'VESPER'
+};
+const STYLES = {
+  IRONWASH:{ hMin:7, hMax:19, cols:['#4a4a52','#54525a','#3f4650','#5b5048','#454b52'],
+             neon:['#ff7a3d','#ffb454','#ff5ea8'], accent:'#ff7a3d', wide:true, flat:true },
+  KASAHARA:{ hMin:5, hMax:14, cols:['#6b4a3c','#7a5540','#5c3f34','#8a6b4a','#63483a'],
+             neon:['#ff5f6d','#ffc857','#ff8a5b'], accent:'#ff8a5b', pitched:true },
+  VESPER:  { hMin:26,hMax:96, cols:['#2f3a47','#37424f','#28323d','#3c4856','#222b35'],
+             neon:['#59e6ff','#9b7dff','#57ff9a'], accent:'#59e6ff', glass:true },
+  MARKET:  { hMin:7, hMax:21, cols:['#5a3f4a','#6b4453','#4c3a4e','#63404a','#553a45'],
+             neon:['#ff5ea8','#ffb454','#5ef2e0','#ffe86a'], accent:'#ff5ea8', busy:true },
+  BLOOM:   { hMin:4, hMax:12, cols:['#41503f','#4a5b47','#38473a','#52604a','#43503f'],
+             neon:['#8dff9a','#5ef2e0','#ffe86a'], accent:'#8dff9a', garden:true },
+  PLAZA:   { hMin:14,hMax:46, cols:['#4c4f5e','#565a68','#41444f','#5d6070','#484c58'],
+             neon:['#5ef2e0','#9b7dff','#ffe86a'], accent:'#5ef2e0' }
+};
+const DISTRICT_LABEL = {
+  IRONWASH:'IRONWASH', KASAHARA:'KASAHARA WARD', VESPER:'VESPER SPIRE',
+  MARKET:'NIGHT MARKET', BLOOM:'HOLLOW BLOOM', PLAZA:'THE LONG PLAZA'
+};
+
+/* ---------------- vertex helpers ---------------- */
+const VSTRIDE = 14;   // pos3 normal3 uv2 color3 mat3
+function vtx(out, x, y, z, nx, ny, nz, u, vv, r, g, b, em, fl, sd){
+  out.push(x, y, z, nx, ny, nz, u, vv, r, g, b, em, fl, sd);
+}
+function hexc(h){
+  return [parseInt(h.substr(1,2),16)/255, parseInt(h.substr(3,2),16)/255, parseInt(h.substr(5,2),16)/255];
+}
+
+/** axis-aligned box; base at cy, size sx*sy*sz.  facades get world-space UVs */
+function pushBox(out, cx, cy, cz, sx, sy, sz, col, em, fl, sd){
+  const x0=cx-sx/2, x1=cx+sx/2, y0=cy, y1=cy+sy, z0=cz-sz/2, z1=cz+sz/2;
+  const r=col[0], g=col[1], b=col[2];
+  const quad = (p1,p2,p3,p4, n, u1,v1,u2,v2,u3,v3,u4,v4)=>{
+    vtx(out,p1[0],p1[1],p1[2], n[0],n[1],n[2], u1,v1, r,g,b, em,fl,sd);
+    vtx(out,p2[0],p2[1],p2[2], n[0],n[1],n[2], u2,v2, r,g,b, em,fl,sd);
+    vtx(out,p3[0],p3[1],p3[2], n[0],n[1],n[2], u3,v3, r,g,b, em,fl,sd);
+    vtx(out,p1[0],p1[1],p1[2], n[0],n[1],n[2], u1,v1, r,g,b, em,fl,sd);
+    vtx(out,p3[0],p3[1],p3[2], n[0],n[1],n[2], u3,v3, r,g,b, em,fl,sd);
+    vtx(out,p4[0],p4[1],p4[2], n[0],n[1],n[2], u4,v4, r,g,b, em,fl,sd);
+  };
+  // +X / -X : u runs along z
+  quad([x1,y0,z1],[x1,y0,z0],[x1,y1,z0],[x1,y1,z1], [1,0,0], z1,y0, z0,y0, z0,y1, z1,y1);
+  quad([x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0], [-1,0,0], z0,y0, z1,y0, z1,y1, z0,y1);
+  // +Z / -Z : u runs along x
+  quad([x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1], [0,0,1], x0,y0, x1,y0, x1,y1, x0,y1);
+  quad([x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0], [0,0,-1], x1,y0, x0,y0, x0,y1, x1,y1);
+  // roof
+  quad([x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0], [0,1,0], x0,z1, x1,z1, x1,z0, x0,z0);
+}
+
+/* solid / height grid helpers */
+function gridIndex(x, z){
+  const c = CITY.cell, n = CITY.size / c;
+  const ix = Math.floor((x + CITY.size/2) / c);
+  const iz = Math.floor((z + CITY.size/2) / c);
+  if (ix < 0 || iz < 0 || ix >= n || iz >= n) return -1;
+  return iz * n + ix;
+}
+function markSolid(x, z, w, d, h){
+  const c = CITY.cell;
+  const x0 = Math.floor((x - w/2 + CITY.size/2)/c), x1 = Math.floor((x + w/2 + CITY.size/2)/c);
+  const z0 = Math.floor((z - d/2 + CITY.size/2)/c), z1 = Math.floor((z + d/2 + CITY.size/2)/c);
+  const n = CITY.size / c;
+  for (let iz=z0; iz<=z1; iz++) for (let ix=x0; ix<=x1; ix++){
+    if (ix<0||iz<0||ix>=n||iz>=n) continue;
+    CITY.solid[iz*n+ix] = 1;
+  }
+}
+function markOpen(x, z, w, d){
+  const c = CITY.cell;
+  const x0 = Math.floor((x - w/2 + CITY.size/2)/c), x1 = Math.floor((x + w/2 + CITY.size/2)/c);
+  const z0 = Math.floor((z - d/2 + CITY.size/2)/c), z1 = Math.floor((z + d/2 + CITY.size/2)/c);
+  const n = CITY.size / c;
+  for (let iz=z0; iz<=z1; iz++) for (let ix=x0; ix<=x1; ix++){
+    if (ix<0||iz<0||ix>=n||iz>=n) continue;
+    CITY.solid[iz*n+ix] = 0;
+  }
+}
+function markLow(x, z, w, d, h){
+  const c = CITY.cell;
+  const x0 = Math.floor((x - w/2 + CITY.size/2)/c), x1 = Math.floor((x + w/2 + CITY.size/2)/c);
+  const z0 = Math.floor((z - d/2 + CITY.size/2)/c), z1 = Math.floor((z + d/2 + CITY.size/2)/c);
+  const n = CITY.size / c;
+  for (let iz=z0; iz<=z1; iz++) for (let ix=x0; ix<=x1; ix++){
+    if (ix<0||iz<0||ix>=n||iz>=n) continue;
+    const i = iz*n+ix;
+    if (h < CITY.height[i]) CITY.height[i] = h;
+  }
+}
+function markHeight(x, z, w, d, h){
+  const c = CITY.cell;
+  const x0 = Math.floor((x - w/2 + CITY.size/2)/c), x1 = Math.floor((x + w/2 + CITY.size/2)/c);
+  const z0 = Math.floor((z - d/2 + CITY.size/2)/c), z1 = Math.floor((z + d/2 + CITY.size/2)/c);
+  const n = CITY.size / c;
+  for (let iz=z0; iz<=z1; iz++) for (let ix=x0; ix<=x1; ix++){
+    if (ix<0||iz<0||ix>=n||iz>=n) continue;
+    const i = iz*n+ix;
+    if (h > CITY.height[i]) CITY.height[i] = h;
+  }
+}
+/* ===================================================================
+   GLYPH CITY — procedural generation
+   =================================================================== */
+
+const CANAL = { z0: 116, z1: 134 };
+const RAIL = { x: 120, y: 9.5 };
+
+function districtOf(bx, bz){
+  return DISTRICT_MAP[(bx >> 1) + ',' + (bz >> 1)] || 'MARKET';
+}
+function districtAtWorld(x, z){
+  const n = CITY.size / CITY.pitch;
+  const bx = clamp(Math.floor((x + CITY.size/2) / (CITY.pitch)), 0, n-1);
+  const bz = clamp(Math.floor((z + CITY.size/2) / (CITY.pitch)), 0, n-1);
+  return districtOf(bx, bz);
+}
+
+/** sign quad that samples the neon atlas */
+function pushSign(out, cx, cy, cz, w, h, nx, nz, idx, col){
+  const tx = -nz, tz = nx;               // the sign's tangent
+  const p = [
+    [cx - tx*w/2 - nx*0.12, cy - h/2, cz - tz*w/2 - nz*0.12],
+    [cx + tx*w/2 - nx*0.12, cy - h/2, cz + tz*w/2 - nz*0.12],
+    [cx + tx*w/2 - nx*0.12, cy + h/2, cz + tz*w/2 - nz*0.12],
+    [cx - tx*w/2 - nx*0.12, cy + h/2, cz - tz*w/2 - nz*0.12]
+  ];
+  const a = (idx % 16) / 16, b = Math.floor(idx / 16) / 16;
+  const du = 1/16, dv = 1/16;
+  const uv = [[a,b],[a+du,b],[a+du,b+dv],[a,b+dv]];
+  const r=col[0], g=col[1], bl=col[2];
+  const tri = [0,1,2, 0,2,3];
+  for (const t of tri){
+    const i = p[t];
+    vtx(out, i[0],i[1],i[2], nx,0,nz, uv[t][0],uv[t][1], r,g,bl, 1.0, 4, 0);
+  }
+}
+
+function generateCity(seed){
+  const R = mulberry32(seed || 20260912);
+  CITY.verts.length = 0;
+  CITY.lights.length = 0;
+  CITY.signs.length = 0;
+  CITY.secrets.length = 0;
+  const n = Math.floor(CITY.size / CITY.cell);
+  CITY.solid = new Uint8Array(n * n);
+  CITY.height = new Float32Array(n * n);
+  const V = CITY.verts;
+
+  /* ---------- ground ---------- */
+  const H = CITY.size/2;
+  const groundCol = [0.09,0.095,0.105];
+  {
+    const base = V.length;
+    const q = [[-H,-H],[H,-H],[H,H],[-H,H]];
+    const uv = [[-H,-H],[H,-H],[H,H],[-H,H]];
+    for (const t of [0,1,2,0,2,3]){
+      vtx(V, q[t][0], 0, q[t][1], 0,1,0, uv[t][0], uv[t][1],
+          groundCol[0],groundCol[1],groundCol[2], 0, 2, 0);
+    }
+  }
+
+  /* ---------- canal water ---------- */
+  {
+    const col = [0.04,0.10,0.12];
+    const z0 = CANAL.z0, z1 = CANAL.z1;
+    // the water is deep: you cannot walk on it, only across the bridges
+    markLow(0, (z0+z1)/2, CITY.size, z1-z0, -3.0);
+    const q = [[-H,z0],[H,z0],[H,z1],[-H,z1]];
+    for (const t of [0,1,2,0,2,3]){
+      vtx(V, q[t][0], 0.06, q[t][1], 0,1,0, q[t][0], q[t][1],
+          col[0],col[1],col[2], 0, 3, 0);
+    }
+  }
+
+  /* ---------- blocks ---------- */
+  for (let bz = 0; bz < CITY.grid; bz++){
+    for (let bx = 0; bx < CITY.grid; bx++){
+      const cx = -H + 30 + bx * CITY.pitch;
+      const cz = -H + 30 + bz * CITY.pitch;
+      const d = districtOf(bx, bz);
+      CITY.blocks.push({ x: cx, z: cz, d });
+      buildBlock(V, cx, cz, d, R);
+    }
+  }
+
+  /* ---------- streets, lamps, signals ---------- */
+  for (let i = 0; i <= CITY.grid; i++){
+    const p = -H + i * CITY.pitch;
+    for (let j = 0; j < CITY.grid; j++){
+      const q = -H + 30 + j * CITY.pitch;
+      streetLine(V, p, q, true,  R);
+      streetLine(V, q, p, false, R);
+    }
+  }
+
+  /* ---------- canal bridges ---------- */
+  const bridgeX = [-186, -66, 54, 174];
+  for (const bx of bridgeX){
+    // deck
+    const col = [0.13,0.14,0.16];
+    pushBox(V, bx, 0, (CANAL.z0+CANAL.z1)/2, 7, 0.9, CANAL.z1-CANAL.z0+4, col, 0, 0, 0);
+    markHeight(bx, (CANAL.z0+CANAL.z1)/2, 7, CANAL.z1-CANAL.z0+4, 0.9);
+    // railings
+    for (const s of [-1,1]){
+      pushBox(V, bx + s*3.5, 0.9, (CANAL.z0+CANAL.z1)/2, 0.22, 1.1, CANAL.z1-CANAL.z0+4, [0.18,0.19,0.21], 0,0,0);
+    }
+    // ramps
+    rampMark(V, bx, CANAL.z0-14, CANAL.z0-2, 7, 0, 0.9, R);
+    rampMark(V, bx, CANAL.z1+14, CANAL.z1+2, 7, 0, 0.9, R);
+    // a lamp over the middle
+    CITY.lights.push({ x: bx, y: 4.2, z: (CANAL.z0+CANAL.z1)/2, r:1.0,g:0.72,b:0.42, range: 22, flick: 0.08 });
+    pushBox(V, bx, 0.9, (CANAL.z0+CANAL.z1)/2, 0.3, 3.3, 0.3, [0.15,0.16,0.18], 0,0,0);
+    pushBox(V, bx, 4.2, (CANAL.z0+CANAL.z1)/2, 1.0, 0.3, 0.7, [1,0.8,0.5], 1.6, 0, 0);
+  }
+
+  /* ---------- the long plaza + clock tower ---------- */
+  buildPlaza(V, R);
+
+  /* ---------- elevated rail line ---------- */
+  buildRail(V, R);
+
+  /* ---------- secrets ---------- */
+  buildSecrets(V, R);
+
+  /* ---------- spawn ---------- */
+  CITY.spawn = { x: -60, z: 6, yaw: Math.PI * 0.5 };
+
+  return V;
+}
+
+/* ------------------------------------------------------------------ */
+function buildBlock(V, cx, cz, dist, R){
+  const st = STYLES[dist];
+  const half = CITY.pitch / 2 - CITY.street / 2;   // 21
+  let cols, rows;
+  if (dist === 'VESPER'){ cols = R() < 0.6 ? 1 : 2; rows = R() < 0.6 ? 1 : 2; }
+  else if (dist === 'PLAZA'){ cols = 2; rows = 2; }
+  else { cols = R() < 0.42 ? 2 : 3; rows = R() < 0.42 ? 2 : 3; }
+
+  for (let i = 0; i < cols; i++){
+    for (let j = 0; j < rows; j++){
+      if (R() < 0.1) continue;                        // a vacant lot / alley
+      const cw = 2*half/cols, cd = 2*half/rows;
+      const lx = cx - half + (i+0.5)*cw;
+      const lz = cz - half + (j+0.5)*cd;
+      let w = cw * (0.66 + R()*0.28);
+      let d = cd * (0.66 + R()*0.28);
+      const skew = R() < 0.25 ? 0.88 : 1;
+      const hBase = st.hMin + Math.pow(R(), dist === 'VESPER' ? 2.4 : 1.7) * (st.hMax - st.hMin);
+      const h = hBase * (0.85 + R()*0.3);
+      const col = hexc(st.cols[Math.floor(R()*st.cols.length)]);
+      const seed = R() * 100;
+      const facade = 1;
+
+      pushBox(V, lx, 0, lz, w, h, d, col, 0, facade, seed);
+      markSolid(lx, lz, w, d, h);
+
+      // parapet + roof kit
+      const rc = [col[0]*0.75, col[1]*0.75, col[2]*0.78];
+      pushBox(V, lx, h, lz, w+0.35, 0.7, d+0.35, rc, 0, 0, seed);
+      const rk = Math.floor(R()*4);
+      if (rk === 0){ // water tank
+        pushBox(V, lx + (R()-0.5)*w*0.4, h+0.7, lz + (R()-0.5)*d*0.4, 2.4, 2.0, 2.4, [0.16,0.15,0.14], 0,0,seed);
+      } else if (rk === 1){ // ac cluster
+        for (let k=0;k<3;k++)
+          pushBox(V, lx+(R()-0.5)*w*0.6, h+0.7, lz+(R()-0.5)*d*0.6, 1.3, 0.9, 1.3, [0.2,0.21,0.22], 0,0,seed);
+      } else if (rk === 2 && h > 24){ // antenna mast
+        pushBox(V, lx, h+0.7, lz, 0.25, 7+R()*8, 0.25, [0.2,0.2,0.22], 0,0,seed);
+        CITY.lights.push({x:lx,y:h+8,z:lz,r:1.0,g:0.25,b:0.25,range:9,flick:0.5});
+      }
+
+      // neon: vertical projecting sign (market / old ward)
+      if (dist === 'MARKET' || dist === 'KASAHARA' || (dist === 'VESPER' && R()<0.5)){
+        const nx = R() < 0.5 ? 1 : 0, nz = nx ? 0 : 1;
+        const sgn = (R() < 0.5 ? 1 : -1);
+        const sx = lx + (nx ? sgn*(w/2+0.9) : (R()-0.5)*w*0.6);
+        const sz = lz + (nz ? sgn*(d/2+0.9) : (R()-0.5)*d*0.6);
+        const idx = Math.floor(R()*256);
+        const c = hexc(st.neon[Math.floor(R()*st.neon.length)]);
+        const sw = 1.5 + R()*1.2, sh = 3.5 + R()*4;
+        const sy = 4 + R()*(h*0.55);
+        pushSign(V, sx, sy, sz, sw, sh, nx*sgn, nz*sgn, idx, c);
+        CITY.lights.push({ x:sx, y:sy, z:sz, r:c[0], g:c[1], b:c[2], range: 12+R()*10, flick: 0.25 });
+      }
+      // shopfront band
+      if (dist === 'MARKET' || dist === 'IRONWASH' || dist === 'KASAHARA' || dist === 'BLOOM'){
+        if (R() < 0.75){
+          const face = Math.floor(R()*4);
+          const idx = Math.floor(R()*256);
+          const c = hexc(st.neon[Math.floor(R()*st.neon.length)]);
+          const w2 = Math.min(w,d) * (0.5 + R()*0.3);
+          let sx, sz, nx = 0, nz = 0;
+          if (face === 0){ sx = lx + (R()-0.5)*w*0.3; sz = lz + d/2 + 0.16; nz = 1; }
+          else if (face === 1){ sx = lx + (R()-0.5)*w*0.3; sz = lz - d/2 - 0.16; nz = -1; }
+          else if (face === 2){ sx = lx + w/2 + 0.16; sz = lz + (R()-0.5)*d*0.3; nx = 1; }
+          else { sx = lx - w/2 - 0.16; sz = lz + (R()-0.5)*d*0.3; nx = -1; }
+          pushSign(V, sx, 3.2, sz, w2, 1.3, nx, nz, idx, c);
+          CITY.lights.push({ x:sx, y:3.4, z:sz, r:c[0], g:c[1], b:c[2], range: 9+R()*6, flick: 0.18 });
+        }
+      }
+      // awning + cables
+      if (dist === 'MARKET' && R() < 0.6){
+        const c = hexc(st.neon[Math.floor(R()*st.neon.length)]);
+        pushBox(V, lx, 2.9, lz + d/2 + 0.9, w*0.7, 0.16, 1.8, c, 0.55, 0, seed);
+      }
+      if (R() < 0.5){
+        const y = 5 + R()*Math.min(10, h*0.5);
+        const axis = R() < 0.5;
+        pushBox(V, lx + (axis?0:w*0.45), y, lz + (axis?d*0.45:0), axis?w*0.9:0.14, 0.12, axis?0.14:d*0.9, [0.09,0.09,0.1], 0,0,seed);
+      }
+    }
+  }
+  // street-level clutter
+  for (let k = 0; k < 5; k++){
+    const px = cx + (R()-0.5)*half*1.9, pz = cz + (R()-0.5)*half*1.9;
+    const kind = R();
+    if (kind < 0.25 && dist === 'BLOOM'){
+      // tree
+      pushBox(V, px, 0, pz, 0.5, 2.4, 0.5, [0.2,0.16,0.12], 0,0,0);
+      pushBox(V, px, 2.4, pz, 3.4, 3.0, 3.4, [0.11,0.26,0.14], 0,0,0);
+      markSolid(px, pz, 0.9, 0.9, 3);
+    } else if (kind < 0.45){
+      pushBox(V, px, 0, pz, 1.2, 0.9, 0.9, [0.16,0.17,0.19], 0,0,0);   // dumpster
+      markSolid(px, pz, 1.3, 1.0, 1);
+    } else if (kind < 0.6){
+      const c = hexc(st.neon[Math.floor(R()*st.neon.length)]);
+      pushBox(V, px, 0, pz, 0.9, 1.9, 0.7, [0.2,0.22,0.24], 0,0,0);
+      pushBox(V, px, 0.9, pz + 0.37, 0.7, 1.3, 0.06, c, 1.5, 0, 0);   // vending machine
+      CITY.lights.push({ x:px, y:1.6, z:pz+0.5, r:c[0], g:c[1], b:c[2], range: 8, flick: 0.12 });
+      markSolid(px, pz, 1.0, 0.9, 2);
+    } else if (kind < 0.72){
+      pushBox(V, px, 0, pz, 0.24, 0.5, 0.24, [0.25,0.2,0.15], 0,0,0);  // bollard
+    } else if (kind < 0.85){
+      pushBox(V, px, 0, pz, 1.8, 0.45, 0.5, [0.18,0.16,0.14], 0,0,0);  // bench
+    } else {
+      pushBox(V, px, 0, pz, 1.4, 0.9, 1.4, [0.13,0.22,0.2], 0,0,0);   // planter
+      pushBox(V, px, 0.9, pz, 1.2, 0.7, 1.2, [0.1,0.28,0.16], 0,0,0);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------
+   A scaffold stair that climbs the outside of a tower and lands on its
+   roof. side = -1 (west face) or +1 (east face).
+   ------------------------------------------------------------------ */
+function roofStair(V, cx, cz, w, top, side){
+  const n = Math.min(Math.floor(w - 2), Math.max(6, Math.round(top / 1.7)));
+  const rise = top / n;
+  const sx = cx + side * (w / 2 + 2.2);
+  const zBot = cz - w / 2 - 3;
+  for (let i = 0; i < n; i++){
+    const h = (i + 1) * rise;
+    const z = zBot + i;
+    pushBox(V, sx, h - 0.35, z, 4.0, 0.45, 1.1, [0.19,0.20,0.22], 0,0,0);
+    markHeight(sx, z, 4.0, 1.1, h);
+    pushBox(V, sx, h - 0.85, z - 0.5, 0.1, 1.0, 0.1, [0.15,0.16,0.18], 0,0,0);
+  }
+  // clear a walkable strip and lay the final landing onto the roof slab
+  markOpen(sx, zBot, 4.0, n + 2);
+  const zTop = zBot + n - 1;
+  pushBox(V, cx + side * (w / 2 - 0.1), top - 0.4, zTop, w / 2 + 2.4, 0.5, 2.0, [0.17,0.18,0.21], 0,0,0);
+  markHeight(cx + side * (w / 2 - 0.1), zTop, w / 2 + 2.4, 2.0, top + 0.35);
+  markOpen(cx + side * (w / 2 - 0.1), zTop, w / 2 + 2.4, 2.0);
+  CITY.lights.push({ x: sx, y: top * 0.55, z: zBot + n * 0.5, r:0.9, g:0.75, b:0.5, range: 14, flick: 0.05 });
+}
+
+/* ------------------------------------------------------------------ */
+function streetLine(V, p, q, axis, R){
+  // a run of lamps, signals and kerb clutter along one street segment
+  const n = 4;
+  for (let i = 0; i < n; i++){
+    const t = (i + 0.5) / n;
+    const x = axis ? p : q + (t - 0.5) * (CITY.pitch - CITY.street);
+    const z = axis ? q + (t - 0.5) * (CITY.pitch - CITY.street) : p;
+    if (R() < 0.82){
+      const warm = [1.0, 0.74, 0.42];
+      const cool = R() < 0.35 ? [0.6,0.85,1.0] : warm;
+      pushBox(V, x, 0, z, 0.22, 6.4, 0.22, [0.12,0.13,0.15], 0,0,0);
+      pushBox(V, x + (axis?0.7:0), 6.2, z + (axis?0:0.7), 1.6, 0.18, 0.18, [0.12,0.13,0.15], 0,0,0);
+      pushBox(V, x + (axis?1.3:0), 6.0, z + (axis?0:1.3), 0.9, 0.22, 0.6, cool, 2.0, 0, 0);
+      CITY.lights.push({ x:x+(axis?1.3:0), y:5.9, z:z+(axis?0:1.3),
+                         r:cool[0], g:cool[1], b:cool[2], range: 20+R()*8, flick: 0.05 });
+    }
+    if (R() < 0.18){
+      // traffic signal
+      pushBox(V, x, 0, z, 0.24, 4.2, 0.24, [0.1,0.11,0.12], 0,0,0);
+      const c = R()<0.5 ? [1.0,0.2,0.2] : [0.2,1.0,0.35];
+      pushBox(V, x, 4.0, z, 0.5, 1.1, 0.5, [0.08,0.08,0.09], 0,0,0);
+      pushBox(V, x, 4.35, z + 0.26, 0.3, 0.3, 0.05, c, 2.2, 0, 0);
+      CITY.lights.push({ x:x, y:4.3, z:z+0.4, r:c[0], g:c[1], b:c[2], range: 7, flick: 0.4 });
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+function rampMark(V, x, z0, z1, w, h0, h1, R){
+  const steps = 10;
+  for (let i = 0; i < steps; i++){
+    const t = i / (steps - 1);
+    const z = lerp(z0, z1, t);
+    const h = lerp(h0, h1, t);
+    pushBox(V, x, 0, z, w, h + 0.05, Math.abs(z1-z0)/steps + 0.2, [0.15,0.16,0.18], 0,0,0);
+    markHeight(x, z, w, Math.abs(z1-z0)/steps + 0.2, h + 0.05);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+function buildPlaza(V, R){
+  const cx = 30, cz = 30;
+  // raised platform
+  pushBox(V, cx, 0, cz, 34, 0.7, 34, [0.17,0.18,0.2], 0,0,0);
+  markHeight(cx, cz, 34, 34, 0.7);
+  // steps on all four sides
+  for (let s = 0; s < 4; s++){
+    for (let i = 0; i < 3; i++){
+      const off = 17 + i * 0.9;
+      const h = 0.7 - (i + 1) * 0.22;
+      const px = cx + (s===0?off:s===2?-off:0);
+      const pz = cz + (s===1?off:s===3?-off:0);
+      const w = (s<2) ? 1.0 : 34, d = (s<2) ? 34 : 1.0;
+      pushBox(V, px, 0, pz, w, h, d, [0.19,0.2,0.22], 0,0,0);
+      markHeight(px, pz, w, d, h);
+    }
+  }
+  // clock tower — the city's landmark
+  const th = 46;
+  pushBox(V, cx, 0.7, cz, 9, th, 9, [0.24,0.25,0.28], 0, 1, 3);
+  markSolid(cx, cz, 9, 9, th);
+  pushBox(V, cx, 0.7+th, cz, 11, 1.2, 11, [0.3,0.31,0.34], 0,0,0);
+  pushBox(V, cx, 0.7+th+1.2, cz, 6.4, 5.2, 6.4, [0.05,0.06,0.07], 0.4, 0, 0); // glass lantern
+  for (const [dx,dz] of [[0,1],[0,-1],[1,0],[-1,0]]){
+    pushBox(V, cx+dx*3.25, 0.7+th+1.4, cz+dz*3.25, dx?0.3:6.2, 5.0, dz?0.3:6.2, [0.9,0.78,0.5], 1.7, 0, 0);
+  }
+  pushBox(V, cx, 0.7+th+6.4, cz, 5.2, 1.0, 5.2, [0.28,0.29,0.32], 0,0,0);
+  pushBox(V, cx, 0.7+th+7.4, cz, 0.3, 5.0, 0.3, [0.25,0.26,0.28], 0,0,0);
+  CITY.lights.push({ x:cx, y:0.7+th+4, z:cz, r:1.0, g:0.82, b:0.5, range: 40, flick: 0.03 });
+  // plaza signage
+  for (let i = 0; i < 6; i++){
+    const a = i / 6 * TAU;
+    const px = cx + Math.cos(a) * 13, pz = cz + Math.sin(a) * 13;
+    pushBox(V, px, 0.7, pz, 0.3, 3.4, 0.3, [0.2,0.21,0.23], 0,0,0);
+    const c = hexc(['#5ef2e0','#ffb454','#ff5ea8'][i%3]);
+    pushSign(V, px, 3.6, pz, 1.1, 2.4, -Math.sin(a), Math.cos(a), i*7+3, c);
+    CITY.lights.push({ x:px, y:3.6, z:pz, r:c[0], g:c[1], b:c[2], range: 14, flick: 0.15 });
+  }
+  // fountain (a secret)
+  pushBox(V, cx-12, 0.7, cz+12, 6, 0.8, 6, [0.2,0.21,0.23], 0,0,0);
+  markHeight(cx-12, cz+12, 6, 6, 1.5);
+  CITY.secrets.push({
+    id: 'fountain', kind: 'fountain',
+    x: cx-12, y: 1.6, z: cz+12, r: 4.5,
+    title: 'THE DRY FOUNTAIN',
+    text: 'You turned the tap. The water came up silver and the plaza lights came on in sequence, one per district, as if the city had been holding its breath.'
+  });
+}
+
+/* ------------------------------------------------------------------ */
+function buildRail(V, R){
+  const x = RAIL.x, y = RAIL.y;
+  const H = CITY.size/2;
+  // deck
+  pushBox(V, x, y, 0, 5.2, 0.9, CITY.size, [0.15,0.16,0.18], 0,0,0);
+  // rails
+  for (const s of [-1,1]) pushBox(V, x+s*0.9, y+0.9, 0, 0.18, 0.2, CITY.size, [0.25,0.26,0.28], 0,0,0);
+  // pillars
+  for (let z = -H + 12; z <= H - 12; z += 24){
+    pushBox(V, x, 0, z, 1.5, y, 1.5, [0.13,0.14,0.16], 0,0,0);
+    pushBox(V, x, y-1.2, z, 4.6, 0.8, 2.0, [0.16,0.17,0.19], 0,0,0);
+    markSolid(x, z, 1.7, 1.7, 0);
+    // a lamp on alternate pillars
+    if (Math.floor(z/24) % 2 === 0){
+      const c = [0.45, 0.9, 1.0];
+      pushBox(V, x + 2.8, y, z, 0.4, 0.3, 0.4, c, 1.8, 0, 0);
+      CITY.lights.push({ x:x+2.8, y:y, z:z, r:c[0], g:c[1], b:c[2], range: 16, flick: 0.06 });
+    }
+  }
+  // support beams along the deck sides
+  for (const s of [-1,1]) pushBox(V, x + s*2.6, y+0.2, 0, 0.25, 1.4, CITY.size, [0.14,0.15,0.17], 0,0,0);
+}
+
+/* ------------------------------------------------------------------ */
+function buildSecrets(V, R){
+  const S = (id, kind, x, y, z, r, title, text) =>
+    CITY.secrets.push({ id, kind, x, y, z, r, title, text });
+
+  // 1 — the listening statue (old ward)
+  const st = { x: -150, z: 90 };
+  pushBox(V, st.x, 0, st.z, 3.2, 1.0, 3.2, [0.2,0.2,0.22], 0,0,0);
+  pushBox(V, st.x, 1.0, st.z, 1.5, 3.4, 1.5, [0.22,0.21,0.2], 0,0,0);
+  pushBox(V, st.x, 4.4, st.z, 1.1, 1.1, 1.1, [0.3,0.28,0.26], 0,0,0);
+  markSolid(st.x, st.z, 3.2, 3.2, 5);
+  S('statue','statue', st.x, 2.6, st.z, 4.2, 'THE STATUE OF LISTENING',
+    'It is a municipal listening post, disguised as a statue of a courier. Press E and it will tell you what the district heard last night.');
+
+  // 2 — the cat
+  const cat = { x: -110, z: -20 };
+  pushBox(V, cat.x, 0, cat.z, 0.5, 0.4, 0.8, [0.1,0.1,0.11], 0,0,0);
+  S('cat','cat', cat.x, 0.4, cat.z, 3.4, 'NINE LIVES, ONE OF THEM HERE',
+    'A cat with two tail lights, sitting in an alley with no electricity. It moves when you are not looking straight at it.');
+
+  // 3 — rooftop orchard (vesper) with a fire escape over the street
+  const roof = { x: 17, z: -150, h: 24, w: 16 };
+  pushBox(V, roof.x, 0, roof.z, roof.w, roof.h, roof.w, [0.20,0.21,0.25], 0, 1, 0);
+  markSolid(roof.x, roof.z, roof.w, roof.w, roof.h);
+  pushBox(V, roof.x, roof.h, roof.z, roof.w, 0.6, roof.w, [0.15,0.18,0.16], 0,0,0);
+  markHeight(roof.x, roof.z, roof.w, roof.w, roof.h + 0.6);
+  markOpen(roof.x, roof.z, roof.w, roof.w);
+  roofStair(V, roof.x, roof.z, roof.w, roof.h + 0.6, -1);
+  for (let i = 0; i < 7; i++){
+    const a = i / 7 * TAU, rr = 4 + R()*2.5;
+    const px = roof.x + Math.cos(a)*rr, pz = roof.z + Math.sin(a)*rr;
+    pushBox(V, px, roof.h+0.6, pz, 0.4, 1.4, 0.4, [0.22,0.17,0.12], 0,0,0);
+    pushBox(V, px, roof.h+2.0, pz, 2.0, 1.8, 2.0, [0.12,0.3,0.16], 0,0,0);
+  }
+  const gc = [0.4, 1.0, 0.6];
+  pushBox(V, roof.x, roof.h+0.6, roof.z, 1.0, 2.6, 1.0, gc, 1.4, 0, 0);
+  CITY.lights.push({ x:roof.x, y:roof.h+1.6, z:roof.z, r:gc[0], g:gc[1], b:gc[2], range: 16, flick: 0.1 });
+  S('orchard','orchard', roof.x, roof.h+1.8, roof.z, 5, 'THE ORCHARD ON THE SPIRE',
+    'Someone is growing pears on the twenty-sixth floor of a data tower. The irrigation runs on stolen power from the Night Market.');
+
+  // 4 — archive terminal (ironwash)
+  const arc = { x: -170, z: -150 };
+  pushBox(V, arc.x, 0, arc.z, 1.0, 2.2, 0.7, [0.16,0.17,0.19], 0,0,0);
+  pushBox(V, arc.x, 1.4, arc.z + 0.36, 0.8, 0.6, 0.05, [0.35,0.95,0.85], 1.8, 0, 0);
+  markSolid(arc.x, arc.z, 1.1, 0.8, 2.2);
+  CITY.lights.push({ x:arc.x, y:1.7, z:arc.z+0.6, r:0.35,g:0.95,b:0.85, range: 8, flick: 0.2 });
+  S('archive','terminal', arc.x, 1.7, arc.z, 3.2, 'ARCHIVE NODE 9',
+    'A municipal terminal, still authenticated. It prints a city that no longer exists, along with a list of names.');
+
+  // 5 — tunnel nine
+  const tun = { x: 210, z: 60 };
+  pushBox(V, tun.x, 0, tun.z, 6, 0.4, 6, [0.11,0.11,0.12], 0,0,0);
+  markHeight(tun.x, tun.z, 6, 6, 0.4);
+  for (let i = 0; i < 8; i++){
+    pushBox(V, tun.x, 0.4, tun.z - 4 - i*2.2, 5, 3.2, 2.2, [0.1,0.1,0.11], 0,0,0);
+  }
+  const tc = [0.55, 0.4, 1.0];
+  pushBox(V, tun.x, 0.5, tun.z - 20, 2.2, 1.6, 0.6, tc, 1.5, 0, 0);
+  CITY.lights.push({ x:tun.x, y:1.2, z:tun.z-20, r:tc[0], g:tc[1], b:tc[2], range: 14, flick: 0.3 });
+  S('tunnel','tunnel', tun.x, 1.4, tun.z - 3, 4.5, 'TUNNEL NINE',
+    'Under the market there is a tunnel that the transit authority has never mapped. It is lit. Someone keeps it lit.');
+
+  // 6 — the bridge inscription
+  S('bridge','inscription', -66, 2.2, (CANAL.z0+CANAL.z1)/2, 6.5, 'THE NAME ON THE BRIDGE',
+    'Someone has re-carved the dedication stone on the second bridge. The new name is not a person but a district: HOLLOW BLOOM.');
+
+  // 7 — the sleeping tram
+  const tram = { x: -186, z: 60 };
+  pushBox(V, tram.x, 0, tram.z, 3.2, 3.4, 12, [0.18,0.2,0.22], 0, 1, 5);
+  for (let i = 0; i < 5; i++)
+    pushBox(V, tram.x + 1.61, 1.6, tram.z - 4 + i*2, 0.05, 0.9, 1.4, [0.9,0.75,0.45], 1.4, 0, 0);
+  markSolid(tram.x, tram.z, 3.3, 12, 3.4);
+  CITY.lights.push({ x:tram.x, y:1.8, z:tram.z, r:1.0,g:0.8,b:0.5, range: 12, flick: 0.05 });
+  S('tram','tram', tram.x + 2.2, 1.8, tram.z, 4, 'THE SLEEPING TRAM',
+    'A carriage parked on the old west loop, blinds down, one lamp on. The passenger list is still printed above the door.');
+
+  // 8 — the ten second sky
+  const sky = { x: -43, z: -150, h: 20, w: 14 };
+  pushBox(V, sky.x, 0, sky.z, sky.w, sky.h, sky.w, [0.22,0.23,0.26], 0, 1, 9);
+  markSolid(sky.x, sky.z, sky.w, sky.w, sky.h);
+  pushBox(V, sky.x, sky.h, sky.z, sky.w, 0.5, sky.w, [0.14,0.15,0.17], 0,0,0);
+  markHeight(sky.x, sky.z, sky.w, sky.w, sky.h + 0.5);
+  markOpen(sky.x, sky.z, sky.w, sky.w);
+  roofStair(V, sky.x, sky.z, sky.w, sky.h + 0.5, -1);
+  S('sky','sky', sky.x, sky.h+1.2, sky.z, 5, 'THE TEN SECOND SKY',
+    'There is a roof where the rain stops for exactly ten seconds. Nobody will tell you how they know, and nobody will tell you why.');
+
+  // 9 — the gardener
+  const gar = { x: 90, z: -90 };
+  pushBox(V, gar.x, 0, gar.z, 2.4, 0.5, 2.4, [0.2,0.18,0.15], 0,0,0);
+  for (let i = 0; i < 6; i++){
+    const a = i/6*TAU;
+    pushBox(V, gar.x+Math.cos(a)*1.8, 0.5, gar.z+Math.sin(a)*1.8, 0.8, 0.8, 0.8, [0.18,0.26,0.18], 0,0,0);
+  }
+  S('gardener','gardener', gar.x, 1.4, gar.z, 4, 'THE GARDENER',
+    'A figure tending six planters under a service lamp. They hand you a pear and say the city is better than it looks.');
+}
+/* ===================================================================
+   GLYPH CITY — shaders
+   =================================================================== */
+
+const NLIGHT = 24;
+
+/* ---------------- shared chunks ---------------- */
+const COMMON_FS_HEAD = `
+precision highp float;
+uniform vec3 uCam, uAmbient, uMoonDir, uMoonCol, uFogCol, uSkyCol;
+uniform vec3 uLightPos[${NLIGHT}];
+uniform vec3 uLightCol[${NLIGHT}];
+uniform float uLightRange[${NLIGHT}];
+uniform int  uLightCount;
+uniform float uTime, uFogDensity, uTorch, uRainAmt, uWet;
+uniform vec3 uTorchDir;
+uniform sampler2D uAtlas;
+`;
+
+const HASH = `
+float hash21(vec2 p){
+  p = fract(p * vec2(233.34, 851.73));
+  p += dot(p, p + 23.45);
+  return fract(p.x * p.y);
+}
+float hash11(float n){ return fract(sin(n) * 43758.5453); }
+`;
+
+/* ---------------- city (static + instanced) ---------------- */
+const CITY_VS = `
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec2 aUV;
+layout(location=3) in vec3 aColor;
+layout(location=4) in vec3 aMat;
+#ifdef INSTANCED
+layout(location=5) in vec4 aM0;
+layout(location=6) in vec4 aM1;
+layout(location=7) in vec4 aM2;
+layout(location=8) in vec4 aM3;
+layout(location=9) in vec3 aTint;
+layout(location=10) in vec2 aExtra;
+#endif
+uniform mat4 uVP, uModel;
+uniform vec3 uCam;
+out vec3 vWorld, vNormal, vColor, vMat;
+out vec2 vUV;
+out float vDist;
+void main(){
+  mat4 M = uModel;
+  vec3 albedo = aColor;
+  float em = aMat.x;
+  #ifdef INSTANCED
+    M = uModel * mat4(aM0, aM1, aM2, aM3);
+    albedo = aColor * aTint;
+    em = aMat.x * aExtra.x;
+  #endif
+  vec4 wp = M * vec4(aPos, 1.0);
+  vWorld = wp.xyz;
+  vNormal = normalize(mat3(M) * aNormal);
+  vColor = albedo;
+  vUV = aUV;
+  vMat = vec3(aMat.y, em, aMat.z);
+  vDist = length(wp.xyz - uCam);
+  gl_Position = uVP * wp;
+}
+`;
+
+const CITY_FS = COMMON_FS_HEAD + HASH + `
+in vec3 vWorld, vNormal, vColor, vMat;
+in vec2 vUV;
+in float vDist;
+uniform float uFar;
+out vec4 frag;
+
+void main(){
+  vec3 N = normalize(vNormal);
+  vec3 V = normalize(uCam - vWorld);
+  float flag = vMat.x;
+  float em   = vMat.y;
+  float seed = vMat.z;
+  vec3 albedo = vColor;
+  vec3 emissive = vec3(0.0);
+
+  /* ---- facade: a grid of windows, some lit, some flickering ---- */
+  if (flag > 0.5 && flag < 1.5){
+    vec2 wuv = vec2(vUV.x / 2.7, (vUV.y - 1.6) / 3.2);
+    vec2 cell = floor(wuv);
+    vec2 f = fract(wuv);
+    float h = hash21(cell + seed * 7.3);
+    float lit = step(0.40, h);
+    float fl = 0.80 + 0.20 * sin(uTime * (1.2 + h * 8.0) + h * 41.0);
+    if (h > 0.965) fl *= (sin(uTime * 22.0 + h * 60.0) > 0.1 ? 1.0 : 0.15);
+    float inWin = step(0.14, f.x) * step(f.x, 0.86) * step(0.20, f.y) * step(f.y, 0.82);
+    vec3 wc = mix(vec3(1.0, 0.76, 0.40), vec3(0.38, 0.86, 1.0), hash21(cell * 1.7 + seed));
+    albedo = mix(albedo * 0.55, vec3(0.018, 0.022, 0.028), inWin);
+    emissive += wc * lit * fl * inWin * 1.55;
+    albedo *= 0.72 + 0.28 * inWin;
+  }
+  /* ---- neon sign from the atlas ---- */
+  else if (flag > 3.5){
+    // neon boards re-letter themselves every few seconds
+    vec2 cell = floor(vUV * 16.0);
+    float tick = floor(uTime / 6.0 + hash21(cell * 0.37) * 4.0);
+    cell.x = mod(cell.x + tick, 16.0);
+    vec2 auv = (cell + fract(vUV * 16.0)) / 16.0;
+    vec4 t = texture(uAtlas, auv);
+    emissive += t.rgb * 1.45;
+    albedo = t.rgb * 0.45;
+  }
+  /* ---- street / pavement, with wet reflections ---- */
+  else if (flag > 1.5 && flag < 2.5){
+    vec2 g = vec2(mod(vWorld.x + 30.0, 60.0) - 30.0, mod(vWorld.z + 30.0, 60.0) - 30.0);
+    float rx = step(abs(g.x), 9.0), rz = step(abs(g.y), 9.0);
+    float road = max(rx, rz);
+    float kerb = 0.0;
+    if ((abs(abs(g.x) - 9.0) < 0.45 && abs(g.y) > 9.0) || (abs(abs(g.y) - 9.0) < 0.45 && abs(g.x) > 9.0)) kerb = 1.0;
+    vec3 asphalt = vec3(0.120, 0.126, 0.140);
+    vec3 pave    = vec3(0.190, 0.198, 0.216);
+    albedo = mix(pave, asphalt, road);
+    float dash = step(0.45, fract(vWorld.z * 0.16)) * step(abs(g.x), 0.30) * rz;
+    dash += step(0.45, fract(vWorld.x * 0.16)) * step(abs(g.y), 0.30) * rx;
+    albedo += vec3(0.30, 0.29, 0.22) * road * dash;
+    albedo = mix(albedo, vec3(0.25, 0.255, 0.275), kerb);
+    // the shop lights smear across the wet road
+    float sm = hash21(floor(vec2(vWorld.x * 0.33, vWorld.z * 0.085)) + 0.5);
+    vec3 refl = mix(vec3(1.0, 0.28, 0.52), vec3(0.22, 0.72, 1.0), sm);
+    float streak = 0.5 + 0.5 * sin(vWorld.z * 0.85 + vWorld.x * 0.22 + uTime * 0.7);
+    albedo += refl * 0.075 * uWet * (0.30 + 0.70 * streak);
+    if (vWorld.z > 116.0 && vWorld.z < 134.0) albedo = vec3(0.02, 0.035, 0.045);
+  }
+  /* ---- canal water ---- */
+  else if (flag > 2.5 && flag < 3.5){
+    float w = sin(vWorld.x * 0.55 + uTime * 1.2) * sin(vWorld.z * 0.42 - uTime * 0.85);
+    float w2 = sin(vWorld.x * 1.7 - uTime * 2.1) * 0.5;
+    albedo = vec3(0.045, 0.090, 0.110);
+    emissive += vec3(0.07, 0.22, 0.26) * (0.45 + 0.55 * (w * 0.5 + 0.5));
+    emissive += vec3(0.9, 0.8, 0.6) * pow(max(0.0, w2), 8.0) * 0.30;
+    // the shop signs smear across the water
+    float sm = hash21(floor(vec2(vWorld.x * 0.34, vWorld.z * 0.10)) + 2.7);
+    vec3 refl = mix(vec3(1.0, 0.30, 0.55), vec3(0.25, 0.75, 1.0), sm);
+    emissive += refl * 0.20 * (0.35 + 0.65 * (w * 0.5 + 0.5));
+  }
+
+  /* ---- lighting ---- */
+  vec3 col = albedo * (uAmbient + uSkyCol * (0.5 + 0.5 * N.y) * 0.55);
+  col += albedo * uMoonCol * max(dot(N, uMoonDir), 0.0);
+
+  float wet = (flag > 1.5 && flag < 2.5) ? uWet : 0.0;
+  for (int i = 0; i < ${NLIGHT}; i++){
+    if (i >= uLightCount) break;
+    vec3 d = uLightPos[i] - vWorld;
+    float dist = length(d);
+    if (dist > uLightRange[i]) continue;
+    float att = 1.0 - dist / uLightRange[i];
+    att *= att;
+    vec3 L = d / max(dist, 0.0001);
+    float diff = max(dot(N, L), 0.0);
+    vec3 H = normalize(L + V);
+    float spec = pow(max(dot(N, H), 0.0), mix(34.0, 90.0, wet));
+    float ripple = wet > 0.5 ? (0.75 + 0.45 * sin(vWorld.x * 5.0 + uTime * 3.0) * sin(vWorld.z * 4.4 - uTime * 2.4)) : 1.0;
+    col += uLightCol[i] * att * 1.45 * (albedo * diff * 0.95 + spec * (0.22 + wet * 2.6) * ripple);
+  }
+
+  /* ---- torch ---- */
+  if (uTorch > 0.5){
+    vec3 tv = normalize(vWorld - uCam);
+    float cone = smoothstep(0.80, 0.975, dot(tv, uTorchDir));
+    float att = exp(-vDist * 0.035);
+    col += vec3(1.0, 0.94, 0.82) * cone * att * (albedo * 0.95 + 0.12);
+  }
+
+  col += emissive + albedo * em;
+
+  /* ---- fog ---- */
+  float fog = 1.0 - exp(-vDist * uFogDensity);
+  col = mix(col, uFogCol, clamp(fog, 0.0, 0.97));
+  frag = vec4(col, clamp(vDist / uFar, 0.0, 1.0));
+}
+`;
+
+/* ---------------- bright pass ---------------- */
+const BRIGHT_FS = `
+precision highp float;
+uniform sampler2D uTex;
+uniform float uThreshold;
+in vec2 vUv;
+out vec4 frag;
+void main(){
+  vec3 c = texture(uTex, vUv).rgb;
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  float k = max(0.0, l - uThreshold) / max(l, 0.0001);
+  frag = vec4(c * k * k, 1.0);
+}
+`;
+
+/* ---------------- separable blur ---------------- */
+const BLUR_FS = `
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uDir;
+in vec2 vUv;
+out vec4 frag;
+void main(){
+  vec3 s = texture(uTex, vUv).rgb * 0.227027;
+  s += texture(uTex, vUv + uDir * 1.3846).rgb * 0.316216;
+  s += texture(uTex, vUv - uDir * 1.3846).rgb * 0.316216;
+  s += texture(uTex, vUv + uDir * 3.2308).rgb * 0.070270;
+  s += texture(uTex, vUv - uDir * 3.2308).rgb * 0.070270;
+  frag = vec4(s, 1.0);
+}
+`;
+
+/* ---------------- the ASCII composite ---------------- */
+const ASCII_FS = `
+precision highp float;
+uniform sampler2D uScene, uPrev, uBloom, uAtlas;
+uniform vec2 uGrid;      // cells across / down
+uniform vec2 uCell;      // cell size in pixels
+uniform vec2 uRes;
+uniform float uTime, uRain, uFlash, uFar, uAspect, uBloomK, uGlyphGain, uMotion;
+uniform vec2 uMoonNDC;
+in vec2 vUv;
+out vec4 frag;
+
+float hash21(vec2 p){
+  p = fract(p * vec2(233.34, 851.73));
+  p += dot(p, p + 23.45);
+  return fract(p.x * p.y);
+}
+
+void main(){
+  vec2 cellIdx = floor(vUv * uGrid);
+  vec2 cellUv  = fract(vUv * uGrid);
+  vec2 texel   = 1.0 / uGrid;
+  vec2 base    = (cellIdx + 0.5) * texel;
+
+  /* ---- sample the scene for this cell (4 taps) ---- */
+  vec3 c = vec3(0.0);
+  float d = 0.0;
+  vec2 o = texel * 0.24;
+  c += texture(uScene, base + vec2( o.x,  o.y)).rgb;
+  c += texture(uScene, base + vec2(-o.x,  o.y)).rgb;
+  c += texture(uScene, base + vec2( o.x, -o.y)).rgb;
+  c += texture(uScene, base + vec2(-o.x, -o.y)).rgb;
+  c *= 0.25;
+  d = texture(uScene, base).a;
+  float sceneDist = d * uFar;
+
+  /* ---- motion against the previous frame ---- */
+  vec3 prev = texture(uPrev, base).rgb;
+  float motion = length(c - prev) * 3.0;
+
+  /* ---- rain in screen space ---- */
+  float rain = 0.0;
+  if (uRain > 0.02){
+    for (int i = 0; i < 3; i++){
+      float fi = float(i);
+      vec2 rp = vec2(vUv.x * uAspect * (26.0 + fi * 9.0) + vUv.y * 5.0 + fi * 31.0,
+                     vUv.y * (26.0 + fi * 9.0) - uTime * (11.0 + fi * 5.0));
+      vec2 rid = floor(rp);
+      float rh = hash21(rid + fi * 17.0);
+      float fy = fract(rp.y);
+      float streak = smoothstep(0.965, 1.0, fy) * step(0.86 + fi * 0.03, rh);
+      rain += streak * (0.5 - fi * 0.13);
+    }
+    rain *= uRain * smoothstep(3.0, 12.0, sceneDist);
+  }
+
+  /* ---- splashes where the ground is close ---- */
+  float ground = 1.0 - smoothstep(3.0, 16.0, sceneDist);
+  float splash = step(0.988, hash21(cellIdx + floor(uTime * 22.0))) * ground * uRain * 0.9;
+
+  /* ---- the sky: sparse stars over a light-polluted gradient ---- */
+  vec3 lit = c + texture(uBloom, base).rgb * uBloomK;
+  float isSky = step(0.995, d);
+  if (isSky > 0.5){
+    vec3 skyCol = mix(vec3(0.055, 0.032, 0.075), vec3(0.016, 0.022, 0.048), clamp(vUv.y, 0.0, 1.0));
+    float sh = hash21(floor(vUv * uGrid * 0.33) + 3.7);
+    skyCol += vec3(0.72, 0.82, 1.0) * step(0.9972, sh) * 1.6;
+    float sh2 = hash21(floor(vUv * uGrid * 0.9) + 11.3);
+    skyCol += vec3(0.45, 0.6, 0.9) * step(0.9993, sh2) * 0.9;
+    skyCol += vec3(0.13, 0.045, 0.10) * pow(1.0 - clamp(vUv.y, 0.0, 1.0), 3.0);
+    // a low cloud deck lit from beneath by the city
+    float cl = (sin(vUv.x * 6.1 + uTime * 0.021 + sin(vUv.x * 2.3) * 2.1) * 0.5 + 0.5);
+    cl *= (sin(vUv.x * 2.7 - uTime * 0.013 + 1.7) * 0.5 + 0.5);
+    cl *= smoothstep(0.02, 0.30, vUv.y) * smoothstep(0.86, 0.34, vUv.y);
+    skyCol += vec3(0.20, 0.085, 0.16) * cl * 2.1;
+    skyCol += vec3(0.03, 0.06, 0.12) * cl * 1.2;
+    // the moon
+    float md = length((vUv - uMoonNDC * 0.5 - 0.5) * vec2(uAspect, 1.0));
+    float disc = smoothstep(0.036, 0.030, md);
+    float halo = exp(-md * 7.0) * 0.42;
+    skyCol += vec3(0.92, 0.94, 1.0) * disc * 1.25 + vec3(0.30, 0.40, 0.68) * halo;
+    lit = mix(lit, skyCol, 0.94);
+  }
+
+  /* ---- brightness -> glyph index ---- */
+  float lum = dot(lit, vec3(0.299, 0.587, 0.114));
+  float dither = (hash21(cellIdx * 1.7 + floor(uTime * 14.0)) - 0.5) * 0.085;
+  float e = pow(max(lum, 0.0), 0.70) + dither + rain * 0.5 + splash * 0.6 + motion * 0.25;
+  float idx = clamp(floor(e * 72.0), 0.0, 67.0);
+
+  /* ---- glyph lookup in the 16x16 atlas ---- */
+  float gx = mod(idx, 16.0);
+  float gy = 15.0 - floor(idx / 16.0);
+  vec2 auv = (vec2(gx, gy) + cellUv) / 16.0;
+  float glyph = texture(uAtlas, auv).r;
+
+  vec3 col = lit * (0.20 + uGlyphGain * glyph);
+  col += vec3(0.55, 0.72, 0.85) * rain * 0.30;
+  col += vec3(0.7, 0.85, 1.0) * splash * 0.5;
+  col += vec3(0.65, 0.75, 1.0) * uFlash * (0.35 + 0.65 * glyph);
+  col += lit * motion * 0.55;
+
+  /* ---- faint scanline inside each cell ---- */
+  col *= 0.90 + 0.10 * step(0.5, cellUv.y);
+
+  frag = vec4(col, 1.0);
+}
+`;
+
+const FS_QUAD_VS = `
+precision highp float;
+out vec2 vUv;
+void main(){
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  vUv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+`;
+/* ===================================================================
+   GLYPH CITY — renderer + simulation
+   =================================================================== */
+
+const canvas = document.getElementById('gl');
+let gl = null;
+try {
+  gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: true,
+                                      powerPreference: 'high-performance' });
+} catch (e) { gl = null; }
+
+if (!gl) {
+  document.getElementById('loadstat').textContent = 'THIS CITY NEEDS WEBGL 2.';
+  document.getElementById('startBtn').style.display = 'none';
+}
+
+/* ---------------- gl helpers ---------------- */
+function compile(type, src){
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)){
+    console.error(gl.getShaderInfoLog(s), src);
+    throw new Error('shader');
+  }
+  return s;
+}
+function program(vs, fs, defines){
+  const head = '#version 300 es\n' + (defines ? defines + '\n' : '');
+  const v = head + vs, f = head + fs;
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, v));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, f));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)){
+    console.error(gl.getProgramInfoLog(p));
+    throw new Error('link');
+  }
+  const u = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++){
+    const info = gl.getActiveUniform(p, i);
+    const name = info.name.replace(/\[0\]$/, '');
+    u[name] = gl.getUniformLocation(p, name);
+  }
+  return { p, u };
+}
+function texFromCanvas(c, mip){
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texParameteri(gl.TEXTURE_2D, mip ? gl.TEXTURE_MIN_FILTER : gl.TEXTURE_MIN_FILTER,
+                   mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  if (mip) gl.generateMipmap(gl.TEXTURE_2D);
+  return t;
+}
+function makeTarget(w, h, depth){
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  let rb = null;
+  if (depth){
+    rb = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return { fb, tex, rb, w, h };
+}
+
+/* ---------------- renderer state ---------------- */
+const RS = {
+  progs: {}, cityVAO: null, cityVBO: null, cityCount: 0,
+  types: [], grid: [160, 60], cellPx: [8, 12],
+  scene: [null, null], cur: 0, bright: null, blur: null,
+  signTex: null, glyphTex: null,
+  quadVAO: null, w: 1, h: 1
+};
+
+const LPOS = new Float32Array(NLIGHT * 3);
+const LCOL = new Float32Array(NLIGHT * 3);
+const LRNG = new Float32Array(NLIGHT);
+
+/* ---------------- entity geometry ---------------- */
+function buildCarMesh(){
+  const V = [];
+  const body = [0.30, 0.31, 0.36], dark = [0.13, 0.13, 0.15];
+  pushBox(V, 0, 0.55, 0, 4.3, 0.85, 1.85, body, 0, 0, 0);
+  pushBox(V, -0.25, 1.40, 0, 2.3, 0.62, 1.68, [0.17,0.19,0.24], 0, 0, 0);
+  for (const sx of [1.45,-1.45]) for (const sz of [0.92,-0.92])
+    pushBox(V, sx, 0.34, sz, 0.72, 0.68, 0.34, dark, 0, 0, 0);
+  // head + tail lamps
+  for (const sz of [0.62,-0.62]){
+    pushBox(V, 2.16, 0.78, sz, 0.10, 0.22, 0.34, [1.0,0.95,0.82], 0.85, 0, 0);
+    pushBox(V, -2.16, 0.78, sz, 0.10, 0.18, 0.30, [1.0,0.18,0.12], 0.7, 0, 0);
+  }
+  return new Float32Array(V);
+}
+function buildTruckMesh(){
+  const V = [];
+  const body = [0.26, 0.29, 0.32];
+  pushBox(V, -0.6, 0.8, 0, 7.6, 2.5, 2.4, body, 0, 0, 0);
+  pushBox(V, 3.3, 0.6, 0, 1.8, 1.9, 2.2, [0.18,0.20,0.23], 0, 0, 0);
+  for (const sx of [2.7,-2.4,-0.4]) for (const sz of [1.15,-1.15])
+    pushBox(V, sx, 0.4, sz, 0.9, 0.8, 0.4, [0.07,0.07,0.08], 0, 0, 0);
+  for (const sz of [0.7,-0.7]){
+    pushBox(V, 4.2, 0.7, sz, 0.1, 0.24, 0.34, [1.0,0.95,0.82], 0.85, 0, 0);
+    pushBox(V, -4.4, 0.9, sz, 0.1, 0.20, 0.30, [1.0,0.15,0.1], 0.7, 0, 0);
+  }
+  return new Float32Array(V);
+}
+function buildPedMesh(){
+  const V = [];
+  pushBox(V, 0, 0.85, 0, 0.42, 0.86, 0.30, [0.34,0.34,0.40], 0, 0, 0);
+  pushBox(V, 0, 1.48, 0, 0.26, 0.28, 0.26, [0.6,0.45,0.35], 0, 0, 0);
+  for (const sx of [-0.1,0.1]) pushBox(V, sx, 0.3, 0, 0.14, 0.6, 0.16, [0.12,0.13,0.16], 0, 0, 0);
+  return new Float32Array(V);
+}
+function buildUmbrellaMesh(){
+  const V = [];
+  pushBox(V, 0, 2.05, 0, 1.5, 0.1, 1.5, [0.7,0.3,0.45], 0.35, 0, 0);
+  pushBox(V, 0, 1.55, 0, 0.06, 0.9, 0.06, [0.2,0.2,0.22], 0, 0, 0);
+  return new Float32Array(V);
+}
+function buildCatMesh(){
+  const V = [];
+  pushBox(V, 0, 0.28, 0, 0.7, 0.4, 0.32, [0.10,0.10,0.12], 0, 0, 0);
+  pushBox(V, 0.38, 0.5, 0, 0.28, 0.28, 0.26, [0.12,0.12,0.14], 0, 0, 0);
+  pushBox(V, -0.45, 0.42, 0, 0.5, 0.08, 0.08, [0.14,0.14,0.16], 0, 0, 0);
+  pushBox(V, 0.44, 0.62, 0.14, 0.06, 0.06, 0.04, [1.0,0.25,0.2], 2.6, 0, 0);
+  pushBox(V, 0.44, 0.62, -0.14, 0.06, 0.06, 0.04, [1.0,0.25,0.2], 2.6, 0, 0);
+  return new Float32Array(V);
+}
+function buildTrainMesh(){
+  const V = [];
+  pushBox(V, 0, 1.6, 0, 3.4, 3.0, 22, [0.24,0.26,0.30], 0, 0, 0);
+  for (let i = 0; i < 9; i++){
+    const z = -9 + i * 2.25;
+    pushBox(V, 1.72, 2.1, z, 0.06, 1.0, 1.6, [0.95,0.82,0.5], 0.75, 0, 0);
+    pushBox(V, -1.72, 2.1, z, 0.06, 1.0, 1.6, [0.95,0.82,0.5], 0.75, 0, 0);
+  }
+  pushBox(V, 0, 3.3, 0, 2.6, 0.5, 21, [0.2,0.22,0.25], 0, 0, 0);
+  return new Float32Array(V);
+}
+
+/* ---------------- entity instances ---------------- */
+function makeType(meshFn, max){
+  const data = meshFn();
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  const stride = VSTRIDE * 4;
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 12);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, stride, 24);
+  gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.FLOAT, false, stride, 32);
+  gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 3, gl.FLOAT, false, stride, 44);
+  const inst = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, inst);
+  gl.bufferData(gl.ARRAY_BUFFER, max * 21 * 4, gl.DYNAMIC_DRAW);
+  const istride = 21 * 4;
+  for (let i = 0; i < 4; i++){
+    const loc = 5 + i;
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, istride, i * 16);
+    gl.vertexAttribDivisor(loc, 1);
+  }
+  gl.enableVertexAttribArray(9); gl.vertexAttribPointer(9, 3, gl.FLOAT, false, istride, 64); gl.vertexAttribDivisor(9, 1);
+  gl.enableVertexAttribArray(10); gl.vertexAttribPointer(10, 2, gl.FLOAT, false, istride, 76); gl.vertexAttribDivisor(10, 1);
+  gl.bindVertexArray(null);
+  return { vao, inst, max, data: new Float32Array(max * 21), n: 0, count: data.length / VSTRIDE };
+}
+function typeReset(t){ t.n = 0; }
+function typeAdd(t, x, y, z, yaw, sx, sy, sz, r, g, b, em, phase){
+  if (t.n >= t.max) return;
+  const o = t.n * 21, d = t.data;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  d[o]=c*sx; d[o+1]=0; d[o+2]=-s*sx; d[o+3]=0;
+  d[o+4]=0; d[o+5]=sy; d[o+6]=0; d[o+7]=0;
+  d[o+8]=s*sz; d[o+9]=0; d[o+10]=c*sz; d[o+11]=0;
+  d[o+12]=x; d[o+13]=y; d[o+14]=z; d[o+15]=1;
+  d[o+16]=r; d[o+17]=g; d[o+18]=b;
+  d[o+19]=em; d[o+20]=phase;
+  t.n++;
+}
+function typeUpload(t){
+  if (!t.n) return;
+  gl.bindBuffer(gl.ARRAY_BUFFER, t.inst);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, t.data.subarray(0, t.n * 21));
+}
+/* ===================================================================
+   GLYPH CITY — world state, entities, player, weather, loop
+   =================================================================== */
+
+/* ---------------- entities ---------------- */
+const ENT = { cars: [], peds: [], train: null, cat: null };
+
+function spawnEntities(R){
+  for (let i = 0; i < 46; i++){
+    const truck = R() < 0.26;
+    const axis = R() < 0.5 ? 0 : 1;
+    const line = -240 + Math.floor(R() * 9) * 60;
+    const dir = R() < 0.5 ? 1 : -1;
+    ENT.cars.push({
+      truck, axis, line, dir,
+      s: -240 + R() * 480,
+      speed: (truck ? 9 : 13) + R() * 7,
+      tint: [0.5 + R() * 0.5, 0.5 + R() * 0.5, 0.5 + R() * 0.5],
+      em: 1
+    });
+  }
+  for (let i = 0; i < 74; i++){
+    const axis = R() < 0.5 ? 0 : 1;
+    const line = -240 + Math.floor(R() * 9) * 60;
+    ENT.peds.push({
+      axis, line,
+      dir: R() < 0.5 ? 1 : -1,
+      off: (R() < 0.5 ? 1 : -1) * (9.3 + R() * 0.5),
+      s: -240 + R() * 480,
+      speed: 1.1 + R() * 0.9,
+      phase: R() * 6.28,
+      hue: R(),
+      umbrella: R() < 0.55,
+      tall: R() < 0.3
+    });
+  }
+  ENT.train = { z: -240, dir: 1, speed: 21 };
+  ENT.cat = { x: -110, z: -20, tx: -110, tz: -20, phase: 0 };
+}
+
+function updateEntities(dt, t){
+  const H = 240;
+  for (const c of ENT.cars){
+    c.s += c.dir * c.speed * dt;
+    if (c.s > H + 20) c.s = -H - 20;
+    if (c.s < -H - 20) c.s = H + 20;
+  }
+  for (const p of ENT.peds){
+    p.s += p.dir * p.speed * dt;
+    if (p.s > H + 6 || p.s < -H - 6){
+      p.s = clamp(p.s, -H - 6, H + 6);
+      // turn at the end of the run
+      const a = p.axis;
+      p.axis = a ? 0 : 1;
+      p.line = -240 + Math.floor(RANDOM() * 9) * 60;
+      p.off = (RANDOM() < 0.5 ? 1 : -1) * (9.3 + RANDOM() * 0.5);
+      p.dir = RANDOM() < 0.5 ? 1 : -1;
+      p.s = -H + RANDOM() * 480;
+    }
+  }
+  const tz0 = ENT.train.z;
+  ENT.train.z += ENT.train.dir * ENT.train.speed * dt;
+  if (ENT.train.z > H) { ENT.train.z = H; ENT.train.dir = -1; }
+  if (ENT.train.z < -H) { ENT.train.z = -H; ENT.train.dir = 1; }
+  const tp = Math.abs(ENT.train.z - P.z);
+  if (tp < 26 && Math.sign(tp - Math.abs(tz0 - P.z)) > 0) AU.horn();
+  // the cat drifts between resting places and bolts when approached
+  const cat = ENT.cat;
+  const dp = Math.hypot(P.x - cat.x, P.z - cat.z);
+  if (dp < 9){
+    cat.tx += (P.x - cat.x) * 1.4;
+    cat.tz += (P.z - cat.z) * 1.4;
+  } else {
+    cat.tx += (cat.tx - cat.x) * 0.0;
+    cat.tz += (cat.tz - cat.z) * 0.0;
+  }
+  if (Math.hypot(cat.tx - cat.x, cat.tz - cat.z) < 1.2){
+    cat.tx = -110 + (RANDOM() - 0.5) * 22;
+    cat.tz = -20 + (RANDOM() - 0.5) * 22;
+  }
+  const ang = Math.atan2(cat.tx - cat.x, cat.tz - cat.z);
+  const spd = dp < 9 ? 7 : 2.4;
+  cat.x += Math.sin(ang) * spd * dt;
+  cat.z += Math.cos(ang) * spd * dt;
+}
+let RANDOM = Math.random;
+
+/* ---------------- player ---------------- */
+const P = {
+  x: 0, y: 0, z: 0, yaw: 0, pitch: 0,
+  vx: 0, vz: 0, stamina: 1, bob: 0, bobT: 0, torch: false,
+  step: 0, district: '—', speed: 0
+};
+const KEYS = {};
+
+function heightAt(x, z){
+  const i = gridIndex(x, z);
+  return i < 0 ? 0 : CITY.height[i];
+}
+function blocked(x, z, curH){
+  const i = gridIndex(x, z);
+  if (i < 0) return true;
+  if (CITY.solid[i]) return true;
+  return Math.abs(CITY.height[i] - curH) > 2.0;
+}
+
+function updatePlayer(dt){
+  const sprint = KEYS['ShiftLeft'] || KEYS['ShiftRight'];
+  let mx = 0, mz = 0;
+  if (KEYS['KeyW']) mz += 1;
+  if (KEYS['KeyS']) mz -= 1;
+  if (KEYS['KeyA']) mx -= 1;
+  if (KEYS['KeyD']) mx += 1;
+  const l = Math.hypot(mx, mz);
+  if (l > 0){ mx /= l; mz /= l; }
+
+  const want = sprint && P.stamina > 0.02 ? 12.5 : 5.2;
+  const sy = Math.sin(P.yaw), cy = Math.cos(P.yaw);
+  const wx = (sy * mz + cy * mx) * want;
+  const wz = (cy * mz - sy * mx) * want;
+  const acc = l > 0 ? 12 : 9;
+  P.vx += (wx - P.vx) * Math.min(1, acc * dt);
+  P.vz += (wz - P.vz) * Math.min(1, acc * dt);
+
+  const curH = heightAt(P.x, P.z);
+  const nx = P.x + P.vx * dt, nz = P.z + P.vz * dt;
+  if (!blocked(nx, P.z, curH)) P.x = nx; else P.vx *= 0.2;
+  if (!blocked(P.x, nz, curH)) P.z = nz; else P.vz *= 0.2;
+
+  const h = heightAt(P.x, P.z);
+  P.y += (h - P.y) * Math.min(1, 9 * dt);
+
+  P.speed = Math.hypot(P.vx, P.vz);
+  if (sprint && P.speed > 1) P.stamina = Math.max(0, P.stamina - dt * 0.16);
+  else P.stamina = Math.min(1, P.stamina + dt * (P.speed > 0.4 ? 0.10 : 0.22));
+
+  // head bob + footstep audio
+  if (P.speed > 0.4){
+    P.bobT += dt * P.speed * 1.5;
+    const b = Math.sin(P.bobT * 2.0) * 0.045 + Math.sin(P.bobT) * 0.02;
+    P.bob += (b - P.bob) * Math.min(1, 12 * dt);
+    const st = Math.floor(P.bobT / Math.PI);
+    if (st !== P.step){ P.step = st; AU.step(); }
+  } else {
+    P.bob += (0 - P.bob) * Math.min(1, 6 * dt);
+  }
+}
+
+/* ---------------- weather + clock ---------------- */
+const WX = { rain: 0.55, target: 0.55, flash: 0, nextFlash: 18, fog: 0.0092, t: 0, sky: 0,
+             ambient: [0.08,0.09,0.12], moonCol: [0.13,0.15,0.22], fogCol: [0.04,0.05,0.08] };
+/* the colour of the light each district throws onto the street */
+const NEON_GLOW = {
+  IRONWASH: [1.0, 0.46, 0.18],
+  KASAHARA: [1.0, 0.55, 0.30],
+  VESPER:   [0.30, 0.72, 1.0],
+  MARKET:   [1.0, 0.32, 0.68],
+  BLOOM:    [0.40, 1.0, 0.60],
+  PLAZA:    [0.36, 0.92, 0.86]
+};
+const CLOCK = { minutes: 22 * 60, day: 1 };
+
+function updateWeather(dt){
+  WX.t += dt;
+  WX.target = 0.32 + 0.5 * (0.5 + 0.5 * Math.sin(WX.t * 0.031)) * (0.4 + 0.6 * Math.sin(WX.t * 0.0071 + 1.3));
+  WX.rain += (WX.target - WX.rain) * Math.min(1, 0.22 * dt);
+  WX.nextFlash -= dt;
+  if (WX.nextFlash <= 0){
+    WX.nextFlash = 12 + Math.random() * 34;
+    WX.flash = 1;
+    AU.thunder();
+  }
+  WX.flash *= Math.pow(0.02, dt);
+  WX.fog = 0.0044 + WX.rain * 0.0034;
+
+  CLOCK.minutes += dt * 0.55;
+  if (CLOCK.minutes >= 1440){ CLOCK.minutes -= 1440; CLOCK.day++; }
+  const hr = CLOCK.minutes / 60;
+  // ambient colour over the day (mostly night)
+  const dawn = Math.max(0, 1 - Math.abs(hr - 6.2) / 1.5);
+  const dusk = Math.max(0, 1 - Math.abs(hr - 18.6) / 1.7);
+  const day = Math.max(0, Math.sin((hr - 5.5) / 13 * Math.PI));
+  WX.sky = clamp(day, 0, 1);
+  // the ambient is the city's own glow bouncing off the wet streets
+  const dist = districtAtWorld(P.x, P.z);
+  const glow = NEON_GLOW[dist] || NEON_GLOW.MARKET;
+  const amb = 0.105 + dawn * 0.09 + dusk * 0.06 + day * 0.07;
+  WX.ambient = [
+    amb + glow[0] * 0.10,
+    amb + glow[1] * 0.10,
+    amb + glow[2] * 0.10
+  ];
+  WX.moonCol = [0.13 + day * 0.5, 0.15 + day * 0.5, 0.22 + day * 0.45];
+  WX.fogCol = [0.040 + glow[0] * 0.09 + day * 0.10, 0.050 + glow[1] * 0.07 + day * 0.12,
+               0.078 + glow[2] * 0.06 + day * 0.16];
+}
+
+/* ---------------- discoveries ---------------- */
+let discovered = 0;
+const logEntries = [];
+function toast(title, text){
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.innerHTML = '<h4>' + title + '</h4><p>' + text + '</p>';
+  document.getElementById('toasts').appendChild(el);
+  setTimeout(() => el.remove(), 7200);
+}
+function addLog(title){
+  logEntries.push(title);
+  const b = document.getElementById('logBody');
+  b.innerHTML = logEntries.map((t, i) => '<div><i>' + String(i + 1).padStart(2, '0') + '</i> ' + t + '</div>').join('');
+}
+function checkSecrets(){
+  for (const s of CITY.secrets){
+    if (s.found) continue;
+    const d = Math.hypot(s.x - P.x, s.z - P.z);
+    const dy = Math.abs(s.y - (P.y + 1.6));
+    if (d < s.r && dy < 9){
+      s.found = true;
+      discovered++;
+      toast(s.title, s.text);
+      addLog(s.title);
+      AU.chime();
+      if (s.id === 'fountain'){ s.on = true; }
+    }
+  }
+}
+let promptTarget = null;
+let lastDistrict = '';
+const DISTRICT_BLURB = {
+  IRONWASH: 'Foundry air. Everything here smells of hot iron and cold water.',
+  KASAHARA: 'Old ward. The lanterns were bought second-hand and still work.',
+  VESPER:   'The spire. Rents rise with the height of the glass.',
+  MARKET:   'Night market. Everything is open, including the arguments.',
+  BLOOM:    'Hollow bloom. The park the city forgot to pave.',
+  PLAZA:    'The long plaza. The clock has been wrong by four minutes since 1987.'
+};
+function checkDistrict(){
+  const d = districtAtWorld(P.x, P.z);
+  if (d === lastDistrict) return;
+  const first = lastDistrict === '';
+  lastDistrict = d;
+  if (first) return;
+  const label = DISTRICT_LABEL[d] || d;
+  toast(label, DISTRICT_BLURB[d] || '');
+  AU.blip();
+}
+function updatePrompt(){
+  const pr = document.getElementById('prompt');
+  const tx = document.getElementById('promptText');
+  let best = null, bestScore = 1e9;
+  const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
+  for (const s of CITY.secrets){
+    const dx = s.x - P.x, dz = s.z - P.z;
+    const d = Math.hypot(dx, dz);
+    if (d > s.r + 1.5) continue;
+    const dot = (dx / d) * fx + (dz / d) * fz;
+    if (dot < 0.25) continue;
+    const score = d - dot * 2;
+    if (score < bestScore){ bestScore = score; best = s; }
+  }
+  promptTarget = best;
+  if (best){
+    pr.classList.add('on');
+    tx.textContent = best.found ? 'read ' + best.title.toLowerCase() : 'investigate';
+  } else pr.classList.remove('on');
+}
+
+/* ---------------- audio ---------------- */
+const AU = {
+  ctx: null, on: true, master: null, rain: null, hum: null, train: null, trainG: null, ready: false,
+  init(){
+    if (this.ready) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const c = new AC();
+    this.ctx = c;
+    this.master = c.createGain();
+    this.master.gain.value = 0.5;
+    this.master.connect(c.destination);
+    // rain: filtered noise
+    const len = c.sampleRate * 2;
+    const buf = c.createBuffer(1, len, c.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const src = c.createBufferSource();
+    src.buffer = buf; src.loop = true;
+    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 420;
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5200;
+    const g = c.createGain(); g.gain.value = 0.0;
+    src.connect(hp); hp.connect(lp); lp.connect(g); g.connect(this.master);
+    src.start();
+    this.rain = g;
+    // city hum
+    const hg = c.createGain(); hg.gain.value = 0.05;
+    const o1 = c.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = 47;
+    const o2 = c.createOscillator(); o2.type = 'sine'; o2.frequency.value = 70.5;
+    const lf = c.createBiquadFilter(); lf.type = 'lowpass'; lf.frequency.value = 190;
+    o1.connect(lf); o2.connect(lf); lf.connect(hg); hg.connect(this.master);
+    o1.start(); o2.start();
+    this.hum = hg;
+    // train rumble
+    const tn = c.createBufferSource(); tn.buffer = buf; tn.loop = true;
+    const tf = c.createBiquadFilter(); tf.type = 'lowpass'; tf.frequency.value = 180;
+    const tg = c.createGain(); tg.gain.value = 0;
+    tn.connect(tf); tf.connect(tg); tg.connect(this.master);
+    tn.start();
+    this.train = tg;
+    this.ready = true;
+  },
+  update(){
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this.rain.gain.setTargetAtTime(0.10 * WX.rain, t, 0.4);
+    const d = Math.abs(ENT.train.z - P.z) + Math.abs(RAIL.x - P.x) * 0.4;
+    this.train.gain.setTargetAtTime(clamp(0.16 * (1 - d / 190), 0, 0.16), t, 0.25);
+  },
+  step(){
+    if (!this.ready || !this.on) return;
+    const c = this.ctx, t = c.currentTime;
+    const o = c.createOscillator(); o.type = 'triangle';
+    const g = c.createGain();
+    o.frequency.setValueAtTime(140 + Math.random() * 40, t);
+    o.frequency.exponentialRampToValueAtTime(60, t + 0.07);
+    g.gain.setValueAtTime(0.035, t);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + 0.09);
+    o.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.1);
+  },
+  blip(){
+    if (!this.ready || !this.on) return;
+    const c = this.ctx, t = c.currentTime;
+    const o = c.createOscillator(); o.type = 'square';
+    o.frequency.setValueAtTime(880, t);
+    o.frequency.exponentialRampToValueAtTime(1320, t + 0.09);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.03, t);
+    g.gain.exponentialRampToValueAtTime(0.0004, t + 0.14);
+    o.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.16);
+  },
+  horn(){
+    if (!this.ready || !this.on) return;
+    const c = this.ctx, t = c.currentTime;
+    for (let i = 0; i < 2; i++){
+      const o = c.createOscillator(); o.type = 'sawtooth';
+      o.frequency.setValueAtTime(196 - i * 4, t);
+      o.frequency.linearRampToValueAtTime(174 - i * 4, t + 0.8);
+      const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900;
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.05, t + 0.12);
+      g.gain.setValueAtTime(0.05, t + 0.55);
+      g.gain.exponentialRampToValueAtTime(0.0004, t + 1.0);
+      o.connect(f); f.connect(g); g.connect(this.master);
+      o.start(t); o.stop(t + 1.05);
+    }
+  },
+  chime(){
+    if (!this.ready || !this.on) return;
+    const c = this.ctx, t = c.currentTime;
+    [523.25, 783.99, 1046.5].forEach((f, i) => {
+      const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = f;
+      const g = c.createGain();
+      g.gain.setValueAtTime(0, t + i * 0.09);
+      g.gain.linearRampToValueAtTime(0.05, t + i * 0.09 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + i * 0.09 + 0.55);
+      o.connect(g); g.connect(this.master); o.start(t + i * 0.09); o.stop(t + i * 0.09 + 0.6);
+    });
+  },
+  thunder(){
+    if (!this.ready || !this.on) return;
+    const c = this.ctx, t = c.currentTime;
+    const len = Math.floor(c.sampleRate * 2.2);
+    const b = c.createBuffer(1, len, c.sampleRate);
+    const d = b.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.2);
+    const s = c.createBufferSource(); s.buffer = b;
+    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 320;
+    const g = c.createGain(); g.gain.value = 0.28;
+    s.connect(f); f.connect(g); g.connect(this.master); s.start();
+  },
+  toggle(){
+    this.on = !this.on;
+    if (this.ready) this.master.gain.setTargetAtTime(this.on ? 0.5 : 0, this.ctx.currentTime, 0.1);
+    document.getElementById('mute').textContent = this.on ? 'SOUND ON' : 'SOUND OFF';
+  }
+};
+
+/* ---------------- interaction ---------------- */
+function interact(){
+  if (!promptTarget) return;
+  const s = promptTarget;
+  if (!s.found){
+    s.found = true; discovered++;
+    toast(s.title, s.text); addLog(s.title);
+  } else {
+    toast(s.title, s.text);
+  }
+  AU.chime();
+  if (s.id === 'fountain') s.on = true;
+}
+
+/* ---------------- rendering ---------------- */
+const M = { vp: m4(), proj: m4(), view: m4(), model: m4() };
+const moonNDC = [0, 0];
+
+function selectLights(){
+  const list = [];
+  for (const L of CITY.lights){
+    const d = (L.x - P.x) ** 2 + (L.y - P.y) ** 2 + (L.z - P.z) ** 2;
+    if (d < 150 * 150) list.push({ L, d });
+  }
+  // vehicle headlamps cast a moving pool of light on the road
+  for (const c of ENT.cars){
+    const lane = c.dir > 0 ? 4.6 : -4.6;
+    const x = (c.axis ? c.line + lane : c.s) + (c.axis ? 0 : c.dir * 7.5);
+    const z = (c.axis ? c.s : c.line - lane) + (c.axis ? c.dir * 7.5 : 0);
+    const d = (x - P.x) ** 2 + (z - P.z) ** 2;
+    if (d < 90 * 90) list.push({ L: { x, y: 0.9, z, r: 1, g: 0.92, b: 0.75, range: 24, flick: 0.03 }, d });
+  }
+  // the tram's lit windows
+  {
+    const d = (ENT.train.z - P.z) ** 2 + (RAIL.x - P.x) ** 2;
+    if (d < 150 * 150) list.push({ L: { x: RAIL.x, y: RAIL.y + 2, z: ENT.train.z, r: 0.95, g: 0.85, b: 0.6, range: 30, flick: 0.02 }, d });
+  }
+  list.sort((a, b) => a.d - b.d);
+  const n = Math.min(NLIGHT, list.length);
+  for (let i = 0; i < n; i++){
+    const L = list[i].L;
+    LPOS[i * 3] = L.x; LPOS[i * 3 + 1] = L.y; LPOS[i * 3 + 2] = L.z;
+    const fl = L.flick ? (1 - L.flick * 0.5 * (0.5 + 0.5 * Math.sin(WX.t * 9 + i * 2.3))) : 1;
+    LCOL[i * 3] = L.r * fl; LCOL[i * 3 + 1] = L.g * fl; LCOL[i * 3 + 2] = L.b * fl;
+    LRNG[i] = L.range;
+  }
+  return n;
+}
+
+function resize(){
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const w = Math.floor(window.innerWidth * dpr);
+  const h = Math.floor(window.innerHeight * dpr);
+  if (w === RS.w && h === RS.h) return;
+  RS.w = w; RS.h = h;
+  canvas.width = w; canvas.height = h;
+
+  const cellH = clamp(Math.round(h / 58), 9, 15);
+  const cellW = Math.max(4, Math.round(cellH * 0.5));
+  const cols = Math.max(40, Math.floor(w / cellW));
+  const rows = Math.max(24, Math.floor(h / cellH));
+  RS.grid = [cols, rows];
+  RS.cellPx = [w / cols, h / rows];
+
+  // the scene renders at 2x the character grid for smooth sampling
+  const sw = cols * 2, sh = rows * 2;
+  for (const k of [0, 1]){
+    if (RS.scene[k]){ gl.deleteFramebuffer(RS.scene[k].fb); gl.deleteTexture(RS.scene[k].tex);
+                      gl.deleteRenderbuffer(RS.scene[k].rb); }
+    RS.scene[k] = makeTarget(sw, sh, true);
+  }
+  if (RS.bright){ gl.deleteFramebuffer(RS.bright.fb); gl.deleteTexture(RS.bright.tex); }
+  if (RS.blur){ gl.deleteFramebuffer(RS.blur.fb); gl.deleteTexture(RS.blur.tex); }
+  RS.bright = makeTarget(Math.max(2, sw >> 2), Math.max(2, sh >> 2), false);
+  RS.blur = makeTarget(Math.max(2, sw >> 2), Math.max(2, sh >> 2), false);
+}
+
+function drawType(t){
+  if (!t.n) return;
+  gl.bindVertexArray(t.vao);
+  typeUpload(t);
+  gl.drawArraysInstanced(gl.TRIANGLES, 0, t.count, t.n);
+  gl.bindVertexArray(null);
+}
+/* ===================================================================
+   GLYPH CITY — boot, input, HUD, main loop
+   =================================================================== */
+
+const UI = {
+  district: document.getElementById('district'),
+  sector: document.getElementById('sector'),
+  clock: document.getElementById('clock'),
+  weather: document.getElementById('weather'),
+  pos: document.getElementById('pos'),
+  traffic: document.getElementById('traffic'),
+  charges: document.getElementById('charges'),
+  stam: document.getElementById('stam'),
+  disc: document.getElementById('disc'),
+  fps: document.getElementById('fps'),
+  gate: document.getElementById('gate'),
+  loadbar: document.getElementById('loadbar'),
+  loadstat: document.getElementById('loadstat')
+};
+
+function buildCityBuffers(){
+  const data = new Float32Array(CITY.verts);
+  RS.cityCount = data.length / VSTRIDE;
+  RS.cityVBO = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, RS.cityVBO);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  RS.cityVAO = gl.createVertexArray();
+  gl.bindVertexArray(RS.cityVAO);
+  const stride = VSTRIDE * 4;
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 12);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, stride, 24);
+  gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.FLOAT, false, stride, 32);
+  gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 3, gl.FLOAT, false, stride, 44);
+  gl.bindVertexArray(null);
+}
+
+function buildPrograms(){
+  RS.progs.city = program(CITY_VS, CITY_FS);
+  RS.progs.inst = program(CITY_VS, CITY_FS, '#define INSTANCED');
+  RS.progs.bright = program(FS_QUAD_VS, BRIGHT_FS);
+  RS.progs.blur = program(FS_QUAD_VS, BLUR_FS);
+  RS.progs.ascii = program(FS_QUAD_VS, ASCII_FS);
+  RS.quadVAO = gl.createVertexArray();
+}
+
+function setCityUniforms(pr, nLights, eye, fwd){
+  const u = pr.u;
+  gl.uniformMatrix4fv(u.uVP, false, M.vp);
+  gl.uniformMatrix4fv(u.uModel, false, M.model);
+  gl.uniform3fv(u.uCam, eye);
+  gl.uniform3fv(u.uMoonDir, [0.42, 0.78, -0.46]);
+  gl.uniform3fv(u.uMoonCol, WX.moonCol);
+  gl.uniform3fv(u.uAmbient, WX.ambient);
+  gl.uniform3fv(u.uSkyCol, [0.10, 0.13, 0.22]);
+  gl.uniform3fv(u.uFogCol, WX.fogCol);
+  gl.uniform1f(u.uFogDensity, WX.fog);
+  gl.uniform1f(u.uTime, WX.t);
+  gl.uniform1f(u.uFar, 620);
+  gl.uniform1f(u.uTorch, P.torch ? 1 : 0);
+  gl.uniform3fv(u.uTorchDir, fwd);
+  gl.uniform1f(u.uRainAmt, WX.rain);
+  gl.uniform1f(u.uWet, 0.35 + WX.rain * 0.65);
+  gl.uniform3fv(u.uLightPos, LPOS);
+  gl.uniform3fv(u.uLightCol, LCOL);
+  gl.uniform1fv(u.uLightRange, LRNG);
+  gl.uniform1i(u.uLightCount, nLights);
+  gl.activeTexture(gl.TEXTURE2);
+  gl.bindTexture(gl.TEXTURE_2D, RS.signTex);
+  gl.uniform1i(u.uAtlas, 2);
+}
+
+function render(){
+  const eye = [P.x, P.y + 1.66 + P.bob, P.z];
+  const cp = Math.cos(P.pitch), sp = Math.sin(P.pitch);
+  const fwd = [Math.sin(P.yaw) * cp, sp, Math.cos(P.yaw) * cp];
+  m4view(M.view, eye[0], eye[1], eye[2], eye[0] + fwd[0], eye[1] + fwd[1], eye[2] + fwd[2], 0, 1, 0);
+  m4persp(M.proj, 1.22, RS.w / RS.h, 0.08, 620);
+  m4mul(M.vp, M.proj, M.view);
+  m4ident(M.model);
+
+  // project the moon so the sky pass can draw it
+  const md = [0.42, 0.78, -0.46];
+  const ml = Math.hypot(md[0], md[1], md[2]);
+  const mp = [eye[0] + md[0]/ml*400, eye[1] + md[1]/ml*400, eye[2] + md[2]/ml*400];
+  const cw = M.vp[3]*mp[0] + M.vp[7]*mp[1] + M.vp[11]*mp[2] + M.vp[15];
+  moonNDC[0] = (M.vp[0]*mp[0] + M.vp[4]*mp[1] + M.vp[8]*mp[2] + M.vp[12]) / cw;
+  moonNDC[1] = (M.vp[1]*mp[0] + M.vp[5]*mp[1] + M.vp[9]*mp[2] + M.vp[13]) / cw;
+
+  const nL = selectLights();
+  const cur = RS.cur;
+
+  /* ---- scene pass ---- */
+  gl.bindFramebuffer(gl.FRAMEBUFFER, RS.scene[cur].fb);
+  gl.viewport(0, 0, RS.scene[cur].w, RS.scene[cur].h);
+  gl.clearColor(0.018, 0.026, 0.04, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.disable(gl.BLEND);
+
+  gl.useProgram(RS.progs.city.p);
+  setCityUniforms(RS.progs.city, nL, eye, fwd);
+  gl.bindVertexArray(RS.cityVAO);
+  gl.drawArrays(gl.TRIANGLES, 0, RS.cityCount);
+
+  /* ---- instances ---- */
+  typeReset(RS.types.car); typeReset(RS.types.truck);
+  typeReset(RS.types.ped); typeReset(RS.types.umb);
+  typeReset(RS.types.cat); typeReset(RS.types.train);
+  for (const c of ENT.cars){
+    const lane = c.dir > 0 ? 4.6 : -4.6;
+    const x = c.axis ? c.line + lane : c.s;
+    const z = c.axis ? c.s : c.line - lane;
+    const yaw = c.axis ? (c.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : (c.dir > 0 ? 0 : Math.PI);
+    const ty = c.truck ? RS.types.truck : RS.types.car;
+    typeAdd(ty, x, 0, z, yaw, 1, 1, 1, c.tint[0], c.tint[1], c.tint[2], c.em, 0);
+  }
+  for (const p of ENT.peds){
+    const x = p.axis ? p.line + p.off : p.s;
+    const z = p.axis ? p.s : p.line + p.off;
+    const yaw = p.axis ? (p.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : (p.dir > 0 ? 0 : Math.PI);
+    const bob = Math.sin(WX.t * p.speed * 3.4 + p.phase) * 0.035;
+    const h = p.tall ? 1.08 : 0.98;
+    typeAdd(RS.types.ped, x, bob, z, yaw, h, h, h, 0.9, 0.9, 0.95, 1, p.phase);
+    if (p.umbrella){
+      typeAdd(RS.types.umb, x, bob, z, yaw, h, h, h,
+              0.8 + p.hue * 0.9, 0.35 + p.hue * 0.5, 0.45 + p.hue * 0.5, 1, p.phase);
+    }
+  }
+  typeAdd(RS.types.train, RAIL.x, RAIL.y + 1.0, ENT.train.z,
+          ENT.train.dir > 0 ? 0 : Math.PI, 1, 1, 1, 1, 1, 1, 1, 0);
+  typeAdd(RS.types.cat, ENT.cat.x, 0, ENT.cat.z, WX.t * 1.3, 1, 1, 1, 1, 1, 1, 1, 0);
+
+  gl.useProgram(RS.progs.inst.p);
+  setCityUniforms(RS.progs.inst, nL, eye, fwd);
+  for (const k of ['car','truck','ped','umb','cat','train']) drawType(RS.types[k]);
+
+  /* ---- bloom ---- */
+  gl.disable(gl.DEPTH_TEST);
+  gl.bindVertexArray(RS.quadVAO);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, RS.bright.fb);
+  gl.viewport(0, 0, RS.bright.w, RS.bright.h);
+  gl.useProgram(RS.progs.bright.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, RS.scene[cur].tex);
+  gl.uniform1i(RS.progs.bright.u.uTex, 0);
+  gl.uniform1f(RS.progs.bright.u.uThreshold, 0.42);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  gl.useProgram(RS.progs.blur.p);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, RS.blur.fb);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, RS.bright.tex);
+  gl.uniform1i(RS.progs.blur.u.uTex, 0);
+  gl.uniform2f(RS.progs.blur.u.uDir, 1 / RS.bright.w, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, RS.bright.fb);
+  gl.bindTexture(gl.TEXTURE_2D, RS.blur.tex);
+  gl.uniform2f(RS.progs.blur.u.uDir, 0, 1 / RS.bright.h);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  /* ---- ASCII composite ---- */
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, RS.w, RS.h);
+  const A = RS.progs.ascii;
+  gl.useProgram(A.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, RS.scene[cur].tex);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, RS.scene[1 - cur].tex);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, RS.bright.tex);
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, RS.glyphTex);
+  gl.uniform1i(A.u.uScene, 0);
+  gl.uniform1i(A.u.uPrev, 1);
+  gl.uniform1i(A.u.uBloom, 2);
+  gl.uniform1i(A.u.uAtlas, 3);
+  gl.uniform2f(A.u.uGrid, RS.grid[0], RS.grid[1]);
+  gl.uniform2f(A.u.uCell, RS.cellPx[0], RS.cellPx[1]);
+  gl.uniform2f(A.u.uRes, RS.w, RS.h);
+  gl.uniform1f(A.u.uTime, WX.t);
+  gl.uniform1f(A.u.uRain, WX.rain);
+  gl.uniform1f(A.u.uFlash, WX.flash * 0.5);
+  gl.uniform1f(A.u.uFar, 620);
+  gl.uniform1f(A.u.uAspect, RS.w / RS.h);
+  gl.uniform1f(A.u.uBloomK, 0.85);
+  gl.uniform1f(A.u.uGlyphGain, 1.05);
+  gl.uniform2f(A.u.uMoonNDC, moonNDC[0], moonNDC[1]);
+  gl.uniform1f(A.u.uMotion, 1.0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  gl.bindVertexArray(null);
+  RS.cur = 1 - cur;
+}
+
+/* ---------------- HUD ---------------- */
+let hudT = 0, fpsAcc = 0, fpsN = 0, fpsShown = 0;
+function updateHUD(dt){
+  hudT += dt; fpsAcc += dt; fpsN++;
+  if (fpsAcc > 0.5){
+    fpsShown = Math.round(fpsN / fpsAcc);
+    fpsAcc = 0; fpsN = 0;
+  }
+  if (hudT < 0.12) return;
+  hudT = 0;
+  const d = districtAtWorld(P.x, P.z);
+  UI.district.textContent = DISTRICT_LABEL[d] || d;
+  const bx = Math.floor((P.x + 240) / 60), bz = Math.floor((P.z + 240) / 60);
+  UI.sector.textContent = String.fromCharCode(65 + clamp(bx, 0, 7)) + '-' + String.fromCharCode(65 + clamp(bz, 0, 7));
+  const m = Math.floor(CLOCK.minutes);
+  UI.clock.textContent = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  const rainWord = WX.rain > 0.75 ? 'HEAVY RAIN' : WX.rain > 0.42 ? 'RAIN' : WX.rain > 0.2 ? 'DRIZZLE' : 'CLEAR';
+  UI.weather.textContent = rainWord + (WX.flash > 0.3 ? ' · STORM' : '');
+  UI.pos.textContent = P.x.toFixed(1) + ', ' + P.z.toFixed(1);
+  UI.traffic.textContent = ENT.cars.length + ' VEH';
+  UI.charges.textContent = discovered + ' / ' + CITY.secrets.length;
+  UI.disc.textContent = discovered + ' / ' + CITY.secrets.length;
+  UI.stam.textContent = Math.round(P.stamina * 100) + '%';
+  UI.fps.textContent = fpsShown + ' FPS';
+}
+
+/* ---------------- input ---------------- */
+let locked = false, dragging = false;
+function setupInput(){
+  addEventListener('keydown', (e) => {
+    KEYS[e.code] = true;
+    if (e.code === 'KeyE') interact();
+    if (e.code === 'KeyF') P.torch = !P.torch;
+    if (e.code === 'KeyM') AU.toggle();
+    if (e.code === 'KeyH'){
+      const g = UI.gate;
+      if (g.classList.contains('gone')){ g.classList.remove('gone'); document.exitPointerLock(); }
+      else { g.classList.add('gone'); canvas.requestPointerLock(); }
+    }
+    if (e.code === 'Space') e.preventDefault();
+  });
+  addEventListener('keyup', (e) => { KEYS[e.code] = false; });
+  addEventListener('blur', () => { for (const k in KEYS) KEYS[k] = false; });
+  document.addEventListener('pointerlockchange', () => {
+    locked = document.pointerLockElement === canvas;
+    document.body.classList.toggle('playing', locked);
+    document.getElementById('cross').classList.toggle('locked', !locked);
+    if (!locked) for (const k in KEYS) KEYS[k] = false;
+  });
+  addEventListener('mousemove', (e) => {
+    if (locked){
+      P.yaw -= e.movementX * 0.0023;
+      P.pitch = clamp(P.pitch - e.movementY * 0.0023, -1.45, 1.45);
+    } else if (dragging){
+      // fallback for browsers that refuse the pointer lock
+      P.yaw -= e.movementX * 0.0032;
+      P.pitch = clamp(P.pitch - e.movementY * 0.0032, -1.45, 1.45);
+    }
+  });
+  canvas.addEventListener('mousedown', (e) => { if (!locked) dragging = true; });
+  addEventListener('mouseup', () => { dragging = false; });
+  addEventListener('resize', resize);
+  document.getElementById('startBtn').addEventListener('click', () => {
+    UI.gate.classList.add('gone');
+    AU.init();
+    canvas.requestPointerLock();
+  });
+  canvas.addEventListener('click', () => {
+    if (!locked) canvas.requestPointerLock();
+  });
+}
+
+/* ---------------- main loop ---------------- */
+let lastT = 0;
+function frame(now){
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - lastT) / 1000 || 0.016);
+  lastT = now;
+  updateWeather(dt);
+  updatePlayer(dt);
+  updateEntities(dt, WX.t);
+  checkSecrets();
+  checkDistrict();
+  updatePrompt();
+  AU.update();
+  render();
+  updateHUD(dt);
+}
+
+/* ---------------- boot sequence ---------------- */
+function boot(){
+  if (!gl) return;
+  const steps = [
+    ['BUILDING THE CITY', () => {
+      CITY.cell = 1;
+      generateCity(20260912);
+    }],
+    ['WIRING THE STREETS', () => {
+      buildCityBuffers();
+    }],
+    ['LETTERING THE SIGNS', () => {
+      const glyph = buildGlyphAtlas();
+      RS.glyphTex = texFromCanvas(glyph.canvas, false);
+      RS.signTex = texFromCanvas(buildSignAtlas(), true);
+    }],
+    ['COMPILING SHADERS', () => {
+      buildPrograms();
+      RS.types.car = makeType(buildCarMesh, 64);
+      RS.types.truck = makeType(buildTruckMesh, 32);
+      RS.types.ped = makeType(buildPedMesh, 96);
+      RS.types.umb = makeType(buildUmbrellaMesh, 96);
+      RS.types.cat = makeType(buildCatMesh, 4);
+      RS.types.train = makeType(buildTrainMesh, 2);
+    }],
+    ['WAKING THE INHABITANTS', () => {
+      const R = mulberry32(778811);
+      RANDOM = () => R();
+      spawnEntities(R);
+      P.x = CITY.spawn.x; P.z = CITY.spawn.z; P.yaw = CITY.spawn.yaw;
+      resize();
+      setupInput();
+    }]
+  ];
+  let i = 0;
+  const run = () => {
+    if (i >= steps.length){
+      UI.loadstat.textContent = 'READY';
+      UI.loadbar.style.width = '100%';
+      requestAnimationFrame(frame);
+      return;
+    }
+    const [label, fn] = steps[i];
+    UI.loadstat.textContent = label + '…';
+    UI.loadbar.style.width = Math.round((i / steps.length) * 100) + '%';
+    setTimeout(() => {
+      try { fn(); } catch (err){ console.error(err); UI.loadstat.textContent = 'BUILD FAILED'; return; }
+      i++;
+      run();
+    }, 40);
+  };
+  run();
+}
+
+if (gl) boot();
+</script>
+</body>
+</html>

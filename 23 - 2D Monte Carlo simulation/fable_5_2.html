@@ -1,0 +1,1104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ecosystem Monte Carlo</title>
+<script src="https://cdn.jsdelivr.net/npm/p5@1.11.13/lib/p5.min.js"></script>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0e1513;
+    --panel: #151e1b;
+    --raised: #1c2723;
+    --line: #26332e;
+    --text: #e4ebe6;
+    --muted: #93a39b;
+    --plant: #00a888;
+    --herb: #338ced;
+    --pred: #e76624;
+    --ui: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 13px/1.45 var(--ui); font-variant-numeric: tabular-nums;
+  }
+  .app {
+    display: grid; grid-template-columns: 292px minmax(0, 1fr) 372px;
+    height: 100vh; min-height: 560px;
+  }
+  .side { background: var(--panel); overflow-y: auto; padding: 18px 18px 24px; }
+  .side.left { border-right: 1px solid var(--line); }
+  .side.right { border-left: 1px solid var(--line); }
+  .centre { display: flex; flex-direction: column; min-width: 0; padding: 14px 18px 12px; gap: 10px; }
+
+  h1 { font: 600 25px/1.1 var(--display); letter-spacing: -0.01em; margin: 0 0 8px; }
+  .intro { color: var(--muted); margin: 0 0 14px; max-width: 34ch; }
+  h2 { font: 600 16px/1.2 var(--display); margin: 0 0 8px; }
+
+  fieldset { border: 0; border-top: 1px solid var(--line); margin: 0; padding: 12px 0 6px; min-width: 0; }
+  legend { font: 600 16px/1.2 var(--display); padding: 0 8px 0 0; }
+  .note { color: var(--muted); margin: 0 0 8px; }
+  .ctl { display: grid; grid-template-columns: 1fr auto; align-items: baseline; column-gap: 8px; margin-bottom: 9px; }
+  .ctl label { color: var(--text); }
+  .ctl output { color: var(--muted); }
+  .ctl input[type=range] { grid-column: 1 / -1; }
+  input[type=range] { width: 100%; margin: 4px 0 0; accent-color: #8fb3a4; height: 16px; }
+  select, button {
+    font: inherit; color: var(--text); background: var(--raised);
+    border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px;
+  }
+  select { padding: 5px 6px; }
+  button { cursor: pointer; }
+  button:hover, select:hover { border-color: #3d5048; }
+  button.primary { background: #dfe9e3; color: #10201a; border-color: #dfe9e3; font-weight: 600; min-width: 74px; }
+  button.primary:hover { background: #fff; }
+  :focus-visible { outline: 2px solid #9fd0ff; outline-offset: 2px; }
+  kbd {
+    font: 600 11px/1 var(--ui); color: var(--text); background: var(--raised);
+    border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 2px 5px;
+  }
+  button kbd { margin-left: 4px; color: var(--muted); border: 0; background: none; padding: 0; font-weight: 400; }
+  button.primary kbd { color: #3d5048; }
+
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+  .bar .grow { flex: 1; }
+  .bar .lbl { color: var(--muted); }
+  .bar label.inline { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
+  .bar label.inline input[type=range] { width: 120px; margin: 0; }
+  .bar label.inline output { color: var(--text); min-width: 9ch; }
+
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg label { position: relative; padding: 5px 10px; cursor: pointer; color: var(--muted); border-left: 1px solid var(--line); }
+  .seg label:first-child { border-left: 0; }
+  .seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .seg label:has(input:checked) { background: var(--raised); color: var(--text); }
+  .seg label:has(input:focus-visible) { outline: 2px solid #9fd0ff; outline-offset: -2px; }
+
+  #stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; }
+  #stage canvas { display: block; border-radius: 3px; cursor: crosshair; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; color: var(--muted); min-height: 20px; }
+  .legend .key { display: inline-flex; align-items: center; gap: 6px; }
+  .legend .sw { width: 11px; height: 11px; border-radius: 2px; }
+  .legend .rampbar { width: 92px; height: 10px; border-radius: 2px; }
+  .legend b { color: var(--text); font-weight: 500; }
+  #status { color: var(--text); min-height: 1.45em; margin: 0; }
+  #status span { color: var(--muted); }
+
+  .readout { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 12px; margin: 0 0 16px; }
+  .readout div { min-width: 0; }
+  .readout dt { color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .readout dt i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .readout dd { margin: 0; font-size: 20px; line-height: 1.2; font-weight: 600; }
+  .readout small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+  #charts { margin: 0 -4px 14px; }
+  #charts canvas { display: block; }
+  #events { list-style: none; margin: 0; padding: 0; color: var(--muted); }
+  #events li { padding: 3px 0; border-top: 1px solid var(--line); }
+  #events li:first-child { border-top: 0; }
+  #events b { color: var(--text); font-weight: 500; }
+
+  .keys { list-style: none; margin: 0; padding: 0; color: var(--muted); display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: baseline; }
+  .keys dt { white-space: nowrap; } .keys dd { margin: 0; }
+  #fail { padding: 40px; max-width: 60ch; }
+
+  @media (max-width: 1100px) {
+    .app { display: flex; flex-direction: column; height: auto; }
+    .centre { order: 0; } .side.right { order: 1; } .side.left { order: 2; }
+    .side { overflow: visible; border: 0 !important; border-top: 1px solid var(--line) !important; }
+    .centre { padding: 12px; }
+    #stage { flex: none; }
+    .intro { max-width: 60ch; }
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+
+  <aside class="side left">
+    <h1>Ecosystem Monte Carlo</h1>
+    <p class="intro">Plants grow, herbivores graze, predators hunt. Each birth copies the parent’s traits with small random errors, so both species adapt while you watch.</p>
+    <div id="controls"></div>
+    <fieldset>
+      <legend>Keyboard</legend>
+      <dl class="keys">
+        <dt><kbd>Space</kbd></dt><dd>Pause or run</dd>
+        <dt><kbd>N</kbd></dt><dd>Advance one tick</dd>
+        <dt><kbd>R</kbd></dt><dd>Reset the world</dd>
+        <dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Change what the colours show</dd>
+        <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Slower, faster</dd>
+        <dt><kbd>H</kbd> <kbd>P</kbd></dt><dd>Add herbivores, predators</dd>
+        <dt><kbd>X</kbd></dt><dd>Catastrophe</dd>
+      </dl>
+    </fieldset>
+  </aside>
+
+  <main class="centre">
+    <div class="bar">
+      <button class="primary" id="b-run">Pause</button>
+      <button id="b-step">Step</button>
+      <button id="b-reset">Reset</button>
+      <label class="inline">Speed <input type="range" id="speed" min="0" max="7" step="1" value="2"><output id="speed-out"></output></label>
+    </div>
+    <div class="bar">
+      <span class="lbl" id="view-lbl">Colour animals by</span>
+      <div class="seg" id="view" role="radiogroup" aria-labelledby="view-lbl"></div>
+    </div>
+
+    <div id="stage"></div>
+
+    <div class="legend" id="legend"></div>
+    <div class="bar">
+      <label class="inline">Drag on the map to
+        <select id="brush">
+          <option value="herb">add herbivores</option>
+          <option value="pred">add predators</option>
+          <option value="plant">plant vegetation</option>
+          <option value="clear">clear everything</option>
+        </select>
+      </label>
+      <span class="grow"></span>
+      <button id="b-herb">Add herbivores<kbd>H</kbd></button>
+      <button id="b-pred">Add predators<kbd>P</kbd></button>
+      <button id="b-cat">Catastrophe<kbd>X</kbd></button>
+    </div>
+    <p id="status" role="status" aria-live="polite"></p>
+  </main>
+
+  <aside class="side right">
+    <dl class="readout">
+      <div><dt>Tick</dt><dd id="r-tick">0</dd><small>since reset</small></div>
+      <div><dt>Speed</dt><dd id="r-rate">0</dd><small>ticks per second</small></div>
+      <div><dt>Animals</dt><dd id="r-animals">0</dd><small>alive now</small></div>
+      <div><dt><i style="background:var(--plant)"></i>Plants</dt><dd id="r-plant">0%</dd><small>of capacity</small></div>
+      <div><dt><i style="background:var(--herb)"></i>Herbivores</dt><dd id="r-herb">0</dd><small id="r-herb-g">&nbsp;</small></div>
+      <div><dt><i style="background:var(--pred)"></i>Predators</dt><dd id="r-pred">0</dd><small id="r-pred-g">&nbsp;</small></div>
+    </dl>
+    <div id="charts" role="img" aria-label="Charts of population sizes over the last 1,440 ticks and of average speed, vision and reproduction rate for herbivores and predators over the whole run."></div>
+    <h2>Events</h2>
+    <ul id="events"><li>Nothing yet. Extinctions and reintroductions are logged here.</li></ul>
+  </aside>
+</div>
+
+<script>
+/* =====================================================================
+   Simulation core. No DOM or p5 dependencies.
+
+   World: a W x H torus. Every cell holds a plant biomass level (0..K),
+   at most one herbivore and at most one predator.
+
+   One tick is a Monte Carlo sweep with random sequential updates:
+     1. `cells` random cell picks        -> plant growth / spread / seeding
+     2. `herbivores` random individual picks -> sense, move, graze, die, breed
+     3. `predators`  random individual picks -> sense, move, hunt,  die, breed
+   An individual may be picked several times or not at all in a tick.
+   Every decision is a probability that depends on its energy, its
+   heritable traits, the neighbours around it and the parameters in P.
+   ===================================================================== */
+const Eco = (() => {
+  'use strict';
+
+  // Heritable traits. lo/hi are hard bounds; init is the founder value.
+  const TRAITS = [
+    { key: 's', name: 'Speed',      lo: 0.1, hi: 3, init: 1.0, unit: 'cells per turn' },
+    { key: 'v', name: 'Vision',     lo: 0.0, hi: 6, init: 2.0, unit: 'cells' },
+    { key: 'r', name: 'Repro rate', lo: 0.3, hi: 3, init: 1.0, unit: '× baseline' }
+  ];
+  const T_S = TRAITS[0], T_V = TRAITS[1], T_R = TRAITS[2];
+
+  // Fixed per-species constants. Energy budget per turn:
+  //   cost = metabolism * (mBase + mSpeed * speed^2 + mVision * vision)
+  // Breeding happens once energy >= thr / reproRate; parent and child
+  // split what is left after birthCost, so a high repro rate means many
+  // cheap, fragile offspring and a low one means few well-provisioned ones.
+  const SPEC = [
+    { name: 'Herbivores', thr: 10, death: 0.004, birthCost: 2.0, mBase: 0.10, mSpeed: 0.10, mVision: 0.020 },
+    { name: 'Predators',  thr: 16, death: 0.008, birthCost: 3.0, mBase: 0.10, mSpeed: 0.08, mVision: 0.025 }
+  ];
+  const BODY = 4;             // energy value of a carcass on top of the prey's reserves
+  const GRAZE_HALF = 8;       // biomass at which a grazing attempt succeeds half the time
+  const SEED_P = 0.00004;     // chance a sampled bare cell germinates on its own
+  const BREED_P = 0.5;        // chance to breed per turn once above threshold
+
+  // Live parameters (bound to the sliders).
+  const P = {
+    mutRate: 0.20,     // chance each trait mutates at birth
+    mutSize: 0.05,     // sd of a mutation, as a fraction of the trait's range
+    plantK: 8,         // carrying capacity: max plant biomass per cell
+    plantGrow: 0.10,   // growth chance per sampled cell (scaled by 1 - p/K)
+    plantSpread: 0.10, // chance a sampled plant seeds a bare neighbour (scaled by p/K)
+    graze: 1.0,        // energy a herbivore gains per unit of biomass eaten
+    attack: 0.4,       // predator strike success at equal speeds
+    predEff: 0.3,      // fraction of the prey's energy the predator keeps
+    metab: 1.0,        // multiplier on every animal's energy cost
+    crowd: 0.05        // extra death chance when all 8 neighbours are the same species
+  };
+
+  const DX = new Int8Array([1, 1, 0, -1, -1, -1, 0, 1]);
+  const DY = new Int8Array([0, 1, 1, 1, 0, -1, -1, -1]);
+  const rand = Math.random;
+  const gauss = () => (rand() + rand() + rand() + rand() - 2) * 1.7320508;
+
+  let W = 0, H = 0, cells = 0, t = 0;
+  let plants = null, plantTotal = 0;
+  let herb = null, pred = null;
+  let events = [];
+
+  /* ---------- populations: struct-of-arrays, dense, swap-remove ---------- */
+  function makePop(si) {
+    return {
+      si, spec: SPEC[si], n: 0, births: 0, deaths: 0,
+      x: new Uint16Array(cells), y: new Uint16Array(cells),
+      e: new Float32Array(cells),
+      s: new Float32Array(cells), v: new Float32Array(cells), r: new Float32Array(cells),
+      g: new Uint32Array(cells),                 // generation number
+      grid: new Int32Array(cells).fill(-1)       // cell -> index, or -1
+    };
+  }
+  function spawn(A, c, e, s, v, r, g) {
+    const i = A.n++;
+    A.x[i] = c % W; A.y[i] = (c / W) | 0;
+    A.e[i] = e; A.s[i] = s; A.v[i] = v; A.r[i] = r; A.g[i] = g;
+    A.grid[c] = i;
+  }
+  function kill(A, i) {
+    A.grid[A.y[i] * W + A.x[i]] = -1;
+    const l = --A.n;
+    A.deaths++;
+    if (i !== l) {
+      A.x[i] = A.x[l]; A.y[i] = A.y[l]; A.e[i] = A.e[l];
+      A.s[i] = A.s[l]; A.v[i] = A.v[l]; A.r[i] = A.r[l]; A.g[i] = A.g[l];
+      A.grid[A.y[i] * W + A.x[i]] = i;
+    }
+  }
+  function mutate(val, T) {
+    if (rand() < P.mutRate) {
+      val += gauss() * P.mutSize * (T.hi - T.lo);
+      if (val < T.lo) val = T.lo; else if (val > T.hi) val = T.hi;
+    }
+    return val;
+  }
+  function founder(A, c) {
+    const j = () => 0.9 + 0.2 * rand();
+    spawn(A, c, A.spec.thr * (0.4 + 0.4 * rand()), T_S.init * j(), T_V.init * j(), T_R.init * j(), 0);
+  }
+
+  /* ---------- plants ---------- */
+  function stepPlants() {
+    const K = P.plantK, invK = 1 / K, g = P.plantGrow, sp = P.plantSpread;
+    for (let k = 0; k < cells; k++) {
+      const u = rand() * cells, c = u | 0, f = u - c;   // f: a second uniform for free
+      const p = plants[c];
+      if (p === 0) {
+        if (f < SEED_P) { plants[c] = 1; plantTotal++; }
+        continue;
+      }
+      if (p > K) { plants[c] = p - 1; plantTotal--; continue; }   // capacity was lowered
+      const fr = p * invK;
+      if (f < g * (1 - fr)) { plants[c] = p + 1; plantTotal++; }
+      if (rand() < sp * fr) {
+        const d = (rand() * 8) | 0;
+        let x = (c % W) + DX[d], y = ((c / W) | 0) + DY[d];
+        if (x < 0) x += W; else if (x >= W) x -= W;
+        if (y < 0) y += H; else if (y >= H) y -= H;
+        const cc = y * W + x;
+        if (plants[cc] === 0) { plants[cc] = 1; plantTotal++; }
+      }
+    }
+  }
+
+  /* ---------- herbivores ---------- */
+  function stepHerb(i) {
+    const A = herb, sp = A.spec, gH = A.grid, gP = pred.grid;
+    const s = A.s[i], v = A.v[i];
+    let e = A.e[i] - P.metab * (sp.mBase + sp.mSpeed * s * s + sp.mVision * v);
+    if (e <= 0) { kill(A, i); return; }                       // starved
+    let x = A.x[i], y = A.y[i], c = y * W + x;
+
+    // Fractional traits are realised stochastically: speed 1.3 = one step, plus a second 30% of the time.
+    let steps = s | 0; if (rand() < s - steps) steps++;
+    if (steps > 0) {
+      let R = v | 0; if (rand() < v - R) R++;
+      let tx = 0, ty = 0, flee = false;
+      if (R > 0) {
+        // Look at a random sample of cells within range R (more range = more glances).
+        const D = 2 * R + 1, DD = D * D, n = 2 + 2 * R;
+        let best = plants[c], near = 99, fx = 0, fy = 0;
+        for (let k = 0; k < n; k++) {
+          const q = (rand() * DD) | 0, dx = (q % D) - R, dy = ((q / D) | 0) - R;
+          let nx = x + dx, ny = y + dy;
+          if (nx < 0) nx += W; else if (nx >= W) nx -= W;
+          if (ny < 0) ny += H; else if (ny >= H) ny -= H;
+          const cc = ny * W + nx;
+          if (gP[cc] >= 0) {
+            const d = Math.max(dx < 0 ? -dx : dx, dy < 0 ? -dy : dy);
+            if (d < near) { near = d; fx = dx; fy = dy; }
+          } else if (plants[cc] > best && gH[cc] < 0) { best = plants[cc]; tx = dx; ty = dy; }
+        }
+        if (near < 99) {                                       // predator seen: run the other way
+          flee = true;
+          tx = fx > 0 ? -steps : fx < 0 ? steps : 0;
+          ty = fy > 0 ? -steps : fy < 0 ? steps : 0;
+          if (tx === 0 && ty === 0) { const d = (rand() * 8) | 0; tx = DX[d] * steps; ty = DY[d] * steps; }
+        }
+      }
+      if (!flee && tx === 0 && ty === 0 && plants[c] === 0) {  // nothing here, nothing seen: wander
+        const d = (rand() * 8) | 0; tx = DX[d] * steps; ty = DY[d] * steps;
+      }
+      let moved = false;
+      while (steps-- > 0 && (tx !== 0 || ty !== 0)) {
+        const mx = tx > 0 ? 1 : tx < 0 ? -1 : 0, my = ty > 0 ? 1 : ty < 0 ? -1 : 0;
+        let nx = x + mx, ny = y + my;
+        if (nx < 0) nx += W; else if (nx >= W) nx -= W;
+        if (ny < 0) ny += H; else if (ny >= H) ny -= H;
+        if (gH[ny * W + nx] >= 0) break;                       // blocked
+        x = nx; y = ny; tx -= mx; ty -= my; moved = true;
+      }
+      if (moved) { gH[c] = -1; c = y * W + x; gH[c] = i; A.x[i] = x; A.y[i] = y; }
+    }
+
+    // Local density: count same-species neighbours, remember one free cell.
+    let nb = 0, free = -1;
+    const k0 = (rand() * 8) | 0;
+    for (let k = 0; k < 8; k++) {
+      const d = (k0 + k) & 7;
+      let nx = x + DX[d], ny = y + DY[d];
+      if (nx < 0) nx += W; else if (nx >= W) nx -= W;
+      if (ny < 0) ny += H; else if (ny >= H) ny -= H;
+      const cc = ny * W + nx;
+      if (gH[cc] >= 0) nb++; else if (free < 0) free = cc;
+    }
+    const dens = nb * 0.125;
+    if (rand() < sp.death + P.crowd * dens * dens) { kill(A, i); return; }
+
+    const r = A.r[i], thr = sp.thr / r;
+    const p = plants[c];
+    if (p > 0 && e < thr * 1.5 && rand() * (p + GRAZE_HALF) < p) { plants[c] = p - 1; plantTotal--; e += P.graze; }   // sparse cells are harder to graze
+    if (e >= thr && free >= 0 && rand() < BREED_P) {
+      e = (e - sp.birthCost) * 0.5;
+      spawn(A, free, e, mutate(s, T_S), mutate(v, T_V), mutate(r, T_R), A.g[i] + 1);
+      A.births++;
+    }
+    A.e[i] = e;
+  }
+
+  /* ---------- predators ---------- */
+  function findPrey(x, y, c) {
+    const gH = herb.grid;
+    let j = gH[c];
+    if (j >= 0) return j;
+    const k0 = (rand() * 8) | 0;
+    for (let k = 0; k < 8; k++) {
+      const d = (k0 + k) & 7;
+      let nx = x + DX[d], ny = y + DY[d];
+      if (nx < 0) nx += W; else if (nx >= W) nx -= W;
+      if (ny < 0) ny += H; else if (ny >= H) ny -= H;
+      j = gH[ny * W + nx];
+      if (j >= 0) return j;
+    }
+    return -1;
+  }
+  function stepPred(i) {
+    const A = pred, sp = A.spec, gP = A.grid, gH = herb.grid;
+    const s = A.s[i], v = A.v[i];
+    let e = A.e[i] - P.metab * (sp.mBase + sp.mSpeed * s * s + sp.mVision * v);
+    if (e <= 0) { kill(A, i); return; }
+    let x = A.x[i], y = A.y[i], c = y * W + x;
+
+    let prey = findPrey(x, y, c);
+    if (prey < 0) {                                            // nothing in reach: search and close in
+      let steps = s | 0; if (rand() < s - steps) steps++;
+      if (steps > 0) {
+        let R = v | 0; if (rand() < v - R) R++;
+        let tx = 0, ty = 0;
+        if (R > 0) {
+          const D = 2 * R + 1, DD = D * D, n = 2 + 2 * R;
+          let near = 99;
+          for (let k = 0; k < n; k++) {
+            const q = (rand() * DD) | 0, dx = (q % D) - R, dy = ((q / D) | 0) - R;
+            let nx = x + dx, ny = y + dy;
+            if (nx < 0) nx += W; else if (nx >= W) nx -= W;
+            if (ny < 0) ny += H; else if (ny >= H) ny -= H;
+            if (gH[ny * W + nx] >= 0) {
+              const d = Math.max(dx < 0 ? -dx : dx, dy < 0 ? -dy : dy);
+              if (d < near) { near = d; tx = dx; ty = dy; }
+            }
+          }
+        }
+        if (tx === 0 && ty === 0) { const d = (rand() * 8) | 0; tx = DX[d] * steps; ty = DY[d] * steps; }
+        let moved = false;
+        while (steps-- > 0 && (tx !== 0 || ty !== 0)) {
+          const mx = tx > 0 ? 1 : tx < 0 ? -1 : 0, my = ty > 0 ? 1 : ty < 0 ? -1 : 0;
+          let nx = x + mx, ny = y + my;
+          if (nx < 0) nx += W; else if (nx >= W) nx -= W;
+          if (ny < 0) ny += H; else if (ny >= H) ny -= H;
+          if (gP[ny * W + nx] >= 0) break;
+          x = nx; y = ny; tx -= mx; ty -= my; moved = true;
+        }
+        if (moved) {
+          gP[c] = -1; c = y * W + x; gP[c] = i; A.x[i] = x; A.y[i] = y;
+          prey = findPrey(x, y, c);
+        }
+      }
+    }
+
+    const r = A.r[i], thr = sp.thr / r;
+    if (prey >= 0 && e < thr * 1.5) {                          // strike, unless already full
+      const ps = herb.s[prey];
+      if (rand() < P.attack * 2 * s / (s + ps)) {              // faster prey escape more often
+        e += P.predEff * (BODY + herb.e[prey]);
+        kill(herb, prey);
+      }
+    }
+
+    let nb = 0, free = -1;
+    const k0 = (rand() * 8) | 0;
+    for (let k = 0; k < 8; k++) {
+      const d = (k0 + k) & 7;
+      let nx = x + DX[d], ny = y + DY[d];
+      if (nx < 0) nx += W; else if (nx >= W) nx -= W;
+      if (ny < 0) ny += H; else if (ny >= H) ny -= H;
+      const cc = ny * W + nx;
+      if (gP[cc] >= 0) nb++; else if (free < 0) free = cc;
+    }
+    const dens = nb * 0.125;
+    if (rand() < sp.death + P.crowd * dens * dens) { kill(A, i); return; }
+
+    if (e >= thr && free >= 0 && rand() < BREED_P) {
+      e = (e - sp.birthCost) * 0.5;
+      spawn(A, free, e, mutate(s, T_S), mutate(v, T_V), mutate(r, T_R), A.g[i] + 1);
+      A.births++;
+    }
+    A.e[i] = e;
+  }
+
+  /* ---------- statistics & history ---------- */
+  const POP_CAP = 720, POP_STRIDE = 2;       // rolling window: last 1440 ticks
+  const TR_CAP = 512;                        // whole run, decimated when full
+  const popHist = { cap: POP_CAP, stride: POP_STRIDE, n: 0, head: 0,
+    plant: new Float32Array(POP_CAP), herb: new Float32Array(POP_CAP), pred: new Float32Array(POP_CAP) };
+  const trHist = { cap: TR_CAP, stride: 8, n: 0, t: new Float64Array(TR_CAP),
+    mean: [0, 1].map(() => TRAITS.map(() => new Float32Array(TR_CAP))),
+    sd:   [0, 1].map(() => TRAITS.map(() => new Float32Array(TR_CAP))) };
+  const cur = [0, 1].map(() => ({ n: 0, mean: [NaN, NaN, NaN], sd: [NaN, NaN, NaN], energy: NaN, gen: NaN }));
+
+  function measure(A, out) {
+    const n = A.n; out.n = n;
+    if (!n) { out.mean.fill(NaN); out.sd.fill(NaN); out.energy = NaN; out.gen = NaN; return; }
+    let a = 0, aa = 0, b = 0, bb = 0, c = 0, cc = 0, e = 0, g = 0;
+    const S = A.s, V = A.v, R = A.r, E = A.e, G = A.g;
+    for (let i = 0; i < n; i++) {
+      const s = S[i], v = V[i], r = R[i];
+      a += s; aa += s * s; b += v; bb += v * v; c += r; cc += r * r; e += E[i]; g += G[i];
+    }
+    const m0 = a / n, m1 = b / n, m2 = c / n;
+    out.mean[0] = m0; out.mean[1] = m1; out.mean[2] = m2;
+    out.sd[0] = Math.sqrt(Math.max(0, aa / n - m0 * m0));
+    out.sd[1] = Math.sqrt(Math.max(0, bb / n - m1 * m1));
+    out.sd[2] = Math.sqrt(Math.max(0, cc / n - m2 * m2));
+    out.energy = e / n; out.gen = g / n;
+  }
+  function refreshStats() { measure(herb, cur[0]); measure(pred, cur[1]); }
+
+  function pushPop() {
+    const h = popHist, i = h.head;
+    h.plant[i] = plantTotal / (cells * P.plantK); h.herb[i] = herb.n; h.pred[i] = pred.n;
+    h.head = (i + 1) % h.cap; if (h.n < h.cap) h.n++;
+  }
+  function pushTraits() {
+    const h = trHist;
+    if (h.n === h.cap) {                      // halve resolution, keep the whole run
+      const avg = (a, b) => (a !== a ? b : b !== b ? a : (a + b) / 2);
+      for (let j = 0; j < h.cap / 2; j++) {
+        h.t[j] = h.t[2 * j + 1];
+        for (let si = 0; si < 2; si++) for (let ti = 0; ti < 3; ti++) {
+          const m = h.mean[si][ti], d = h.sd[si][ti];
+          m[j] = avg(m[2 * j], m[2 * j + 1]); d[j] = avg(d[2 * j], d[2 * j + 1]);
+        }
+      }
+      h.n = h.cap / 2; h.stride *= 2;
+      if (t % h.stride !== 0) return;
+    }
+    const j = h.n++;
+    h.t[j] = t;
+    for (let si = 0; si < 2; si++) for (let ti = 0; ti < 3; ti++) {
+      h.mean[si][ti][j] = cur[si].mean[ti]; h.sd[si][ti][j] = cur[si].sd[ti];
+    }
+  }
+
+  /* ---------- the Monte Carlo sweep ---------- */
+  function tick() {
+    const h0 = herb.n, p0 = pred.n;
+    stepPlants();
+    for (let k = herb.n; k > 0 && herb.n > 0; k--) stepHerb((rand() * herb.n) | 0);
+    for (let k = pred.n; k > 0 && pred.n > 0; k--) stepPred((rand() * pred.n) | 0);
+    t++;
+    if (h0 > 0 && herb.n === 0) events.push({ t, si: 0, type: 'extinct' });
+    if (p0 > 0 && pred.n === 0) events.push({ t, si: 1, type: 'extinct' });
+    if (t % POP_STRIDE === 0) pushPop();
+    if (t % 8 === 0) { refreshStats(); if (t % trHist.stride === 0) pushTraits(); }
+  }
+
+  /* ---------- setup & interventions ---------- */
+  function init(w, h, cfg) {
+    W = w; H = h; cells = w * h; t = 0; plantTotal = 0; events = [];
+    plants = new Uint8Array(cells);
+    herb = makePop(0); pred = makePop(1);
+    const K = P.plantK;
+    for (let c = 0; c < cells; c++) if (rand() < cfg.plant) { const p = 1 + ((rand() * K) | 0); plants[c] = p; plantTotal += p; }
+    scatter(0, Math.round(cells * cfg.herb), true);
+    scatter(1, Math.round(cells * cfg.pred), true);
+    popHist.n = 0; popHist.head = 0; trHist.n = 0; trHist.stride = 8;
+    refreshStats(); pushPop(); pushTraits();
+  }
+  function noteArrival(A, before) {
+    if (before === 0 && A.n > 0 && t > 0) events.push({ t, si: A.si, type: 'introduced' });
+  }
+  function scatter(si, n, quiet) {
+    const A = si ? pred : herb, before = A.n;
+    let tries = n * 20;
+    while (n > 0 && tries-- > 0) {
+      const c = (rand() * cells) | 0;
+      if (A.grid[c] < 0) { founder(A, c); n--; }
+    }
+    if (!quiet) { noteArrival(A, before); refreshStats(); }
+  }
+  // Brush: 'herb' | 'pred' | 'plant' | 'clear', centred on a cell.
+  function paint(cx, cy, rad, what) {
+    const hb = herb.n, pb = pred.n;
+    for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) {
+      if (dx * dx + dy * dy > rad * rad) continue;
+      const x = ((cx + dx) % W + W) % W, y = ((cy + dy) % H + H) % H, c = y * W + x;
+      if (what === 'plant') { const K = P.plantK; if (plants[c] < K) { plantTotal += K - plants[c]; plants[c] = K; } }
+      else if (what === 'herb') { if (herb.grid[c] < 0 && rand() < 0.35) founder(herb, c); }
+      else if (what === 'pred') { if (pred.grid[c] < 0 && rand() < 0.2) founder(pred, c); }
+      else {
+        plantTotal -= plants[c]; plants[c] = 0;
+        if (herb.grid[c] >= 0) kill(herb, herb.grid[c]);
+        if (pred.grid[c] >= 0) kill(pred, pred.grid[c]);
+      }
+    }
+    noteArrival(herb, hb); noteArrival(pred, pb);
+    if (hb > 0 && herb.n === 0) events.push({ t, si: 0, type: 'extinct' });
+    if (pb > 0 && pred.n === 0) events.push({ t, si: 1, type: 'extinct' });
+    refreshStats();
+  }
+  // Random die-off: removes most animals and most vegetation at once.
+  function catastrophe(animalFrac, plantFrac) {
+    const hb = herb.n, pb = pred.n;
+    for (let i = herb.n - 1; i >= 0; i--) if (rand() < animalFrac) kill(herb, i);
+    for (let i = pred.n - 1; i >= 0; i--) if (rand() < animalFrac) kill(pred, i);
+    for (let c = 0; c < cells; c++) if (plants[c] && rand() < plantFrac) { plantTotal -= plants[c]; plants[c] = 0; }
+    events.push({ t, si: -1, type: 'catastrophe' });
+    if (hb > 0 && herb.n === 0) events.push({ t, si: 0, type: 'extinct' });
+    if (pb > 0 && pred.n === 0) events.push({ t, si: 1, type: 'extinct' });
+    refreshStats();
+  }
+
+  return {
+    TRAITS, SPEC, P, init, tick, scatter, paint, catastrophe, refreshStats,
+    popHist, trHist, cur,
+    get W() { return W; }, get H() { return H; }, get cells() { return cells; }, get t() { return t; },
+    get plants() { return plants; }, get plantTotal() { return plantTotal; },
+    get herb() { return herb; }, get pred() { return pred; }, get events() { return events; }
+  };
+})();
+</script>
+<script>
+/* =====================================================================
+   Interface: p5.js world view, p5.js charts, sliders and keys.
+   ===================================================================== */
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  if (typeof p5 === 'undefined') {
+    $('app').innerHTML = '<p id="fail">p5.js did not load, so the simulation cannot start. This page fetches p5.js from cdn.jsdelivr.net; open it with an internet connection, or save p5.min.js next to this file and point the script tag at it.</p>';
+    return;
+  }
+
+  const fmtInt = n => Math.round(n).toLocaleString('en-US');
+  const compact = n => (n >= 10000 ? (n / 1000) + 'K' : fmtInt(n));
+  const C = { surface: '#151e1b', raised: '#1c2723', grid: '#26332e', text: '#e4ebe6', muted: '#93a39b', event: '#566860',
+              plant: '#00a888', herb: '#338ced', pred: '#e76624' };
+  const UI_FONT = getComputedStyle(document.body).fontFamily;
+  const DISPLAY_FONT = getComputedStyle(document.querySelector('h1')).fontFamily;
+  const rgb = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+  const rgba = (h, a) => { const [r, g, b] = rgb(h); return `rgba(${r},${g},${b},${a})`; };
+
+  /* ---------------- state ---------------- */
+  const GRIDS = [[120, 90], [200, 150], [320, 240], [480, 360], [640, 480]];
+  const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];           // ticks per frame
+  const start = { grid: 1, plant: 0.6, herb: 0.04, pred: 0.004 };
+  let running = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let speedIdx = 2, acc = 0, frame = 0, tickCounter = 0, rate = 0, rateT = performance.now();
+  let view = 'species', brush = 'herb';
+  let worldP = null, statsP = null, statsHover = false;
+  let off = null, octx = null, imgData = null, buf32 = null, pscale = 1, hover = null, shownEvents = -1;
+
+  /* ---------------- sliders ---------------- */
+  const pct = d => v => (v * 100).toFixed(d) + '%';
+  const startCells = () => GRIDS[start.grid][0] * GRIDS[start.grid][1];
+  const share = d => v => `${(v * 100).toFixed(d)}% (${fmtInt(v * startCells())})`;
+  const P = Eco.P;
+  const GROUPS = [
+    { title: 'Evolution', items: [
+      { obj: P, k: 'mutRate', label: 'Mutation rate', min: 0, max: 1, step: 0.01, fmt: pct(0),
+        hint: 'Chance that each trait changes a little when an animal is born. Zero freezes evolution.' },
+      { obj: P, k: 'mutSize', label: 'Mutation size', min: 0, max: 0.2, step: 0.005, fmt: pct(1),
+        hint: 'Typical size of one mutation, as a share of the trait’s full range.' } ] },
+    { title: 'Plants', items: [
+      { obj: P, k: 'plantK', label: 'Carrying capacity', min: 1, max: 15, step: 1, fmt: v => v + ' per cell',
+        hint: 'Most plant biomass one cell can hold. Richer ground feeds more herbivores and drives bigger booms and busts.' },
+      { obj: P, k: 'plantGrow', label: 'Growth rate', min: 0, max: 0.4, step: 0.01, fmt: v => v.toFixed(2),
+        hint: 'Chance per tick that a plant gains one unit of biomass, falling to zero at capacity.' },
+      { obj: P, k: 'plantSpread', label: 'Seed spread', min: 0, max: 0.5, step: 0.01, fmt: v => v.toFixed(2),
+        hint: 'Chance per tick that a full-grown plant seeds a bare neighbouring cell.' } ] },
+    { title: 'Interactions', items: [
+      { obj: P, k: 'graze', label: 'Grazing gain', min: 0.2, max: 2.5, step: 0.05, fmt: v => v.toFixed(2) + ' energy',
+        hint: 'Energy a herbivore gets from one bite of plant.' },
+      { obj: P, k: 'attack', label: 'Predator strike success', min: 0, max: 1, step: 0.01, fmt: pct(0),
+        hint: 'Chance a strike kills when predator and prey are equally fast. Faster prey escape more often.' },
+      { obj: P, k: 'predEff', label: 'Predator conversion', min: 0, max: 1, step: 0.01, fmt: pct(0),
+        hint: 'Share of the prey’s energy that the predator keeps.' },
+      { obj: P, k: 'metab', label: 'Metabolic cost', min: 0.4, max: 2.5, step: 0.05, fmt: v => '× ' + v.toFixed(2),
+        hint: 'Multiplier on the energy every animal burns each turn. Speed and vision cost extra.' },
+      { obj: P, k: 'crowd', label: 'Crowding mortality', min: 0, max: 0.5, step: 0.01, fmt: v => v.toFixed(2),
+        hint: 'Extra chance of death per turn for an animal completely surrounded by its own species.' } ] },
+    { title: 'Starting conditions', note: 'Used the next time you reset.', items: [
+      { obj: start, k: 'plant', label: 'Plant cover', min: 0, max: 1, step: 0.01, fmt: pct(0), hint: 'Share of cells that start with vegetation.' },
+      { obj: start, k: 'herb', label: 'Herbivores', min: 0, max: 0.2, step: 0.002, fmt: share(1), hint: 'Starting herbivores, as a share of cells.' },
+      { obj: start, k: 'pred', label: 'Predators', min: 0, max: 0.05, step: 0.0005, fmt: share(2), hint: 'Starting predators, as a share of cells.' } ] }
+  ];
+  function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+  function buildControls() {
+    const host = $('controls');
+    for (const g of GROUPS) {
+      const fs = el('fieldset'); fs.append(el('legend', g.title));
+      if (g.note) fs.append(el('p', g.note, 'note'));
+      if (g.title === 'Starting conditions') {
+        const row = el('div', null, 'ctl'), lab = el('label', 'World size'), sel = el('select');
+        lab.htmlFor = sel.id = 'c-grid';
+        GRIDS.forEach(([w, h], i) => { const o = el('option', `${w} × ${h} cells`); o.value = i; sel.append(o); });
+        sel.value = start.grid;
+        sel.addEventListener('change', () => { start.grid = +sel.value; g.items.forEach(it => it.sync()); });
+        row.append(lab, sel); fs.append(row);
+      }
+      for (const it of g.items) {
+        const row = el('div', null, 'ctl'), lab = el('label', it.label), out = el('output'), inp = el('input');
+        inp.type = 'range'; inp.id = lab.htmlFor = 'c-' + it.k; out.htmlFor = inp.id;
+        inp.min = it.min; inp.max = it.max; inp.step = it.step; inp.value = it.obj[it.k];
+        row.title = it.hint;
+        it.sync = () => { it.obj[it.k] = +inp.value; out.textContent = it.fmt(+inp.value); };
+        inp.addEventListener('input', it.sync); it.sync();
+        row.append(lab, out, inp); fs.append(row);
+      }
+      if (g.title === 'Starting conditions') {
+        const b = el('button', 'Reset with these'); b.addEventListener('click', reset); fs.append(b);
+      }
+      host.append(fs);
+    }
+  }
+
+  /* ---------------- colour ---------------- */
+  // Species keep one hue everywhere: herbivores blue, predators orange. Trait views run dark -> light within that hue.
+  const pack = (r, g, b) => ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
+  const N_LUT = 64;
+  function ramp(stops, n, dim = 1) {
+    const out = new Uint32Array(n), cs = stops.map(rgb);
+    for (let i = 0; i < n; i++) {
+      const f = n > 1 ? i / (n - 1) * (cs.length - 1) : 0, a = Math.min(cs.length - 2, f | 0), u = f - a;
+      out[i] = pack(...[0, 1, 2].map(k => Math.round((cs[a][k] + (cs[a + 1][k] - cs[a][k]) * u) * dim)));
+    }
+    return out;
+  }
+  const HERB_RAMP = ['#2450b8', '#3d8df0', '#8cc8ff', '#f2fbff'];
+  const PRED_RAMP = ['#a8320f', '#e8662a', '#ffab5e', '#fff3d6'];
+  const PLANT_RAMP = ['#14332b', '#1b7a64'];
+  const SOIL = '#17130f';
+  const HERB_FLAT = '#5ab0ff', PRED_FLAT = '#ff7a3d';
+  const LUT = {
+    herbRamp: ramp(HERB_RAMP, N_LUT), predRamp: ramp(PRED_RAMP, N_LUT),
+    herbFlat: new Uint32Array(N_LUT).fill(pack(...rgb(HERB_FLAT))), predFlat: new Uint32Array(N_LUT).fill(pack(...rgb(PRED_FLAT))),
+    plant: new Uint32Array(16)
+  };
+  const VIEWS = [
+    { id: 'species', label: 'Species' },
+    { id: 's', label: 'Speed', range: [0.3, 2.5], unit: 'cells per turn' },
+    { id: 'v', label: 'Vision', range: [0, 6], unit: 'cells' },
+    { id: 'r', label: 'Repro rate', range: [0.3, 3], unit: '× baseline' },
+    { id: 'e', label: 'Energy', range: [0, 1], unit: 'share of a full belly' }
+  ];
+  const viewDef = () => VIEWS.find(v => v.id === view);
+
+  function paintWorld() {
+    const cells = Eco.cells, plants = Eco.plants, herb = Eco.herb, pred = Eco.pred, gH = herb.grid, gP = pred.grid;
+    const vd = viewDef(), flat = view === 'species';
+    // plants: bare soil, then a ramp up to capacity (dimmed when the animals carry a trait colour)
+    const K = P.plantK, pr = ramp(PLANT_RAMP, K, flat ? 1 : 0.62), pl = LUT.plant;
+    pl[0] = pack(...rgb(SOIL));
+    for (let i = 1; i < 16; i++) pl[i] = pr[Math.min(K, i) - 1];
+    const hL = flat ? LUT.herbFlat : LUT.herbRamp, pL = flat ? LUT.predFlat : LUT.predRamp;
+    let hA = herb.e, pA = pred.e, hLo = 0, pLo = 0, hSc = 0, pSc = 0;
+    if (view === 'e') { hSc = (N_LUT - 1) / (1.5 * herb.spec.thr); pSc = (N_LUT - 1) / (1.5 * pred.spec.thr); }
+    else if (!flat) { hA = herb[view]; pA = pred[view]; hLo = pLo = vd.range[0]; hSc = pSc = (N_LUT - 1) / (vd.range[1] - vd.range[0]); }
+    const top = N_LUT - 1;
+    for (let c = 0; c < cells; c++) {
+      let j = gP[c];
+      if (j >= 0) { let k = ((pA[j] - pLo) * pSc) | 0; buf32[c] = pL[k < 0 ? 0 : k > top ? top : k]; }
+      else if ((j = gH[c]) >= 0) { let k = ((hA[j] - hLo) * hSc) | 0; buf32[c] = hL[k < 0 ? 0 : k > top ? top : k]; }
+      else buf32[c] = pl[plants[c]];
+    }
+  }
+
+  function buildLegend() {
+    const host = $('legend'), vd = viewDef();
+    host.textContent = '';
+    const key = (inner, text) => { const k = el('span', null, 'key'); k.append(inner, el('span', text)); return k; };
+    const sw = c => { const s = el('span', null, 'sw'); s.style.background = c; return s; };
+    const bar = stops => { const s = el('span', null, 'rampbar'); s.style.background = `linear-gradient(90deg, ${stops.join(',')})`; return s; };
+    const plantKey = el('span', null, 'key');
+    plantKey.append(el('span', 'Bare ground'), bar([SOIL, SOIL, ...PLANT_RAMP]), el('span', 'dense plants'));
+    if (view === 'species') { host.append(key(sw(HERB_FLAT), 'Herbivore'), key(sw(PRED_FLAT), 'Predator'), plantKey); return; }
+    const fmt = v => (view === 'e' ? Math.round(v * 100) + '%' : String(v));
+    for (const [name, stops] of [['Herbivores', HERB_RAMP], ['Predators', PRED_RAMP]]) {
+      const k = el('span', null, 'key'), b = el('b', name);
+      k.append(b, el('span', fmt(vd.range[0])), bar(stops), el('span', fmt(vd.range[1])));
+      host.append(k);
+    }
+    host.append(el('span', `${vd.label.toLowerCase()}, ${vd.unit}`));
+  }
+
+  /* ---------------- world view (p5 instance) ---------------- */
+  function allocImage() {
+    off = document.createElement('canvas'); off.width = Eco.W; off.height = Eco.H;
+    octx = off.getContext('2d');
+    imgData = octx.createImageData(Eco.W, Eco.H);
+    buf32 = new Uint32Array(imgData.data.buffer);
+  }
+  function fitSize() {
+    const st = $('stage'), narrow = matchMedia('(max-width: 1100px)').matches;
+    const availW = st.clientWidth, availH = narrow ? Math.max(240, innerHeight * 0.72) : st.clientHeight;
+    const dpr = window.devicePixelRatio || 1;
+    let sc = Math.min(availW / Eco.W, availH / Eco.H);
+    const snapped = Math.floor(sc * dpr) / dpr;           // whole device pixels per cell keeps cells even
+    if (snapped > 0) sc = snapped;
+    pscale = sc;
+    return [Math.max(1, Math.round(Eco.W * sc)), Math.max(1, Math.round(Eco.H * sc))];
+  }
+  function refit() { if (!worldP) return; const [w, h] = fitSize(); if (w !== worldP.width || h !== worldP.height) worldP.resizeCanvas(w, h); }
+  const brushRadius = () => Math.max(3, Math.round(Eco.W / 50));
+
+  const worldSketch = p => {
+    p.setup = () => {
+      const [w, h] = fitSize();
+      const cv = p.createCanvas(w, h); cv.parent('stage');
+      const c = cv.elt; c.style.touchAction = 'none';
+      c.setAttribute('role', 'img'); c.setAttribute('aria-label', 'Map of the simulated world: plants, herbivores and predators on a grid.');
+      let painting = false;
+      const cellAt = ev => { const r = c.getBoundingClientRect(); return [Math.floor((ev.clientX - r.left) / r.width * Eco.W), Math.floor((ev.clientY - r.top) / r.height * Eco.H)]; };
+      const dab = ev => { const [x, y] = cellAt(ev); Eco.paint(x, y, brushRadius(), brush); };
+      c.addEventListener('pointerdown', ev => { painting = true; c.setPointerCapture(ev.pointerId); dab(ev); });
+      c.addEventListener('pointermove', ev => { const r = c.getBoundingClientRect(); hover = { x: ev.clientX - r.left, y: ev.clientY - r.top }; if (painting) dab(ev); });
+      c.addEventListener('pointerup', () => { painting = false; });
+      c.addEventListener('pointercancel', () => { painting = false; });
+      c.addEventListener('pointerleave', () => { hover = null; });
+      p.frameRate(60);
+    };
+    p.windowResized = refit;
+    p.draw = () => {
+      if (running) {
+        acc += SPEEDS[speedIdx];
+        const t0 = performance.now();
+        while (acc >= 1) {
+          Eco.tick(); acc--; tickCounter++;
+          if (performance.now() - t0 > 30) { acc = 0; break; }   // never let the sim starve the display
+        }
+      }
+      paintWorld();
+      octx.putImageData(imgData, 0, 0);
+      const ctx = p.drawingContext;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(off, 0, 0, p.width, p.height);
+      if (hover) { p.noFill(); p.stroke(255, 170); p.strokeWeight(1); p.circle(hover.x, hover.y, (2 * brushRadius() + 1) * pscale); }
+      if (++frame % 6 === 0) refreshUI();
+    };
+  };
+
+  /* ---------------- charts (p5 instance) ---------------- */
+  const ROW = 52, TPANEL = 92;
+  const STATS_H = 22 + 3 * ROW + 18 + 14 + 26 + 3 * TPANEL + 18;
+  const POP_ROWS = [
+    { key: 'plant', name: 'Plants', color: C.plant, max: 1, fmt: v => Math.round(v * 100) + '%' },
+    { key: 'herb', name: 'Herbivores', color: C.herb, fmt: fmtInt },
+    { key: 'pred', name: 'Predators', color: C.pred, fmt: fmtInt }
+  ];
+  const SPECIES = [{ name: 'Herbivores', color: C.herb }, { name: 'Predators', color: C.pred }];
+  const niceCeil = v => { const e = Math.pow(10, Math.floor(Math.log10(v))), m = v / e; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * e; };
+  function runs(n, ok, fn) {
+    let a = -1;
+    for (let j = 0; j <= n; j++) {
+      const good = j < n && ok(j);
+      if (good && a < 0) a = j; else if (!good && a >= 0) { fn(a, j - 1); a = -1; }
+    }
+  }
+
+  function drawStats(p) {
+    const ph = Eco.popHist, th = Eco.trHist, ev = Eco.events, w = p.width;
+    const x0 = 40, x1 = w - 54, pw = x1 - x0;
+    p.clear(); p.strokeJoin(p.ROUND); p.strokeCap(p.ROUND);
+    // Text goes straight to the canvas context so the CSS font stacks apply as written.
+    const ctx = p.drawingContext;
+    const fontOf = o => `${o.bold ? 600 : 400} ${o.size || 11}px ${o.font || UI_FONT}`;
+    const txt = (s, x, y, o = {}) => {
+      ctx.save(); ctx.font = fontOf(o); ctx.textAlign = o.align || 'left'; ctx.textBaseline = o.base || 'middle';
+      ctx.fillStyle = o.color || C.muted; ctx.fillText(s, x, y); ctx.restore();
+    };
+    const widthOf = (s, o = {}) => { ctx.save(); ctx.font = fontOf(o); const w = ctx.measureText(s).width; ctx.restore(); return w; };
+    const heading = (title, sub, y) => {
+      const o = { size: 16, bold: true, font: DISPLAY_FONT, color: C.text, base: 'alphabetic' };
+      txt(title, 4, y, o); txt(sub, 4 + widthOf(title, o) + 9, y, { base: 'alphabetic' });
+    };
+    const tickLabel = (s, x, y, align) => txt(s, x, y, { size: 10, align });
+    const hair = (xa, ya, xb, yb, col) => { p.stroke(col || C.grid); p.strokeWeight(1); p.line(xa, ya, xb, yb); };
+    const endDot = (x, y, col) => { p.stroke(C.surface); p.strokeWeight(2); p.fill(col); p.circle(x, y, 9); };
+    const endLabel = (s, y) => txt(s, x1 + 9, y, { color: C.text });
+
+    /* --- populations: three small multiples on a shared time axis (rolling window) --- */
+    let y = 0;
+    heading('Populations', `last ${fmtInt(ph.cap * ph.stride)} ticks`, y + 15); y += 22;
+    const popTop = y, n = ph.n, span = (ph.cap - 1) * ph.stride;
+    const at = j => (ph.head - n + j + ph.cap) % ph.cap;
+    const xs = j => x1 - (n - 1 - j) / (ph.cap - 1) * pw;
+    const tLast = Math.floor(Eco.t / ph.stride) * ph.stride;
+    for (const r of POP_ROWS) {
+      const top = y + 20, bot = y + ROW - 4, arr = ph[r.key];
+      let max = r.max || 0;
+      if (!r.max) { for (let j = 0; j < n; j++) { const v = arr[at(j)]; if (v > max) max = v; } max = niceCeil(Math.max(max, 10)); }
+      const ys = j => bot - Math.min(1, arr[at(j)] / max) * (bot - top);
+      p.noStroke(); p.fill(r.color); p.circle(x0 + 4, y + 9, 8);
+      txt(r.name, x0 + 13, y + 9, { size: 12, color: C.text });
+      hair(x0, top, x1, top); hair(x0, bot, x1, bot);
+      tickLabel(r.max ? '100%' : compact(max), x0 - 6, top, 'right'); tickLabel('0', x0 - 6, bot, 'right');
+      for (const e of ev) { const dt = tLast - e.t; if (dt >= 0 && dt <= (n - 1) * ph.stride) { const x = x1 - dt / span * pw; hair(x, top, x, bot, C.event); } }
+      if (n > 1) {
+        p.noStroke(); p.fill(rgba(r.color, 0.12));
+        p.beginShape(); p.vertex(xs(0), bot); for (let j = 0; j < n; j++) p.vertex(xs(j), ys(j)); p.vertex(x1, bot); p.endShape(p.CLOSE);
+        p.noFill(); p.stroke(r.color); p.strokeWeight(2);
+        p.beginShape(); for (let j = 0; j < n; j++) p.vertex(xs(j), ys(j)); p.endShape();
+      }
+      if (n > 0) { endDot(x1, ys(n - 1), r.color); endLabel(r.fmt(arr[at(n - 1)]), ys(n - 1)); }
+      y += ROW;
+    }
+    const popBot = y;
+    tickLabel(`${fmtInt(span)} ticks ago`, x0, y + 8, 'left'); tickLabel('now', x1, y + 8, 'right');
+    y += 18 + 14;
+
+    /* --- traits: mean line with a ±1 sd band per species, over the whole run --- */
+    heading('Traits', 'mean ± 1 sd, whole run', y + 15);
+    { // legend, right-aligned on the heading line
+      let lx = w - 4;
+      for (let si = 1; si >= 0; si--) {
+        const s = SPECIES[si]; txt(s.name, lx, y + 15, { align: 'right', base: 'alphabetic' });
+        lx -= widthOf(s.name) + 8; p.noStroke(); p.fill(s.color); p.circle(lx, y + 11, 8); lx -= 14;
+      }
+    }
+    y += 26;
+    const trTop = y, m = th.n, tMax = Math.max(Eco.t, th.stride);
+    const xt = j => x0 + th.t[j] / tMax * pw;
+    const panels = [];
+    Eco.TRAITS.forEach((T, ti) => {
+      const top = y + 20, bot = y + TPANEL - 8;
+      let lo = Infinity, hi = -Infinity;
+      for (let si = 0; si < 2; si++) { const M = th.mean[si][ti], D = th.sd[si][ti];
+        for (let j = 0; j < m; j++) { const v = M[j]; if (v === v) { const d = D[j]; if (v - d < lo) lo = v - d; if (v + d > hi) hi = v + d; } } }
+      if (lo > hi) { lo = T.init - 0.2; hi = T.init + 0.2; }
+      lo = Math.max(0, Math.floor(lo * 10) / 10); hi = Math.ceil(hi * 10) / 10;
+      if (hi - lo < 0.4) { const mid = (hi + lo) / 2; lo = Math.max(0, mid - 0.2); hi = lo + 0.4; }
+      const Y = v => bot - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo) * (bot - top);
+      txt(T.name, x0, y + 9, { size: 12, color: C.text });
+      txt(T.unit, x0 + widthOf(T.name, { size: 12 }) + 8, y + 9);
+      hair(x0, top, x1, top); hair(x0, bot, x1, bot);
+      tickLabel(hi.toFixed(1), x0 - 6, top, 'right'); tickLabel(lo.toFixed(1), x0 - 6, bot, 'right');
+      for (const e of ev) if (e.t <= tMax) { const x = x0 + e.t / tMax * pw; hair(x, top, x, bot, C.event); }
+      const ends = [];
+      for (let si = 0; si < 2; si++) {
+        const M = th.mean[si][ti], D = th.sd[si][ti], col = SPECIES[si].color, ok = j => M[j] === M[j];
+        p.noStroke(); p.fill(rgba(col, 0.16));
+        runs(m, ok, (a, b) => { if (b === a) return;
+          p.beginShape(); for (let j = a; j <= b; j++) p.vertex(xt(j), Y(M[j] + D[j])); for (let j = b; j >= a; j--) p.vertex(xt(j), Y(M[j] - D[j])); p.endShape(p.CLOSE); });
+        p.noFill(); p.stroke(col); p.strokeWeight(2);
+        runs(m, ok, (a, b) => { if (b === a) { p.point(xt(a), Y(M[a])); return; }
+          p.beginShape(); for (let j = a; j <= b; j++) p.vertex(xt(j), Y(M[j])); p.endShape(); });
+        if (m > 0 && ok(m - 1) && Eco.cur[si].n > 0) ends.push({ x: xt(m - 1), y: Y(M[m - 1]), col, label: Eco.cur[si].mean[ti].toFixed(2) });
+      }
+      if (ends.length === 2 && Math.abs(ends[0].y - ends[1].y) < 13) {       // keep the two end labels apart
+        const mid = (ends[0].y + ends[1].y) / 2, up = ends[0].y <= ends[1].y ? 0 : 1;
+        ends[up].ly = mid - 6.5; ends[1 - up].ly = mid + 6.5;
+      }
+      for (const e of ends) { endDot(e.x, e.y, e.col); endLabel(e.label, e.ly === undefined ? e.y : e.ly); }
+      panels.push({ ti, top: y, bot: y + TPANEL, ptop: top, pbot: bot });
+      y += TPANEL;
+    });
+    const trBot = y;
+    tickLabel('tick 0', x0, y + 8, 'left'); tickLabel('tick ' + fmtInt(Eco.t), x1, y + 8, 'right');
+
+    /* --- hover: crosshair and a small readout --- */
+    if (!statsHover) return;
+    const mx = p.mouseX, my = p.mouseY;
+    if (mx < x0 || mx > x1) return;
+    let tip = null;
+    if (my >= popTop && my <= popBot && n > 0) {
+      const j = Math.round((n - 1) - (x1 - mx) / pw * (ph.cap - 1));
+      if (j >= 0 && j < n) {
+        const x = xs(j), ago = (n - 1 - j) * ph.stride;
+        hair(x, popTop + 20, x, popBot - 4, C.text);
+        tip = { title: ago ? `${fmtInt(ago)} ticks ago` : 'Now', rows: POP_ROWS.map(r => [r.color, r.name, r.fmt(ph[r.key][at(j)])]) };
+      }
+    } else if (my >= trTop && my <= trBot && m > 0) {
+      const tH = (mx - x0) / pw * tMax;
+      let j = 0, best = Infinity;
+      for (let k = 0; k < m; k++) { const d = Math.abs(th.t[k] - tH); if (d < best) { best = d; j = k; } }
+      const x = xt(j), pn = panels.find(q => my >= q.top && my <= q.bot) || panels[0], T = Eco.TRAITS[pn.ti];
+      for (const q of panels) hair(x, q.ptop, x, q.pbot, C.text);
+      tip = { title: `${T.name} at tick ${fmtInt(th.t[j])}`, rows: SPECIES.map((s, si) => {
+        const v = th.mean[si][pn.ti][j];
+        return [s.color, s.name, v === v ? `${v.toFixed(2)} ± ${th.sd[si][pn.ti][j].toFixed(2)}` : 'extinct'];
+      }) };
+    }
+    if (!tip) return;
+    let nameW = 0, valW = 0;
+    for (const r of tip.rows) { nameW = Math.max(nameW, widthOf(r[1])); valW = Math.max(valW, widthOf(r[2])); }
+    const titleW = widthOf(tip.title, { bold: true });
+    const bw = Math.max(titleW, 14 + nameW + 14 + valW) + 20, bh = 28 + tip.rows.length * 16;
+    let bx = mx + 12, by = my - bh - 10;
+    if (bx + bw > w - 2) bx = mx - bw - 12;
+    if (bx < 2) bx = 2;
+    if (by < 2) by = my + 14;
+    p.stroke(C.grid); p.strokeWeight(1); p.fill(C.raised); p.rect(bx, by, bw, bh, 6);
+    txt(tip.title, bx + 10, by + 14, { bold: true, color: C.text });
+    tip.rows.forEach((r, i) => {
+      const ry = by + 32 + i * 16;
+      p.noStroke(); p.fill(r[0]); p.circle(bx + 14, ry, 8);
+      txt(r[1], bx + 24, ry); txt(r[2], bx + bw - 10, ry, { color: C.text, align: 'right' });
+    });
+  }
+
+  const statsSketch = p => {
+    const width = () => Math.max(260, $('charts').clientWidth);
+    p.setup = () => {
+      const cv = p.createCanvas(width(), STATS_H); cv.parent('charts');
+      cv.elt.addEventListener('pointermove', () => { statsHover = true; p.redraw(); });
+      cv.elt.addEventListener('pointerleave', () => { statsHover = false; p.redraw(); });
+      p.noLoop();
+    };
+    p.windowResized = () => { p.resizeCanvas(width(), STATS_H); };
+    p.draw = () => drawStats(p);
+  };
+
+  /* ---------------- readouts, events, status ---------------- */
+  const EVENT_TEXT = {
+    extinct: e => [`${SPECIES[e.si].name} went extinct`, `Press ${e.si ? 'P' : 'H'} to add new ones, or drag them onto the map.`],
+    introduced: e => [`${SPECIES[e.si].name} reintroduced`, ''],
+    catastrophe: () => ['Catastrophe: 90% of animals and 60% of plants wiped out', '']
+  };
+  function refreshUI() {
+    const now = performance.now();
+    if (now - rateT > 500) { rate = tickCounter * 1000 / (now - rateT); tickCounter = 0; rateT = now; }
+    const [h, pr] = Eco.cur;
+    $('r-tick').textContent = fmtInt(Eco.t);
+    $('r-rate').textContent = running ? fmtInt(rate) : 'paused';
+    $('r-animals').textContent = fmtInt(Eco.herb.n + Eco.pred.n);
+    $('r-plant').textContent = Math.round(100 * Eco.plantTotal / (Eco.cells * P.plantK)) + '%';
+    $('r-herb').textContent = fmtInt(Eco.herb.n);
+    $('r-pred').textContent = fmtInt(Eco.pred.n);
+    $('r-herb-g').textContent = h.n ? 'generation ' + fmtInt(h.gen) : 'extinct';
+    $('r-pred-g').textContent = pr.n ? 'generation ' + fmtInt(pr.gen) : 'extinct';
+    $('b-run').textContent = running ? 'Pause' : 'Run';
+    const ev = Eco.events;
+    if (ev.length !== shownEvents) {
+      shownEvents = ev.length;
+      const list = $('events'); list.textContent = '';
+      if (!ev.length) list.append(el('li', 'Nothing yet. Extinctions and reintroductions are logged here.'));
+      for (let i = ev.length - 1; i >= Math.max(0, ev.length - 8); i--) {
+        const li = el('li'); li.append(el('b', 'Tick ' + fmtInt(ev[i].t)), ' ' + EVENT_TEXT[ev[i].type](ev[i])[0]); list.append(li);
+      }
+      const st = $('status'); st.textContent = '';
+      if (ev.length) { const e = ev[ev.length - 1], [msg, hint] = EVENT_TEXT[e.type](e); st.append(`${msg} at tick ${fmtInt(e.t)}. `, el('span', hint)); }
+    }
+    if (statsP) statsP.redraw();
+  }
+
+  /* ---------------- actions ---------------- */
+  function reset() {
+    const [w, h] = GRIDS[start.grid];
+    Eco.init(w, h, start);
+    allocImage(); acc = 0; shownEvents = -1;
+    refit(); refreshUI();
+  }
+  const toggle = () => { running = !running; refreshUI(); };
+  const step = () => { running = false; Eco.tick(); Eco.refreshStats(); refreshUI(); };
+  const release = si => { Eco.scatter(si, Math.max(si ? 10 : 20, Math.round(Eco.cells * (si ? 0.002 : 0.005)))); refreshUI(); };
+  const catastrophe = () => { Eco.catastrophe(0.9, 0.6); refreshUI(); };
+  function setSpeed(i) {
+    speedIdx = Math.max(0, Math.min(SPEEDS.length - 1, i));
+    $('speed').value = speedIdx;
+    const s = SPEEDS[speedIdx];
+    $('speed-out').textContent = (s < 1 ? `1 tick per ${1 / s} frames` : s === 1 ? '1 tick per frame' : `${s} ticks per frame`);
+  }
+  function setView(id) {
+    view = id;
+    const r = document.querySelector(`#view input[value="${id}"]`); if (r) r.checked = true;
+    buildLegend();
+  }
+
+  buildControls();
+  VIEWS.forEach((v, i) => {
+    const lab = el('label'), inp = el('input'); inp.type = 'radio'; inp.name = 'view'; inp.value = v.id;
+    inp.addEventListener('change', () => setView(v.id));
+    lab.append(inp, v.label + ' '); const k = el('kbd', String(i + 1)); k.style.cssText = 'border:0;background:none;padding:0;font-weight:400;color:var(--muted)'; lab.append(k);
+    $('view').append(lab);
+  });
+  $('b-run').addEventListener('click', toggle);
+  $('b-step').addEventListener('click', step);
+  $('b-reset').addEventListener('click', reset);
+  $('b-herb').addEventListener('click', () => release(0));
+  $('b-pred').addEventListener('click', () => release(1));
+  $('b-cat').addEventListener('click', catastrophe);
+  $('speed').addEventListener('input', e => setSpeed(+e.target.value));
+  $('brush').addEventListener('change', e => { brush = e.target.value; });
+
+  // After a mouse click, hand focus back so Space pauses instead of re-pressing that button.
+  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('button'); if (b && e.detail > 0) b.blur(); });
+  document.addEventListener('keydown', e => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = e.target.tagName, k = e.key;
+    if (tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (k === ' ') { if (tag === 'BUTTON') return; e.preventDefault(); toggle(); return; }
+    if (tag === 'INPUT' && k.startsWith('Arrow')) return;
+    const lower = k.toLowerCase();
+    if (lower === 'n') step();
+    else if (lower === 'r') reset();
+    else if (lower === 'h') release(0);
+    else if (lower === 'p') release(1);
+    else if (lower === 'x') catastrophe();
+    else if (k === '[') setSpeed(speedIdx - 1);
+    else if (k === ']') setSpeed(speedIdx + 1);
+    else if (k >= '1' && k <= '5') setView(VIEWS[+k - 1].id);
+  });
+
+  /* ---------------- go ---------------- */
+  Eco.init(GRIDS[start.grid][0], GRIDS[start.grid][1], start);
+  allocImage();
+  setSpeed(speedIdx); setView('species');
+  worldP = new p5(worldSketch);
+  statsP = new p5(statsSketch);
+  refreshUI();
+  if (window.ResizeObserver) new ResizeObserver(refit).observe($('stage'));
+  window.__eco = { Eco, state: () => ({ running, view, speedIdx }) };   // handy in the console
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>The Nereid Incident — Space Battle Simulation</title>
+<style>
+  :root {color-scheme:dark;--blue:#66dfff;--red:#ff6577;--muted:#8294b2}
+  *{box-sizing:border-box}
+  html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#02040c;color:#edf6ff;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  #renderCanvas{touch-action:none;cursor:grab}
+  #renderCanvas:active{cursor:grabbing}
+  #fxCanvas{pointer-events:none}
+  #ui{position:absolute;inset:0;pointer-events:none}
+  #topbar{position:absolute;top:0;left:0;right:0;display:grid;grid-template-columns:minmax(110px,1fr) auto minmax(110px,1fr);align-items:start;gap:14px;padding:22px 26px 44px;background:linear-gradient(#020617ed,transparent)}
+  .fleet-panel{display:flex;flex-direction:column;gap:3px;min-width:0}
+  .fleet-panel.red-panel{text-align:right;align-items:flex-end}
+  .fleet-title{display:flex;align-items:center;gap:9px;font-size:11px;font-weight:800;letter-spacing:.16em}
+  .dot{width:8px;height:8px;display:inline-block;border-radius:100%;box-shadow:0 0 14px currentColor}
+  .blue{background:var(--blue);color:var(--blue)}.red{background:var(--red);color:var(--red)}
+  .fleet-count{font-size:36px;line-height:1.15;font-variant-numeric:tabular-nums;font-weight:800;letter-spacing:.025em}
+  .blue-fleet .fleet-count{color:var(--blue)}.red-panel .fleet-count{color:var(--red)}
+  .fleet-count small{font-size:15px;color:#67768f;font-weight:500}
+  .fleet-status{font-size:10px;font-weight:700;color:#93a5c3;letter-spacing:.13em}
+  #title-block{text-align:center;white-space:nowrap}
+  #title{font-size:15px;font-weight:800;letter-spacing:.19em;text-shadow:0 0 24px #8fbeff55}
+  #subtitle{font-size:9px;letter-spacing:.35em;color:#7394bd;margin-top:5px}
+  #battle-time{font:13px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;color:#b4c8e4;margin-top:9px;letter-spacing:.12em}
+  #event-message{position:absolute;top:112px;left:50%;transform:translateX(-50%);color:#f2f7ff;font-weight:800;font-size:12px;letter-spacing:.13em;text-align:center;text-shadow:0 0 17px currentColor;opacity:0;transition:opacity .25s;width:min(80vw,700px)}
+  #result{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);padding:28px 42px 30px;min-width:min(85vw,350px);text-align:center;border:1px solid #8bafe433;border-radius:16px;background:#030816de;box-shadow:0 20px 120px #000c;backdrop-filter:blur(14px);display:none;pointer-events:auto}
+  #result-title{font-size:24px;letter-spacing:.12em;font-weight:850}
+  #result-subtitle{color:#a7b7d0;margin:10px 0 23px;font-size:13px}
+  button{background:#11233d;border:1px solid #5e8ac866;color:#dcefff;border-radius:7px;padding:10px 14px;cursor:pointer;font:700 11px/1.2 inherit;letter-spacing:.08em;transition:background .15s,border-color .15s;pointer-events:auto}
+  button:hover{background:#1d3653;border-color:#8bb5fa9c}
+  #controls{position:absolute;bottom:20px;left:20px;display:flex;align-items:center;flex-wrap:wrap;gap:15px;padding:10px 12px;border:1px solid #98c3f322;border-radius:9px;background:#051023aa;color:#94acc9;font-size:10px;letter-spacing:.1em}
+  #controls b{color:#e4f4ff}
+  #controls button{padding:7px 11px;font-size:10px}
+  #help-right{position:absolute;right:23px;bottom:25px;text-align:right;color:#6f86a9;font-size:10px;letter-spacing:.07em;line-height:1.8}
+  #loading,#fatal{position:absolute;inset:0;display:grid;place-items:center;text-align:center;background:#020610;color:#bbd8f8;letter-spacing:.16em;font-weight:700;font-size:13px;padding:24px}
+  #fatal{display:none;color:#ffb6c0;line-height:1.8}
+  .hidden{display:none!important}
+  @media(max-width:700px){#topbar{padding:15px 12px 30px;gap:6px}#title{font-size:10px;letter-spacing:.09em}#subtitle{font-size:8px;letter-spacing:.11em}.fleet-title{font-size:9px;letter-spacing:.05em}.fleet-count{font-size:27px}.fleet-status{font-size:8px}.fleet-count small{font-size:11px}#event-message{top:93px}#controls{left:10px;bottom:10px;gap:8px;padding:7px}#controls span{display:none}#help-right{bottom:56px;right:12px;font-size:9px}}
+</style>
+</head>
+<body>
+<canvas id="starCanvas" aria-hidden="true"></canvas>
+<canvas id="renderCanvas" tabindex="0" aria-label="Interactive 3D space battle; drag to orbit, scroll to zoom"></canvas>
+<canvas id="fxCanvas" aria-hidden="true"></canvas>
+<div id="ui">
+  <div id="topbar">
+    <div class="fleet-panel blue-fleet"><div class="fleet-title"><i class="dot blue"></i>AZURE FLEET</div><div class="fleet-count"><span id="blue-count">10</span><small> / 10</small></div><div class="fleet-status" id="blue-status">FLAGSHIP ONLINE</div></div>
+    <div id="title-block"><div id="title">THE NEREID INCIDENT</div><div id="subtitle">DEEP SPACE ENGAGEMENT</div><div id="battle-time">00:00</div></div>
+    <div class="fleet-panel red-panel"><div class="fleet-title"><i class="dot red"></i>CRIMSON FLEET</div><div class="fleet-count"><span id="red-count">10</span><small> / 10</small></div><div class="fleet-status" id="red-status">FLAGSHIP ONLINE</div></div>
+  </div>
+  <div id="event-message" role="status" aria-live="polite"></div>
+  <div id="result"><div id="result-title"></div><div id="result-subtitle"></div><button id="restart" type="button">NEW BATTLE</button></div>
+  <div id="controls"><span><b>DRAG</b> ORBIT</span><span><b>SCROLL</b> ZOOM</span><button id="camera-mode" type="button">CINEMATIC CAMERA: ON</button><button id="reset-camera" type="button">RESET VIEW</button></div>
+  <div id="help-right">20 VESSELS · 2 FLAGSHIPS<br>FIRE INTERVAL: 3 SECONDS</div>
+  <div id="loading">INITIALIZING COMBAT THEATER…</div>
+  <div id="fatal"></div>
+</div>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const canvas = $('renderCanvas');
+  const starCanvas = $('starCanvas');
+  const fxCanvas = $('fxCanvas');
+  const bg = starCanvas.getContext('2d');
+  const fx = fxCanvas.getContext('2d');
+  const gl = canvas.getContext('webgl', {alpha:true,antialias:true,premultipliedAlpha:false}) || canvas.getContext('experimental-webgl');
+  function fatal(message) {$('loading').classList.add('hidden');$('fatal').style.display='grid';$('fatal').textContent=message;}
+  if (!gl || !bg || !fx) { fatal('WebGL initialization failed. Try Chrome, Edge, or Firefox with hardware acceleration enabled.'); return; }
+
+  // This implementation uses built-in WebGL and Canvas APIs: no remote JavaScript,
+  // cross-origin requests, file:// frames or additional asset files are needed.
+  const vertexSource = `
+    attribute vec3 aPosition;
+    attribute vec3 aNormal;
+    attribute vec3 aColor;
+    uniform mat4 uViewProjection;
+    uniform mat4 uModel;
+    varying vec3 vNormal;
+    varying vec3 vColor;
+    void main() {
+      vNormal = mat3(uModel) * aNormal;
+      vColor = aColor;
+      gl_Position = uViewProjection * uModel * vec4(aPosition, 1.0);
+    }
+  `;
+  const fragmentSource = `
+    precision mediump float;
+    varying vec3 vNormal;
+    varying vec3 vColor;
+    uniform float uBrightness;
+    void main() {
+      vec3 light = normalize(vec3(-0.5, 0.85, 0.6));
+      float diffuse = max(dot(normalize(vNormal), light), 0.0);
+      float illumination = 0.34 + 0.65 * diffuse;
+      vec3 col = vColor * (illumination + uBrightness);
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `;
+  function makeShader(type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+    return shader;
+  }
+  let program;
+  try {
+    program = gl.createProgram();
+    gl.attachShader(program, makeShader(gl.VERTEX_SHADER, vertexSource));
+    gl.attachShader(program, makeShader(gl.FRAGMENT_SHADER, fragmentSource));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  } catch (error) {fatal('Unable to compile the WebGL scene: '+error.message); return;}
+  gl.useProgram(program);
+  const locations = {
+    pos: gl.getAttribLocation(program,'aPosition'), normal:gl.getAttribLocation(program,'aNormal'), color:gl.getAttribLocation(program,'aColor'),
+    vp:gl.getUniformLocation(program,'uViewProjection'), model:gl.getUniformLocation(program,'uModel'), brightness:gl.getUniformLocation(program,'uBrightness')
+  };
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.enable(gl.CULL_FACE);
+  gl.cullFace(gl.BACK);
+  gl.clearColor(0,0,0,0);
+
+  const TAU = Math.PI*2;
+  const rand = (min,max)=>min+Math.random()*(max-min);
+  const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
+  const v=(x=0,y=0,z=0)=>[x,y,z];
+  const add=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
+  const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+  const mul=(a,s)=>[a[0]*s,a[1]*s,a[2]*s];
+  const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+  const length=a=>Math.hypot(a[0],a[1],a[2]);
+  const norm=a=>{const m=length(a);return m>1e-8?mul(a,1/m):[0,0,-1]};
+  const mix=(a,b,t)=>a.map((x,i)=>x+(b[i]-x)*t);
+
+  function perspective(fovy,aspect,near,far){const f=1/Math.tan(fovy/2),nf=1/(near-far);return new Float32Array([f/aspect,0,0,0,0,f,0,0,0,0,(far+near)*nf,-1,0,0,2*far*near*nf,0]);}
+  function lookAt(eye,target,up){const f=norm(sub(target,eye)),s=norm(cross(f,up)),u=cross(s,f);return new Float32Array([s[0],u[0],-f[0],0,s[1],u[1],-f[1],0,s[2],u[2],-f[2],0,-dot(s,eye),-dot(u,eye),dot(f,eye),1]);}
+  function product(a,b){const out=new Float32Array(16);for(let col=0;col<4;col++)for(let row=0;row<4;row++){let sum=0;for(let k=0;k<4;k++)sum+=a[k*4+row]*b[col*4+k];out[col*4+row]=sum;}return out;}
+  const identity=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
+  function basis(forward,roll=0){const back=mul(norm(forward),-1);let right=norm(cross([0,1,0],back));if(length(right)<0.5)right=[1,0,0];const up=norm(cross(back,right));const c=Math.cos(roll),s=Math.sin(roll);return {right:add(mul(right,c),mul(up,s)),up:sub(mul(up,c),mul(right,s)),back};}
+  function modelMatrix(pos,b){return new Float32Array([b.right[0],b.right[1],b.right[2],0,b.up[0],b.up[1],b.up[2],0,b.back[0],b.back[1],b.back[2],0,pos[0],pos[1],pos[2],1]);}
+  function transformLocal(pos,b,local){return add(pos,add(add(mul(b.right,local[0]),mul(b.up,local[1])),mul(b.back,local[2])));}
+
+  class Geometry {
+    constructor(){this.data=[];}
+    triangle(a,b,c,color){const n=norm(cross(sub(b,a),sub(c,a)));for(const p of [a,b,c])this.data.push(...p,...n,...color);}
+    quad(a,b,c,d,color){this.triangle(a,b,c,color);this.triangle(a,c,d,color);}
+    box(cx,cy,cz,w,h,d,color){const x0=cx-w/2,x1=cx+w/2,y0=cy-h/2,y1=cy+h/2,z0=cz-d/2,z1=cz+d/2;
+      const p=[v(x0,y0,z0),v(x1,y0,z0),v(x1,y1,z0),v(x0,y1,z0),v(x0,y0,z1),v(x1,y0,z1),v(x1,y1,z1),v(x0,y1,z1)];
+      for(const q of [[0,3,2,1],[5,6,7,4],[4,7,3,0],[1,2,6,5],[3,7,6,2],[4,0,1,5]])this.quad(...q.map(i=>p[i]),color);
+    }
+    pyramid(tip,baseZ,w,h,color){const x=w/2,y=h/2,p=[v(-x,-y,baseZ),v(x,-y,baseZ),v(x,y,baseZ),v(-x,y,baseZ)];
+      for(let i=0;i<4;i++)this.triangle(p[i],p[(i+1)%4],tip,color);
+      this.quad(p[3],p[2],p[1],p[0],color);
+    }
+    wing(points,thickness,color){const top=points.map(([x,z])=>v(x,thickness/2,z)),bottom=points.map(([x,z])=>v(x,-thickness/2,z));
+      for(let i=1;i<top.length-1;i++){this.triangle(top[0],top[i],top[i+1],color);this.triangle(bottom[i+1],bottom[i],bottom[0],color);}
+      for(let i=0;i<points.length;i++){let j=(i+1)%points.length;this.quad(top[i],bottom[i],bottom[j],top[j],color);}
+    }
+    mesh(){const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(this.data),gl.STATIC_DRAW);return {buffer,count:this.data.length/9};}
+  }
+  const toRGB=hex=>[parseInt(hex.slice(1,3),16)/255,parseInt(hex.slice(3,5),16)/255,parseInt(hex.slice(5,7),16)/255];
+  function makeShipGeometry(team,capital){const g=new Geometry(),azure=team==='azure';
+    const metal=toRGB(azure?'#4c708d':'#87535b'),hull=toRGB(azure?'#2f4761':'#65373f'),trim=toRGB(azure?'#7297af':'#a87a75'),dark=toRGB('#171f31');
+    const accent=toRGB(azure?'#40b6de':'#e7515c');
+    if(capital){
+      g.box(0,0,0,4.8,1.5,10.4,hull);g.pyramid([0,0,-8.1],-4.8,4.3,1.3,metal);
+      g.box(0,1.07,1.15,2.9,.65,4.5,metal);g.box(0,1.62,1.7,1.7,.52,2.6,hull);g.box(0,2.05,2.1,.9,.34,1.35,accent);
+      g.box(0,-.7,-.9,3.1,.24,7.5,dark);
+      for(const s of [-1,1]){
+        g.wing([[s*2.0,-3.9],[s*7.5,-.2],[s*8.0,3.1],[s*2.1,3.45]],.27,metal);
+        g.wing([[s*4.1,1.3],[s*7.7,2.6],[s*8.1,4.1],[s*3.5,3.0]],.15,hull);
+        for(let i=0;i<3;i++){g.box(s*3.15,.35,-2.8+i*2.35,.65,.45,1.75,dark);g.box(s*3.15,.69,-3.3+i*2.35,.36,.18,1,accent);}
+        g.box(s*2.0,-.55,4.3,1.3,1.15,2.35,dark);g.box(s*2.0,-.5,5.5,.76,.76,.35,accent);
+        g.box(s*5.4,.19,1.65,.16,.13,4.6,accent);
+      }
+      g.box(0,-.12,5.2,1.9,.9,2.7,dark);g.box(0,-.1,6.35,1.15,.7,.35,accent);
+      for(let i=0;i<4;i++)g.box((i-1.5)*1.55,-.35,4.9,.63,.65,1.8,dark);
+    }else{
+      g.box(0,0,.1,2.05,.72,4.8,hull);g.pyramid([0,.04,-4.0],-1.9,1.95,.65,metal);
+      g.box(0,.49,-.55,.8,.42,1.9,dark);g.box(0,.68,-.9,.5,.1,1.1,accent);
+      for(const s of [-1,1]){
+        g.wing([[s*.8,-1.4],[s*3.5,.15],[s*3.85,1.75],[s*.9,1.55]],.16,metal);
+        g.box(s*2.5,-.05,1.1,.22,.2,1.5,hull);g.box(s*2.5,.09,.45,.2,.1,.8,accent);
+        g.box(s*.72,-.18,2.65,.65,.55,1.0,dark);g.box(s*.72,-.18,3.08,.4,.4,.25,accent);
+      }
+      g.box(0,-.4,.3,.38,.15,3.5,dark);
+    }
+    return g.mesh();
+  }
+  const meshes={azure:{flagship:makeShipGeometry('azure',true),escort:makeShipGeometry('azure',false)},crimson:{flagship:makeShipGeometry('crimson',true),escort:makeShipGeometry('crimson',false)}};
+  function drawMesh(mesh,model,brightness=0){gl.bindBuffer(gl.ARRAY_BUFFER,mesh.buffer);const stride=9*4;
+    gl.enableVertexAttribArray(locations.pos);gl.vertexAttribPointer(locations.pos,3,gl.FLOAT,false,stride,0);
+    gl.enableVertexAttribArray(locations.normal);gl.vertexAttribPointer(locations.normal,3,gl.FLOAT,false,stride,3*4);
+    gl.enableVertexAttribArray(locations.color);gl.vertexAttribPointer(locations.color,3,gl.FLOAT,false,stride,6*4);
+    gl.uniformMatrix4fv(locations.model,false,model);gl.uniform1f(locations.brightness,brightness);
+    gl.drawArrays(gl.TRIANGLES,0,mesh.count);
+  }
+
+  const state={ships:[],bolts:[],effects:[],debris:[],time:0,winner:null,started:performance.now()};
+  let width=1,height=1,deviceRatio=1,vp=identity;
+  const camera={azimuth:1.35,elevation:.34,radius:160,cinematic:true,manualUntil:0};
+  const stars=Array.from({length:1500},()=>{let d=norm([rand(-1,1),rand(-1,1),rand(-1,1)]);return {p:mul(d,rand(380,1100)),size:rand(.35,1.65),alpha:rand(.25,.97),warm:Math.random()};});
+  const nebulae=Array.from({length:7},(_,i)=>({x:rand(.0,1.0),y:rand(.05,.95),radius:rand(120,390),blue:i%3!==0}));
+  function resize(){deviceRatio=Math.min(window.devicePixelRatio||1,2);width=Math.max(1,window.innerWidth);height=Math.max(1,window.innerHeight);
+    for(const c of [canvas,starCanvas,fxCanvas]){c.width=Math.floor(width*deviceRatio);c.height=Math.floor(height*deviceRatio);}
+    bg.setTransform(deviceRatio,0,0,deviceRatio,0,0);fx.setTransform(deviceRatio,0,0,deviceRatio,0,0);
+    gl.viewport(0,0,canvas.width,canvas.height);
+  }
+  window.addEventListener('resize',resize);resize();
+  function setupView(dt){if(camera.cinematic && performance.now()>camera.manualUntil && !state.winner){camera.azimuth+=dt*.028;camera.elevation=.31+Math.sin(state.time*.072)*.085;}
+    const horizontal=Math.cos(camera.elevation)*camera.radius;
+    const eye=[Math.cos(camera.azimuth)*horizontal,Math.sin(camera.elevation)*camera.radius,Math.sin(camera.azimuth)*horizontal];
+    const target=[0,0,0];vp=product(perspective(.87,width/height,.25,3000),lookAt(eye,target,[0,1,0]));
+    gl.uniformMatrix4fv(locations.vp,false,vp);
+  }
+  function project(p){const x=p[0],y=p[1],z=p[2];const cx=vp[0]*x+vp[4]*y+vp[8]*z+vp[12],cy=vp[1]*x+vp[5]*y+vp[9]*z+vp[13],cz=vp[2]*x+vp[6]*y+vp[10]*z+vp[14],cw=vp[3]*x+vp[7]*y+vp[11]*z+vp[15];
+    if(cw<.02)return null;return {x:(cx/cw*.5+.5)*width,y:(.5-cy/cw*.5)*height,depth:cz/cw,w:cw,visible:Math.abs(cx/cw)<1.3&&Math.abs(cy/cw)<1.3};
+  }
+  function resetCamera(){camera.azimuth=1.35;camera.elevation=.34;camera.radius=160;camera.manualUntil=performance.now()+7000;}
+  $('reset-camera').addEventListener('click',resetCamera);
+  $('camera-mode').addEventListener('click',()=>{camera.cinematic=!camera.cinematic;$('camera-mode').textContent='CINEMATIC CAMERA: '+(camera.cinematic?'ON':'OFF');camera.manualUntil=performance.now()+3000;});
+  let drag=null,oldPinch=null;const pointers=new Map();
+  canvas.addEventListener('pointerdown',e=>{pointers.set(e.pointerId,[e.clientX,e.clientY]);canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY];camera.manualUntil=performance.now()+12000;});
+  canvas.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;const last=pointers.get(e.pointerId);pointers.set(e.pointerId,[e.clientX,e.clientY]);
+    if(pointers.size===2){const pts=[...pointers.values()];const dist=Math.hypot(pts[0][0]-pts[1][0],pts[0][1]-pts[1][1]);if(oldPinch!==null)camera.radius=clamp(camera.radius*oldPinch/dist,35,430);oldPinch=dist;}
+    else{camera.azimuth-=(e.clientX-last[0])*.006;camera.elevation=clamp(camera.elevation+(e.clientY-last[1])*.005,-1.28,1.28);oldPinch=null;}
+    camera.manualUntil=performance.now()+12000;
+  });
+  for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,e=>{pointers.delete(e.pointerId);drag=null;oldPinch=null;});
+  canvas.addEventListener('wheel',e=>{e.preventDefault();camera.radius=clamp(camera.radius*Math.exp(e.deltaY*.001),35,430);camera.manualUntil=performance.now()+12000;},{passive:false});
+
+  function eventMessage(message,duration=2200){const el=$('event-message');el.textContent=message;el.style.opacity='1';el.dataset.until=String(performance.now()+duration);}
+  function spawnFleets(){state.ships.length=0;state.bolts.length=0;state.effects.length=0;state.debris.length=0;state.time=0;state.winner=null;
+    const offsets=[[0,0,0],[-7,3,8],[8,-3,7],[-6,7,-7],[6,5,-9],[-11,-4,-2],[11,-6,0],[-3,7,12],[4,-7,13],[0,2,-15]];
+    for(const team of ['azure','crimson'])for(let i=0;i<10;i++){
+      const flagship=i===0,sign=team==='azure'?-1:1,o=offsets[i];
+      const pos=[sign*(flagship?44:rand(42,55)),o[1]+rand(-2,2),o[2]*1.65+rand(-3,3)];
+      state.ships.push({team,index:i,flagship,alive:true,pos,vel:[0,0,0],forward:[-sign,0,0],hp:flagship?340:115,maxHp:flagship?340:115,radius:flagship?4.7:2.4,
+        phase:rand(0,TAU),orbitSign:Math.random()<.5?-1:1,cooldown:.8+(i%4)*.24+rand(0,.35),target:null,flash:0});
+    }
+    $('result').style.display='none';$('blue-status').textContent='FLAGSHIP ONLINE';$('red-status').textContent='FLAGSHIP ONLINE';
+    eventMessage('20 VESSELS DEPLOYED · ENGAGEMENT ACTIVE',3000);updateHUD();
+  }
+  function aliveEnemies(ship){return state.ships.filter(s=>s.alive&&s.team!==ship.team);}
+  function findTarget(ship){if(ship.target&&ship.target.alive&&Math.random()>.005)return ship.target;
+    let best=null,dist=Infinity;for(const s of state.ships){if(!s.alive||s.team===ship.team)continue;const d=length(sub(s.pos,ship.pos))*(s.flagship?.93:1);if(d<dist){dist=d;best=s;}}
+    ship.target=best;return best;
+  }
+  function moveShip(ship,dt){const target=findTarget(ship);if(!target)return;
+    const delta=sub(target.pos,ship.pos),dist=Math.max(.01,length(delta)),dir=mul(delta,1/dist);
+    let side=cross([0,1,0],dir);side=length(side)>.1?norm(side):[0,0,1];
+    const wanted=ship.flagship?42:29;
+    const radial=dist>wanted+7?1:dist<wanted-6?-.7:.18;
+    let steer=add(mul(dir,radial),mul(side,ship.orbitSign*.7));steer[1]+=Math.sin(state.time*.5+ship.phase)*.38;
+    const center=mul(ship.pos,-.016);steer=add(steer,center);
+    // Short-range separation keeps escorts from stacking into a single sprite.
+    for(const other of state.ships){if(other===ship||!other.alive)continue;const gap=sub(ship.pos,other.pos),d=length(gap);if(d>0&&d<ship.radius+other.radius+2)steer=add(steer,mul(gap,.045/d));}
+    steer=norm(steer);const speed=ship.flagship?3.5:6.8;const wantedVel=mul(steer,speed);
+    ship.vel=mix(ship.vel,wantedVel,Math.min(1,dt*(ship.flagship?.52:.85)));
+    ship.pos=add(ship.pos,mul(ship.vel,dt));
+    ship.pos[0]=clamp(ship.pos[0],-105,105);ship.pos[1]=clamp(ship.pos[1],-48,48);ship.pos[2]=clamp(ship.pos[2],-100,100);
+    const flightAim=norm(add(mul(dir,.82),mul(norm(ship.vel),.18)));
+    ship.forward=norm(mix(ship.forward,flightAim,Math.min(1,dt*1.2)));
+    ship.flash=Math.max(0,ship.flash-dt);
+    ship.cooldown-=dt;
+    if(ship.cooldown<=0){fire(ship,target);ship.cooldown+=3;}
+  }
+  function fire(ship,target){if(!ship.alive||!target.alive)return;
+    const b=basis(ship.forward),count=ship.flagship?2:1;
+    for(let i=0;i<count;i++){
+      const side=count===2?(i===0?-2.4:2.4):0;
+      const start=transformLocal(ship.pos,b,[side,.15,ship.flagship?-7.5:-3.9]);
+      const future=add(target.pos,mul(target.vel,rand(.25,.68)));
+      let direction=norm(sub(future,start));direction=norm(add(direction,mul([rand(-.07,.07),rand(-.07,.07),rand(-.07,.07)],1)));
+      state.bolts.push({team:ship.team,owner:ship,pos:start,prev:start.slice(),vel:mul(direction,ship.flagship?78:83),life:0,damage:ship.flagship?28:19});
+    }
+    ship.flash=.15;
+  }
+  function segmentDistance(a,b,p){const ab=sub(b,a),ap=sub(p,a),denom=dot(ab,ab);const t=denom>0?clamp(dot(ap,ab)/denom,0,1):0;return length(sub(p,add(a,mul(ab,t))));}
+  function hit(ship,amount){if(!ship.alive)return;ship.hp=Math.max(0,ship.hp-amount);ship.flash=.25;
+    const pos=add(ship.pos,[rand(-1,1),rand(-.5,.5),rand(-1,1)]);
+    state.effects.push({kind:'hit',pos,age:0,duration:.36,size:rand(1.4,2.8),team:ship.team});
+    if(ship.hp<=0)destroyShip(ship);
+  }
+  function destroyShip(ship){if(!ship.alive)return;ship.alive=false;
+    const size=ship.flagship?10:4.5;
+    state.effects.push({kind:'blast',pos:ship.pos.slice(),age:0,duration:1.2,size,team:ship.team});
+    for(let i=0;i<(ship.flagship?36:18);i++){
+      const dir=norm([rand(-1,1),rand(-1,1),rand(-1,1)]);
+      state.debris.push({pos:ship.pos.slice(),vel:mul(dir,rand(4,ship.flagship?24:15)),age:0,duration:rand(.7,2.5),size:rand(.6,2.1),team:ship.team});
+    }
+    if(ship.flagship){eventMessage((ship.team==='azure'?'AZURE':'CRIMSON')+' FLAGSHIP DESTROYED',3800);$(ship.team==='azure'?'blue-status':'red-status').textContent='FLAGSHIP LOST';}
+    else if(Math.random()<.3)eventMessage((ship.team==='azure'?'AZURE':'CRIMSON')+' ESCORT DESTROYED',1600);
+    // A destroyed ship can trigger nearby secondary explosions, including friendly fire.
+    const blastRadius=ship.flagship?16:8;
+    for(const other of state.ships)if(other.alive&&other!==ship){const dist=length(sub(other.pos,ship.pos));if(dist<blastRadius+other.radius){const amount=(ship.flagship?80:30)*clamp(1-dist/(blastRadius+other.radius),.15,1);state.effects.push({kind:'chain',ship:other,damage:amount,age:0,delay:rand(.12,.35)});}}
+    updateHUD();
+    const blue=state.ships.some(s=>s.alive&&s.team==='azure'),red=state.ships.some(s=>s.alive&&s.team==='crimson');
+    if(!blue||!red){state.winner=blue?'azure':red?'crimson':'draw';const title=$('result-title');title.textContent=state.winner==='draw'?'MUTUAL DESTRUCTION':state.winner.toUpperCase()+' VICTORY';title.style.color=state.winner==='azure'?'#6fe6ff':state.winner==='crimson'?'#ff7281':'#fff';
+      $('result-subtitle').textContent='Engagement concluded · '+Math.floor(state.time)+' seconds';$('result').style.display='block';}
+  }
+  function updateHUD(){for(const team of ['azure','crimson'])$(team==='azure'?'blue-count':'red-count').textContent=state.ships.filter(s=>s.alive&&s.team===team).length;}
+  $('restart').addEventListener('click',()=>{spawnFleets();resetCamera();});
+  function updateSimulation(dt){if(state.winner)return;state.time+=dt;
+    for(const ship of state.ships)if(ship.alive)moveShip(ship,dt);
+    for(let i=state.bolts.length-1;i>=0;i--){const bolt=state.bolts[i];bolt.life+=dt;bolt.prev=bolt.pos.slice();bolt.pos=add(bolt.pos,mul(bolt.vel,dt));
+      let impacted=false;for(const ship of state.ships)if(ship.alive&&ship.team!==bolt.team){if(segmentDistance(bolt.prev,bolt.pos,ship.pos)<ship.radius+1){hit(ship,bolt.damage);impacted=true;break;}}
+      if(impacted||bolt.life>5||length(bolt.pos)>380)state.bolts.splice(i,1);
+    }
+    for(let i=state.effects.length-1;i>=0;i--){const e=state.effects[i];e.age+=dt;
+      if(e.kind==='chain'){if(e.age>=e.delay){hit(e.ship,e.damage);state.effects.splice(i,1);}}
+      else if(e.age>=e.duration)state.effects.splice(i,1);
+    }
+    for(let i=state.debris.length-1;i>=0;i--){const d=state.debris[i];d.age+=dt;d.pos=add(d.pos,mul(d.vel,dt));d.vel=mul(d.vel,Math.max(0,1-dt*.48));if(d.age>=d.duration)state.debris.splice(i,1);}
+    const min=Math.floor(state.time/60),sec=Math.floor(state.time%60);$('battle-time').textContent=String(min).padStart(2,'0')+':'+String(sec).padStart(2,'0');
+  }
+  function renderBackground(){bg.clearRect(0,0,width,height);
+    const base=bg.createLinearGradient(0,0,width,height);base.addColorStop(0,'#030714');base.addColorStop(.55,'#071127');base.addColorStop(1,'#010309');bg.fillStyle=base;bg.fillRect(0,0,width,height);
+    for(const n of nebulae){const x=n.x*width,y=n.y*height,r=n.radius*width/1300+80;const grad=bg.createRadialGradient(x,y,0,x,y,r);const color=n.blue?'40,64,150':'117,25,95';grad.addColorStop(0,`rgba(${color},.16)`);grad.addColorStop(1,`rgba(${color},0)`);bg.fillStyle=grad;bg.fillRect(x-r,y-r,r*2,r*2);}
+    for(const star of stars){const p=project(star.p);if(!p||!p.visible)continue;const alpha=star.alpha*.8;bg.fillStyle=star.warm>.85?`rgba(255,194,205,${alpha})`:`rgba(172,211,255,${alpha})`;
+      bg.beginPath();bg.arc(p.x,p.y,star.size,0,TAU);bg.fill();
+      if(star.size>1.48){bg.fillStyle=`rgba(190,224,255,${alpha*.12})`;bg.fillRect(p.x-5,p.y-.3,10,.6);}
+    }
+    // A subtle tactical reference cross indicates the engagement center.
+    const center=project([0,0,0]);if(center){bg.strokeStyle='#64aaff16';bg.lineWidth=1;bg.beginPath();bg.arc(center.x,center.y,32,0,TAU);bg.moveTo(center.x-42,center.y);bg.lineTo(center.x-36,center.y);bg.moveTo(center.x+36,center.y);bg.lineTo(center.x+42,center.y);bg.stroke();}
+  }
+  function glow(ctx,x,y,r,color,alpha=1){if(!Number.isFinite(x)||!Number.isFinite(y))return;
+    const g=ctx.createRadialGradient(x,y,0,x,y,Math.max(1,r));g.addColorStop(0,`rgba(${color},${alpha})`);g.addColorStop(.25,`rgba(${color},${alpha*.4})`);g.addColorStop(1,`rgba(${color},0)`);ctx.fillStyle=g;ctx.fillRect(x-r,y-r,r*2,r*2);
+  }
+  function renderEffects(){fx.clearRect(0,0,width,height);
+    fx.save();fx.globalCompositeOperation='lighter';
+    for(const ship of state.ships){if(!ship.alive)continue;const b=basis(ship.forward,Math.sin(state.time*.8+ship.phase)*.045);
+      const count=ship.flagship?4:2;for(let j=0;j<count;j++){const x=ship.flagship?(j-1.5)*1.5:(j===0?-.72:.72),p=project(transformLocal(ship.pos,b,[x,-.2,ship.flagship?6.1:3.12]));if(!p||!p.visible)continue;
+        const radius=clamp(140/Math.sqrt(p.w),3,ship.flagship?22:11)*(1+.12*Math.sin(state.time*12+ship.phase));glow(fx,p.x,p.y,radius,ship.team==='azure'?'53,180,255':'255,69,62',.68);
+      }
+      if(ship.flash>0){const p=project(transformLocal(ship.pos,b,[0,0,ship.flagship?-7:-3.8]));if(p)glow(fx,p.x,p.y,ship.flagship?30:18,ship.team==='azure'?'130,230,255':'255,105,88',ship.flash/.25);}
+    }
+    for(const bolt of state.bolts){const a=project(bolt.prev),b=project(bolt.pos);if(!a||!b)continue;const c=bolt.team==='azure'?'85,214,255':'255,75,85';
+      fx.strokeStyle=`rgba(${c},.19)`;fx.lineWidth=11;fx.beginPath();fx.moveTo(a.x,a.y);fx.lineTo(b.x,b.y);fx.stroke();
+      fx.strokeStyle=`rgba(${c},.65)`;fx.lineWidth=4;fx.beginPath();fx.moveTo(a.x,a.y);fx.lineTo(b.x,b.y);fx.stroke();
+      fx.strokeStyle='#f4faff';fx.lineWidth=1.15;fx.beginPath();fx.moveTo(a.x,a.y);fx.lineTo(b.x,b.y);fx.stroke();
+      glow(fx,b.x,b.y,12,c,.64);
+    }
+    for(const e of state.effects){if(e.kind==='chain')continue;const p=project(e.pos);if(!p)continue;const t=e.age/e.duration,ratio=clamp(110/p.w,.4,4);
+      if(e.kind==='hit'){glow(fx,p.x,p.y,Math.max(6,e.size*ratio*4),'255,220,125',(1-t)*.9);continue;}
+      const radius=Math.max(5,e.size*ratio*(.5+2.5*t));glow(fx,p.x,p.y,radius*1.6,'255,111,44',(1-t)*1.5);
+      glow(fx,p.x,p.y,radius*.7,'255,237,159',(1-t)*.95);
+      fx.strokeStyle=`rgba(127,196,255,${(1-t)*.65})`;fx.lineWidth=Math.max(.5,2*(1-t));fx.beginPath();fx.arc(p.x,p.y,radius*1.5,0,TAU);fx.stroke();
+    }
+    for(const d of state.debris){const p=project(d.pos);if(!p)continue;const t=1-d.age/d.duration;fx.fillStyle=`rgba(255,${Math.round(85+120*t)},65,${t*.8})`;fx.beginPath();fx.arc(p.x,p.y,clamp(d.size*60/p.w,.6,3),0,TAU);fx.fill();}
+    fx.restore();
+    // Billboarded health bars stay readable regardless of camera orbit.
+    const readable=state.ships.filter(s=>s.alive).map(s=>({s,p:project(add(s.pos,[0,s.flagship?8.6:3.4,0]))})).filter(x=>x.p&&x.p.visible);
+    for(const {s,p} of readable){const w=s.flagship?56:35,h=s.flagship?5:3,ratio=s.hp/s.maxHp;
+      fx.fillStyle='#020916b8';fx.fillRect(p.x-w/2-2,p.y-2,w+4,h+4);
+      fx.fillStyle='#1e2e44';fx.fillRect(p.x-w/2,p.y,w,h);
+      fx.fillStyle=s.team==='azure'?'#62dbff':'#ff647a';fx.fillRect(p.x-w/2,p.y,Math.max(0,w*ratio),h);
+      if(s.flagship){fx.font='700 9px system-ui';fx.textAlign='center';fx.letterSpacing='1px';fx.fillStyle='#d1e4f6cc';fx.fillText('FLAGSHIP',p.x,p.y-8);}
+    }
+    if($('event-message').dataset.until&&performance.now()>Number($('event-message').dataset.until))$('event-message').style.opacity='0';
+  }
+  function renderShips(){gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    for(const s of state.ships)if(s.alive){const b=basis(s.forward,Math.sin(state.time*.8+s.phase)*.045);drawMesh(meshes[s.team][s.flagship?'flagship':'escort'],modelMatrix(s.pos,b),s.flash>0?s.flash*.9:0);}
+  }
+  function frame(now){if(!frame.last)frame.last=now;const dt=Math.min(.05,Math.max(0,(now-frame.last)/1000));frame.last=now;
+    updateSimulation(dt);setupView(dt);renderBackground();renderShips();renderEffects();requestAnimationFrame(frame);
+  }
+  spawnFleets();setupView(0);$('loading').classList.add('hidden');
+  // Debug access for development and automated smoke tests.
+  window.spaceBattle={ships:state.ships,projectiles:state.bolts,scene:{renderer:'WebGL'},camera,damage(index,amount=100){const s=typeof index==='number'?state.ships[index]:index;if(s)hit(s,amount);},destroyFleet(team){for(const s of state.ships.slice())if(s.team===team&&s.alive)destroyShip(s);},restart:spawnFleets};
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

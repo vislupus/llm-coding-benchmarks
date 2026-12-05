@@ -1,0 +1,1341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Hearthkeep — Floating Island</title>
+<style>
+  :root { color-scheme: light; }
+  html, body { margin: 0; height: 100%; background: #8ec4d8; overflow: hidden; }
+  #view { width: 100%; height: 100%; display: block; touch-action: none; }
+  #boot {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    background: radial-gradient(ellipse at 50% 40%, #e7f5fb, #8ec4d8 70%);
+    font-family: Palatino, "Palatino Linotype", Georgia, serif; color: #2c3d48;
+    transition: opacity 0.6s ease; z-index: 3;
+  }
+  #boot.hide { opacity: 0; pointer-events: none; }
+  #boot p { margin: 0.3rem 0 0; letter-spacing: 0.18em; font-size: 0.78rem; text-transform: uppercase; }
+  .plaque, .hint, .spin {
+    font-family: Palatino, "Palatino Linotype", Georgia, serif;
+    color: #3a2a22;
+  }
+  .plaque {
+    position: absolute; z-index: 2; left: 18px; top: 16px;
+    background: linear-gradient(180deg, rgba(255,249,239,0.94), rgba(242,228,204,0.9));
+    border: 1px solid rgba(90, 58, 36, 0.22);
+    border-radius: 16px; padding: 12px 16px 13px;
+    box-shadow: 0 12px 32px rgba(28, 40, 48, 0.16);
+    pointer-events: none; max-width: min(280px, calc(100vw - 36px));
+  }
+  .plaque b { display: block; font-size: 1.35rem; font-weight: 700; letter-spacing: 0.04em; }
+  .plaque span { display: block; margin-top: 2px; font-size: 0.92rem; color: #6a5144; }
+  .hint {
+    position: absolute; z-index: 2;
+    left: 18px; bottom: 18px;
+    background: rgba(255, 249, 239, 0.88);
+    border: 1px solid rgba(90, 58, 36, 0.16);
+    border-radius: 999px; padding: 8px 14px; font-size: 0.86rem;
+    white-space: nowrap; pointer-events: none;
+    box-shadow: 0 8px 20px rgba(28, 40, 48, 0.12);
+  }
+  .spin {
+    position: absolute; z-index: 2; right: 16px; bottom: 14px;
+    min-height: 44px; padding: 0 16px;
+    border-radius: 999px; border: 1px solid rgba(90, 58, 36, 0.28);
+    background: #fff8ee; color: #3a2a22; font-size: 0.95rem;
+    box-shadow: 0 8px 20px rgba(28, 40, 48, 0.14);
+  }
+  .spin:hover { background: #fff; }
+  .spin:focus-visible { outline: 2px solid #2f6f6a; outline-offset: 2px; }
+  @media (max-width: 640px) {
+    .hint { left: 12px; bottom: 68px; font-size: 0.78rem; max-width: calc(100vw - 120px); white-space: normal; text-align: left; }
+    .plaque { left: 12px; top: 12px; padding: 10px 12px; }
+    .plaque b { font-size: 1.15rem; }
+  }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="boot"><div><b>Hearthkeep</b><p>Raising the isle…</p></div></div>
+<aside class="plaque"><b>Hearthkeep</b><span>A floating isle — castle, village, mill.</span></aside>
+<p class="hint">Drag to orbit · scroll or pinch to zoom · arrows to turn</p>
+<button class="spin" type="button" aria-pressed="true">Pause spin</button>
+<script src="https://cdn.jsdelivr.net/npm/babylonjs@7.43.0/babylon.min.js"></script>
+<script>
+(function () {
+  const boot = document.getElementById("boot");
+  const canvas = document.getElementById("view");
+  const spinBtn = document.querySelector(".spin");
+  if (typeof BABYLON === "undefined") {
+    boot.querySelector("p").textContent = "Couldn’t load the 3D library. Reopen with a network connection.";
+    return;
+  }
+
+  const B = BABYLON;
+  const engine = new B.Engine(canvas, true, {
+    preserveDrawingBuffer: true,
+    stencil: true,
+    powerPreference: "high-performance",
+    antialias: true,
+  });
+  const dpr = window.devicePixelRatio || 1;
+  engine.setHardwareScalingLevel(Math.max(1, dpr / 1.6));
+
+  const scene = new B.Scene(engine);
+  scene.clearColor = new B.Color4(0.53, 0.76, 0.9, 1);
+  scene.fogMode = B.Scene.FOGMODE_EXP2;
+  scene.fogDensity = 0.0032;
+  scene.fogColor = new B.Color3(0.64, 0.82, 0.92);
+  scene.skipPointerMovePicking = true;
+  scene.collisionsEnabled = false;
+  scene.imageProcessingConfiguration.toneMappingEnabled = true;
+  scene.imageProcessingConfiguration.toneMappingType = B.ImageProcessingConfiguration.TONEMAPPING_ACES;
+  scene.imageProcessingConfiguration.contrast = 1.06;
+  scene.imageProcessingConfiguration.exposure = 1.04;
+  scene.imageProcessingConfiguration.vignetteEnabled = true;
+  scene.imageProcessingConfiguration.vignetteWeight = 2.4;
+  scene.imageProcessingConfiguration.vignetteStretch = 0.4;
+  scene.imageProcessingConfiguration.vignetteColor = new B.Color4(0.16, 0.28, 0.36, 1);
+
+  const camera = new B.ArcRotateCamera("cam", 0.95, 1.30, 80, new B.Vector3(1.5, 2.4, 1.2), scene);
+  camera.attachControl(canvas, true);
+  camera.lowerRadiusLimit = 22;
+  camera.upperRadiusLimit = 118;
+  camera.lowerBetaLimit = 0.32;
+  camera.upperBetaLimit = 1.62;
+  camera.wheelPrecision = 28;
+  camera.pinchPrecision = 36;
+  camera.panningSensibility = 0;
+  camera.inertia = 0.82;
+  camera.angularSensibilityX = 820;
+  camera.angularSensibilityY = 820;
+  camera.minZ = 0.2;
+  camera.maxZ = 320;
+  camera.useAutoRotationBehavior = true;
+  camera.autoRotationBehavior.idleRotationSpeed = 0.055;
+  camera.autoRotationBehavior.idleRotationWaitTime = 3200;
+  camera.autoRotationBehavior.zoomStopsAnimation = false;
+
+  const hemi = new B.HemisphericLight("hemi", new B.Vector3(0.1, 1, 0.15), scene);
+  hemi.intensity = 0.58;
+  hemi.diffuse = new B.Color3(1, 0.97, 0.92);
+  hemi.groundColor = new B.Color3(0.42, 0.52, 0.38);
+  hemi.specular = new B.Color3(0, 0, 0);
+
+  const sun = new B.DirectionalLight("sun", new B.Vector3(-0.38, -0.86, 0.32), scene);
+  sun.position = new B.Vector3(48, 72, -36);
+  sun.intensity = 1.22;
+  sun.diffuse = new B.Color3(1, 0.93, 0.8);
+  sun.specular = new B.Color3(0.35, 0.32, 0.28);
+  sun.shadowMinZ = -20;
+  sun.shadowMaxZ = 140;
+  sun.orthoLeft = -48;
+  sun.orthoRight = 48;
+  sun.orthoTop = 48;
+  sun.orthoBottom = -48;
+  sun.autoCalcShadowZBounds = false;
+
+  const fill = new B.DirectionalLight("fill", new B.Vector3(0.5, -0.2, -0.4), scene);
+  fill.intensity = 0.22;
+  fill.diffuse = new B.Color3(0.7, 0.84, 0.95);
+  fill.specular = new B.Color3(0, 0, 0);
+
+  const shadow = new B.ShadowGenerator(2048, sun);
+  shadow.useBlurExponentialShadowMap = true;
+  shadow.blurKernel = 18;
+  shadow.darkness = 0.38;
+  shadow.bias = 0.0012;
+  shadow.normalBias = 0.025;
+  shadow.transparencyShadow = true;
+
+  const glow = new B.GlowLayer("glow", scene);
+  glow.intensity = 0.55;
+
+  const casters = [];
+  function cast(mesh, receive) {
+    if (!mesh) return mesh;
+    shadow.addShadowCaster(mesh);
+    if (!mesh.sourceMesh) mesh.receiveShadows = receive !== false;
+    mesh.isPickable = false;
+    casters.push(mesh);
+    return mesh;
+  }
+  function still(mesh) {
+    mesh.isPickable = false;
+    mesh.freezeWorldMatrix();
+    mesh.doNotSyncBoundingInfo = true;
+    return mesh;
+  }
+
+  function mulberry(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const rnd = mulberry(19);
+
+  function hash(ix, iz) {
+    let n = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+  }
+  function noise(x, z) {
+    const x0 = Math.floor(x), z0 = Math.floor(z);
+    const fx = x - x0, fz = z - z0;
+    const sx = fx * fx * (3 - 2 * fx);
+    const sz = fz * fz * (3 - 2 * fz);
+    const n00 = hash(x0, z0), n10 = hash(x0 + 1, z0);
+    const n01 = hash(x0, z0 + 1), n11 = hash(x0 + 1, z0 + 1);
+    return n00 * (1 - sx) * (1 - sz) + n10 * sx * (1 - sz) + n01 * (1 - sx) * sz + n11 * sx * sz;
+  }
+  function fbm(x, z) {
+    let a = 0, f = 1, amp = 1, sum = 0;
+    for (let i = 0; i < 4; i++) {
+      a += amp * noise(x * f, z * f);
+      sum += amp;
+      f *= 2.05;
+      amp *= 0.5;
+    }
+    return a / sum;
+  }
+  function smoothstep(e0, e1, x) {
+    const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0 || 1e-6)));
+    return t * t * (3 - 2 * t);
+  }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function mix3(a, b, t) {
+    return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+  }
+
+  const RIVER = [[-27.2, 3.1], [-16, 7.6], [-4, 12.5], [8, 14.8], [18, 13.2], [27.8, 7.6]];
+  const riverSeg = [];
+  let riverTotal = 0;
+  for (let i = 0; i < RIVER.length - 1; i++) {
+    const ax = RIVER[i][0], az = RIVER[i][1];
+    const bx = RIVER[i + 1][0], bz = RIVER[i + 1][1];
+    const len = Math.hypot(bx - ax, bz - az);
+    riverSeg.push({ ax, az, bx, bz, len, acc: riverTotal });
+    riverTotal += len;
+  }
+  const PATHS = [
+    [[0.2, 5.4], [0.4, 9.2], [1.6, 12.4], [2.2, 19.5]],
+    [[1.2, 8.4], [7, 6.6], [13, 3.6], [19, 1.2], [23, -2.4]],
+    [[13, 3.8], [12.2, 7.2], [11.2, 9.6]],
+  ];
+
+  function polyDist(pts, segs, total, x, z) {
+    let best = 1e9, bestT = 0;
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i];
+      const dx = s.bx - s.ax, dz = s.bz - s.az;
+      const den = s.len * s.len || 1;
+      let u = ((x - s.ax) * dx + (z - s.az) * dz) / den;
+      u = Math.min(1, Math.max(0, u));
+      const px = s.ax + dx * u, pz = s.az + dz * u;
+      const d = Math.hypot(x - px, z - pz);
+      if (d < best) {
+        best = d;
+        bestT = (s.acc + s.len * u) / total;
+      }
+    }
+    return { d: best, t: bestT };
+  }
+  const pathSegs = PATHS.map((pts) => {
+    const segs = [];
+    let total = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const len = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+      segs.push({ ax: pts[i][0], az: pts[i][1], bx: pts[i + 1][0], bz: pts[i + 1][1], len, acc: total });
+      total += len;
+    }
+    return { segs, total };
+  });
+
+  function riverAt(x, z) { return polyDist(RIVER, riverSeg, riverTotal, x, z); }
+  function pathDist(x, z) {
+    let best = 1e9;
+    for (let i = 0; i < pathSegs.length; i++) {
+      const d = polyDist(null, pathSegs[i].segs, pathSegs[i].total, x, z).d;
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  const PLATEAU = 30.2;
+  const RIM = 33.4;
+
+  function groundHeight(x, z) {
+    const rad = Math.hypot(x, z);
+    let h = 5.65;
+    h += (fbm(x * 0.065, z * 0.065) - 0.42) * 2.15;
+    h += (fbm(x * 0.17 + 8, z * 0.17) - 0.5) * 0.55;
+    h += Math.exp(-(rad * rad) / 80) * 3.5;
+    if (rad < 14.5) {
+      const t = smoothstep(14.5, 8.5, rad);
+      h = lerp(h, 9.55, t);
+    }
+    const riv = riverAt(x, z);
+    const bank = 7.2;
+    const channel = 2.15;
+    if (riv.d < bank && rad < PLATEAU + 1.5) {
+      const k = smoothstep(bank, channel, riv.d);
+      const edge = Math.min(riv.t, 1 - riv.t);
+      const drop = edge < 0.06 ? Math.pow((0.06 - edge) / 0.06, 1.4) * 0.85 : 0;
+      const bed = 3.42 - drop;
+      h = lerp(h, Math.min(h - 0.35, bed), k);
+    }
+    return h;
+  }
+
+  function sampleSurface(u, theta) {
+    let r;
+    if (u < 0.70) r = (u / 0.70) * PLATEAU;
+    else if (u < 0.80) r = PLATEAU + ((u - 0.70) / 0.10) * (RIM - PLATEAU);
+    else r = RIM + ((u - 0.80) / 0.20) * 12;
+    let x = Math.cos(theta) * r;
+    let z = Math.sin(theta) * r;
+    let kind = "top";
+    let y;
+    if (r <= PLATEAU) {
+      y = groundHeight(x, z);
+      kind = "top";
+    } else if (r <= RIM) {
+      const t = (r - PLATEAU) / (RIM - PLATEAU);
+      const s = Math.pow(t, 0.38);
+      const sc = PLATEAU / r;
+      const top = groundHeight(x * sc, z * sc);
+      const n = (fbm(x * 0.46, z * 0.46) - 0.5) * 2.4 * t;
+      y = lerp(top, -9.4, s) + n;
+      const jag = (fbm(x * 0.72 + 3, z * 0.72) - 0.5) * 2.4 * t;
+      x += Math.cos(theta) * jag;
+      z += Math.sin(theta) * jag;
+      kind = "cliff";
+    } else {
+      const t = Math.min((r - RIM) / 12, 1);
+      const pinch = 1 - Math.pow(t, 0.7) * 0.9;
+      const rr = RIM * pinch;
+      x = Math.cos(theta) * rr;
+      z = Math.sin(theta) * rr;
+      y = -9.4 - Math.pow(t, 0.75) * 15.5 + (fbm(x * 0.3, z * 0.3) - 0.5) * 3.1 * (1 - t * 0.4);
+      kind = "under";
+    }
+    return { x, y, z, kind };
+  }
+
+  const GRASS_A = [0.38, 0.74, 0.2];
+  const GRASS_B = [0.68, 0.9, 0.28];
+  const GRASS_C = [0.22, 0.5, 0.16];
+  const DIRT = [0.62, 0.46, 0.28];
+  const WET = [0.45, 0.4, 0.28];
+  const ROCK_A = [0.62, 0.52, 0.45];
+  const ROCK_B = [0.4, 0.33, 0.3];
+
+  function vertexColor(x, z, y, kind, ny) {
+    if (kind === "under") {
+      const n = fbm(x * 0.4, z * 0.4);
+      const c = mix3(ROCK_B, ROCK_A, n);
+      return [c[0] * 0.55, c[1] * 0.52, c[2] * 0.5];
+    }
+    const rockN = fbm(x * 0.45 + 2, z * 0.45);
+    const rock = mix3(ROCK_B, ROCK_A, rockN);
+    if (kind === "cliff" || ny < 0.42) {
+      const rivC = riverAt(x, z);
+      const limestone = [0.74, 0.66, 0.54];
+      const rockier = mix3(rock, limestone, 0.35);
+      if (kind === "cliff" && rivC.d < 4.5) return mix3(rockier, [0.45, 0.55, 0.52], 0.22);
+      const moss = kind === "cliff" ? smoothstep(0.78, 0.96, ny) * 0.1 : smoothstep(0.25, 0.55, ny);
+      const g = mix3(GRASS_C, GRASS_A, fbm(x * 0.2, z * 0.2));
+      return mix3(rockier, g, moss);
+    }
+    const riv = riverAt(x, z);
+    const radc = Math.hypot(x, z);
+    if (radc > 26.5) {
+      const rocky = mix3(ROCK_B, ROCK_A, rockN);
+      const limestone = [0.76, 0.68, 0.55];
+      const wetStone = mix3(rocky, limestone, 0.35);
+      const t = smoothstep(26.5, 29.8, radc);
+      let bank = null;
+      if (riv.d < 2.4) bank = mix3(WET, [0.34, 0.46, 0.4], 0.35);
+      else if (riv.d < 5) bank = mix3(DIRT, GRASS_A, smoothstep(2.4, 5, riv.d));
+      if (bank) return mix3(bank, wetStone, t);
+      const g2 = mix3(mix3(GRASS_A, GRASS_B, fbm(x * 0.22, z * 0.22)), GRASS_C, fbm(x * 0.5 + 4, z * 0.5));
+      return mix3(g2, wetStone, Math.min(1, t * 1.15));
+    }
+    if (riv.d < 2.3) return mix3(WET, [0.32, 0.48, 0.38], 0.4);
+    if (riv.d < 4.6) return mix3(DIRT, GRASS_A, smoothstep(2.3, 4.6, riv.d));
+    const pd = pathDist(x, z);
+    const g = mix3(GRASS_A, GRASS_B, fbm(x * 0.22, z * 0.22));
+    const g2 = mix3(g, GRASS_C, fbm(x * 0.5 + 4, z * 0.5));
+    if (pd < 1.35) return mix3(g2, DIRT, smoothstep(1.35, 0.35, pd));
+    return g2;
+  }
+
+  function buildIsland() {
+    const RAD = 128;
+    const ANG = 192;
+    const stride = ANG + 1;
+    const positions = [];
+    const colors = [];
+    const kinds = [];
+    const indices = [];
+    for (let i = 0; i <= RAD; i++) {
+      const u = i / RAD;
+      for (let j = 0; j <= ANG; j++) {
+        const theta = (j / ANG) * Math.PI * 2;
+        const p = sampleSurface(u, j === ANG ? 0 : theta);
+        positions.push(p.x, p.y, p.z);
+        kinds.push(p.kind);
+      }
+    }
+    for (let i = 0; i < RAD; i++) {
+      for (let j = 0; j < ANG; j++) {
+        const a = i * stride + j;
+        const b = a + 1;
+        const c = a + stride;
+        const d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+    const normals = [];
+    B.VertexData.ComputeNormals(positions, indices, normals);
+    for (let j = 0; j <= ANG; j++) {
+      /* weld seam normals later via color only */
+    }
+    for (let i = 0; i < kinds.length; i++) {
+      const x = positions[i * 3], y = positions[i * 3 + 1], z = positions[i * 3 + 2];
+      const ny = normals[i * 3 + 1];
+      const c = vertexColor(x, z, y, kinds[i], ny);
+      colors.push(c[0], c[1], c[2], 1);
+    }
+    const uvs = [];
+    for (let i = 0; i < kinds.length; i++) uvs.push(positions[i * 3] * 0.04, positions[i * 3 + 2] * 0.04);
+    const mesh = new B.Mesh("island", scene);
+    const vd = new B.VertexData();
+    vd.positions = positions;
+    vd.indices = indices;
+    vd.normals = normals;
+    vd.colors = colors;
+    vd.uvs = uvs;
+    vd.applyToMesh(mesh, true);
+    const mat = new B.StandardMaterial("islandMat", scene);
+    mat.specularColor = new B.Color3(0.08, 0.08, 0.07);
+    mat.specularPower = 48;
+    mat.diffuseColor = new B.Color3(1, 1, 1);
+    mat.emissiveColor = new B.Color3(0.02, 0.025, 0.02);
+    mesh.material = mat;
+    mesh.useVertexColors = true;
+    mesh.receiveShadows = true;
+    cast(mesh, true);
+    still(mesh);
+    mat.freeze();
+    return mesh;
+  }
+
+  function canvasTex(name, w, h, draw) {
+    const tex = new B.DynamicTexture(name, { width: w, height: h }, scene, false);
+    const ctx = tex.getContext();
+    draw(ctx, w, h);
+    tex.update(false);
+    return tex;
+  }
+  function stdMat(name, color, tex, spec) {
+    const m = new B.StandardMaterial(name, scene);
+    m.diffuseColor = B.Color3.FromHexString(color);
+    m.specularColor = new B.Color3(spec || 0.06, spec || 0.06, spec || 0.05);
+    m.specularPower = 32;
+    if (tex) {
+      m.diffuseTexture = tex;
+      m.diffuseColor = new B.Color3(1, 1, 1);
+    }
+    return m;
+  }
+
+  const stoneTex = canvasTex("stone", 512, 512, (ctx, w, h) => {
+    ctx.fillStyle = "#d7cec2";
+    ctx.fillRect(0, 0, w, h);
+    const r = mulberry(4);
+    let y = 6;
+    let row = 0;
+    while (y < h) {
+      let x = (row % 2) * 22;
+      const bh = 26 + r() * 10;
+      while (x < w) {
+        const bw = 34 + r() * 28;
+        const shade = 190 + r() * 50;
+        ctx.fillStyle = "rgba(" + (shade | 0) + "," + ((shade - 12) | 0) + "," + ((shade - 28) | 0) + ",0.55)";
+        ctx.fillRect(x + 2, y + 2, bw - 6, bh - 6);
+        ctx.strokeStyle = "rgba(92,74,58,0.45)";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 1.5, y + 1.5, bw - 4, bh - 4);
+        x += bw;
+      }
+      y += bh;
+      row++;
+    }
+  });
+  const woodTex = canvasTex("wood", 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = "#a56b3c";
+    ctx.fillRect(0, 0, w, h);
+    const r = mulberry(8);
+    for (let y = 0; y < h; y += 7) {
+      ctx.strokeStyle = "rgba(80,42,18," + (0.15 + r() * 0.35) + ")";
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(w * 0.3, y + r() * 4, w * 0.6, y - r() * 4, w, y + 1);
+      ctx.stroke();
+    }
+  });
+  const plasterTex = canvasTex("plaster", 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = "#f4e6cf";
+    ctx.fillRect(0, 0, w, h);
+    const r = mulberry(2);
+    for (let i = 0; i < 900; i++) {
+      ctx.fillStyle = "rgba(120,90,60," + (r() * 0.08) + ")";
+      ctx.fillRect(r() * w, r() * h, 2, 2);
+    }
+    ctx.strokeStyle = "#6b3d22";
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, w - 16, h - 16);
+    ctx.beginPath();
+    ctx.moveTo(18, 18); ctx.lineTo(w * 0.5, h - 18); ctx.lineTo(w - 18, 18);
+    ctx.stroke();
+    ctx.fillStyle = "#6b3d22";
+    ctx.fillRect(0, h * 0.42, w, 10);
+    ctx.fillRect(w * 0.48, 0, 10, h);
+  });
+  const plasterB = canvasTex("plasterB", 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = "#f7f1e4";
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "#5c4030";
+    ctx.lineWidth = 7;
+    ctx.strokeRect(10, 10, w - 20, h - 20);
+    ctx.fillStyle = "#5c4030";
+    ctx.fillRect(0, 18, w, 9);
+    ctx.fillRect(0, h - 28, w, 9);
+    ctx.fillRect(18, 0, 8, h);
+    ctx.fillRect(w - 26, 0, 8, h);
+  });
+  const roofTex = canvasTex("roof", 256, 128, (ctx, w, h) => {
+    ctx.fillStyle = "#c4553c";
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#a84330";
+    for (let y = 0; y < h; y += 10) {
+      const off = (y / 10) % 2 ? 12 : 0;
+      for (let x = -20 + off; x < w; x += 24) {
+        ctx.beginPath();
+        ctx.arc(x + 12, y + 10, 12, Math.PI, 0);
+        ctx.fill();
+      }
+    }
+  });
+  const roofSlate = canvasTex("slate", 256, 128, (ctx, w, h) => {
+    ctx.fillStyle = "#4c5968";
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#3c4856";
+    for (let y = 0; y < h; y += 12) {
+      const off = (y / 12) % 2 ? 14 : 0;
+      for (let x = -20 + off; x < w; x += 28) ctx.fillRect(x, y, 24, 8);
+    }
+  });
+  const stripe = (c1, c2, name) => canvasTex(name, 128, 64, (ctx, w, h) => {
+    for (let x = 0; x < w; x += 16) {
+      ctx.fillStyle = (x / 16) % 2 ? c1 : c2;
+      ctx.fillRect(x, 0, 16, h);
+    }
+  });
+  const stripeRed = stripe("#c5363a", "#f6e7c8", "stR");
+  const stripeGreen = stripe("#2f6f5e", "#f6e7c8", "stG");
+  const stripeBlue = stripe("#2f5f86", "#f4efe4", "stB");
+  const foamTex = canvasTex("foam", 128, 512, (ctx, w, h) => {
+    const g = ctx.createLinearGradient(0, 0, w, 0);
+    g.addColorStop(0, "#b7fff8");
+    g.addColorStop(0.5, "#e9fffd");
+    g.addColorStop(1, "#8ee7ea");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "rgba(255,255,255,0.8)";
+    for (let x = 6; x < w; x += 16) ctx.fillRect(x, 0, 4, h);
+    for (let y = 0; y < h; y += 28) {
+      ctx.fillStyle = "rgba(255,255,255,0.35)";
+      ctx.fillRect(0, y, w, 10);
+    }
+  });
+  const waterTex = canvasTex("water", 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = "#1aa8a4";
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "rgba(255,255,255,0.35)";
+    ctx.lineWidth = 3;
+    for (let y = 0; y < h; y += 18) {
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 8) {
+        const yy = y + Math.sin(x * 0.15 + y) * 3;
+        if (x === 0) ctx.moveTo(x, yy);
+        else ctx.lineTo(x, yy);
+      }
+      ctx.stroke();
+    }
+  });
+  const puffTex = canvasTex("puff", 64, 64, (ctx) => {
+    const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    g.addColorStop(0, "rgba(255,255,255,0.85)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+  });
+  puffTex.hasAlpha = true;
+
+  const stoneMat = stdMat("stone", "#ffffff", stoneTex, 0.05);
+  const woodMat = stdMat("wood", "#ffffff", woodTex, 0.04);
+  const darkWood = stdMat("dwood", "#6a3e22", null, 0.04);
+  const plasterMat = stdMat("plas", "#ffffff", plasterTex, 0.03);
+  const plasterMatB = stdMat("plasB", "#ffffff", plasterB, 0.03);
+  const roofMat = stdMat("roof", "#ffffff", roofTex, 0.04);
+  const slateMat = stdMat("slate", "#ffffff", roofSlate, 0.05);
+  const roofBrown = stdMat("roofBr", "#8d4b32", null, 0.04);
+  const winMat = stdMat("win", "#ffc27a", null, 0.2);
+  winMat.emissiveColor = new B.Color3(1, 0.62, 0.22);
+  const doorMat = stdMat("door", "#6b3a22", null, 0.05);
+  const leafMat = stdMat("leaf", "#2f7a34", null, 0.02);
+  const leafMatB = stdMat("leafB", "#3e943c", null, 0.02);
+  const leafMatC = stdMat("leafC", "#24662c", null, 0.02);
+  const trunkMat = stdMat("trunk", "#6b4428", null, 0.03);
+  const woolMat = stdMat("wool", "#f4f1ea", null, 0.04);
+  const skinMat = stdMat("skin", "#3a3a3a", null, 0.02);
+  const bannerRed = stdMat("banR", "#c5363a", null, 0.08);
+  const bannerGold = stdMat("banG", "#e2b04a", null, 0.1);
+  const metalMat = stdMat("metal", "#8d97a1", null, 0.4);
+  metalMat.specularPower = 48;
+  const waterMat = stdMat("waterM", "#ffffff", waterTex, 0.7);
+  waterMat.diffuseColor = new B.Color3(0.55, 0.95, 0.92);
+  waterMat.emissiveColor = new B.Color3(0.05, 0.28, 0.3);
+  waterMat.alpha = 0.82;
+  waterMat.backFaceCulling = false;
+  waterMat.specularPower = 64;
+  const mistMat = stdMat("mist", "#e7f4f8", null, 0);
+  mistMat.alpha = 0.22;
+  mistMat.emissiveColor = new B.Color3(0.75, 0.88, 0.92);
+  mistMat.backFaceCulling = false;
+  mistMat.disableLighting = true;
+  const cloudMat = stdMat("cloud", "#ffffff", null, 0);
+  cloudMat.emissiveColor = new B.Color3(0.55, 0.62, 0.68);
+  cloudMat.diffuseColor = new B.Color3(0.95, 0.97, 1);
+  cloudMat.alpha = 0.9;
+  cloudMat.backFaceCulling = false;
+
+  function box(name, w, h, d, mat) {
+    const m = B.MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
+    m.material = mat;
+    return m;
+  }
+  function parentAt(mesh, node, x, y, z) {
+    mesh.parent = node;
+    mesh.position.set(x, y, z);
+    return mesh;
+  }
+
+  buildIsland();
+
+  function makeRoof(name, w, d, h, mat) {
+    const hw = w / 2, hd = d / 2;
+    const positions = [-hw, 0, -hd, hw, 0, -hd, hw, 0, hd, -hw, 0, hd, 0, h, -hd, 0, h, hd];
+    const indices = [1, 2, 5, 1, 5, 4, 0, 4, 5, 0, 5, 3, 0, 1, 4, 3, 5, 2];
+    const normals = [];
+    B.VertexData.ComputeNormals(positions, indices, normals);
+    const mesh = new B.Mesh(name, scene);
+    const vd = new B.VertexData();
+    vd.positions = positions;
+    vd.indices = indices;
+    vd.normals = normals;
+    const uvs = [0, 0, 1, 0, 1, 1, 0, 1, 0.5, 0, 0.5, 1];
+    vd.uvs = uvs;
+    vd.applyToMesh(mesh);
+    mesh.material = mat;
+    mesh.material.backFaceCulling = false;
+    return mesh;
+  }
+
+  const banners = [];
+  function banner(parent, x, y, z, mat, ry) {
+    const pole = parentAt(box("pole", 0.08, 2.1, 0.08, darkWood), parent, x, y + 1, z);
+    const flag = parentAt(box("flag", 0.06, 0.7, 1.1, mat), parent, x, y + 1.7, z + 0.45);
+    flag.rotation.y = ry || 0;
+    banners.push(flag);
+    return flag;
+  }
+
+  function crenelateEdge(parent, x0, z0, x1, z1, y, mat) {
+    const dx = x1 - x0, dz = z1 - z0;
+    const len = Math.hypot(dx, dz);
+    const n = Math.max(2, Math.round(len / 0.72));
+    for (let i = 0; i < n; i++) {
+      if (i % 2) continue;
+      const t = (i + 0.5) / n;
+      const mer = parentAt(box("mer", 0.48, 0.55, 0.48, mat), parent, x0 + dx * t, y, z0 + dz * t);
+      mer.rotation.y = Math.atan2(dx, dz);
+    }
+  }
+
+  function buildCastle() {
+    const root = new B.TransformNode("castle", scene);
+    const y0 = 9.55;
+    root.position.y = y0;
+    const W = 7.2, D = 5.6, wallH = 4.3, t = 0.55;
+    const wall = (name, w, h, d, x, z) => {
+      const m = parentAt(box(name, w, h, d, stoneMat), root, x, h / 2, z);
+      cast(m);
+      return m;
+    };
+    wall("n", W * 2, wallH, t, 0, -D);
+    wall("s", W * 2 - 2.2, wallH, t, -1.3, D);
+    wall("s2", 2.1, wallH, t, W - 0.9, D);
+    wall("w", t, wallH, D * 2, -W, 0);
+    wall("e", t, wallH, D * 2, W, 0);
+    const edges = [
+      [-W, -D, W, -D],
+      [-W, D, W, D],
+      [-W, -D, -W, D],
+      [W, -D, W, D],
+    ];
+    edges.forEach((e) => crenelateEdge(root, e[0], e[1], e[2], e[3], wallH + 0.25, stoneMat));
+
+    function turret(x, z, h, rad, roof) {
+      const c = B.MeshBuilder.CreateCylinder("tur", { height: h, diameter: rad * 2, tessellation: 14 }, scene);
+      c.material = stoneMat;
+      parentAt(c, root, x, h / 2, z);
+      cast(c);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        if (i % 2) continue;
+        const mer = parentAt(box("tm", 0.36, 0.48, 0.36, stoneMat), root, x + Math.cos(a) * (rad - 0.05), h + 0.2, z + Math.sin(a) * (rad - 0.05));
+        cast(mer);
+      }
+      if (roof) {
+        const cone = B.MeshBuilder.CreateCylinder("cone", { height: 2.1, diameterTop: 0.05, diameterBottom: rad * 2 + 0.7, tessellation: 14 }, scene);
+        cone.material = slateMat;
+        parentAt(cone, root, x, h + 1.15, z);
+        cast(cone);
+      }
+    }
+    turret(-W, -D, 6.4, 1.35, true);
+    turret(W, -D, 6.2, 1.3, true);
+    turret(-W, D, 6.3, 1.32, true);
+    turret(W, D, 7.6, 1.45, true);
+
+    const keep = parentAt(box("keep", 4.4, 8.6, 4.2, stoneMat), root, -1.2, 4.3, -0.6);
+    cast(keep);
+    crenelateEdge(root, -3.4, -2.7, 1, -2.7, 8.6, stoneMat);
+    crenelateEdge(root, -3.4, 1.5, 1, 1.5, 8.6, stoneMat);
+    crenelateEdge(root, -3.4, -2.7, -3.4, 1.5, 8.6, stoneMat);
+    crenelateEdge(root, 1, -2.7, 1, 1.5, 8.6, stoneMat);
+    banner(root, -1.2, 9.1, -0.6, bannerRed, 0.4);
+    banner(root, W, 8.1, D, bannerGold, -0.3);
+
+    const gateZ = D + 0.05;
+    const opening = parentAt(box("gatehole", 2.15, 2.7, 0.7, darkWood), root, 1.15, 1.35, gateZ);
+    opening.material.emissiveColor = new B.Color3(0.05, 0.03, 0.02);
+    for (let i = 0; i <= 7; i++) {
+      const a = Math.PI * (0.08 + 0.84 * (i / 7));
+      const sx = 1.15 + Math.cos(a) * 1.25;
+      const sy = 2.15 + Math.sin(a) * 1.15;
+      parentAt(box("arch", 0.32, 0.32, 0.7, stoneMat), root, sx, sy, gateZ);
+    }
+    for (let i = 0; i < 5; i++) {
+      const bar = parentAt(box("port", 0.06, 2.3, 0.06, metalMat), root, 0.35 + i * 0.4, 1.4, gateZ + 0.2);
+      cast(bar);
+    }
+    const door = parentAt(box("door", 0.9, 2.15, 0.12, doorMat), root, 1.7, 1.1, gateZ + 0.28);
+    door.rotation.y = -0.5;
+    cast(door);
+
+    for (let i = 0; i < 6; i++) {
+      const step = parentAt(box("step", 2.4 - i * 0.05, 0.22, 0.7, stoneMat), root, 1.15, -0.2 - i * 0.22, D + 0.8 + i * 0.62);
+      cast(step);
+    }
+    [[-2.2, 1.6, 2.2], [0.4, 3.4, -1.4], [1.6, 5.2, 0.8], [-2.6, 4.6, -1.8]].forEach((p, i) => {
+      const w = parentAt(box("cwin", 0.55, 0.7, 0.12, winMat), root, p[0], p[1], p[2]);
+      w.rotation.y = i % 2 ? 0.5 : 0;
+    });
+    const yard = parentAt(B.MeshBuilder.CreateCylinder("well", { height: 0.7, diameter: 1.15, tessellation: 12 }, scene), root, 2.4, 0.35, -1.2);
+    yard.material = stoneMat;
+    const wellRoof = parentAt(makeRoof("wellRoof", 1.5, 1.5, 0.7, slateMat), root, 2.4, 1.5, -1.2);
+    cast(wellRoof);
+    return root;
+  }
+  buildCastle();
+
+  function house(x, z, rot, opt) {
+    const root = new B.TransformNode("house", scene);
+    const gy = groundHeight(x, z);
+    root.position.set(x, gy, z);
+    root.rotation.y = rot;
+    const w = opt.w, d = opt.d, h = opt.h;
+    const body = parentAt(box("body", w, h, d, opt.plaster), root, 0, h / 2, 0);
+    if (opt.plaster.diffuseTexture) opt.plaster.diffuseTexture.uScale = w > 3.2 ? 1.4 : 1;
+    cast(body);
+    const roof = parentAt(makeRoof("roof", w + 0.7, d + 0.8, opt.rh || 1.5, opt.roof), root, 0, h, 0);
+    cast(roof);
+    const chim = parentAt(box("chim", 0.38, 0.9, 0.38, stoneMat), root, w * 0.28, h + 0.7, 0);
+    cast(chim);
+    const door = parentAt(box("hdoor", 0.55, 1.05, 0.08, doorMat), root, 0, 0.55, d / 2 + 0.02);
+    cast(door);
+    const winZ = d / 2 + 0.04;
+    parentAt(box("hw", 0.42, 0.42, 0.06, winMat), root, -w * 0.28, h * 0.62, winZ);
+    parentAt(box("hw2", 0.42, 0.42, 0.06, winMat), root, w * 0.28, h * 0.62, winZ);
+    if (opt.tall) parentAt(box("hw3", 0.4, 0.38, 0.06, winMat), root, 0, h * 0.82, winZ);
+    still(root);
+    return root;
+  }
+
+  const houses = [
+    [15.2, 2.2, 0.4, { w: 2.6, d: 2.3, h: 2.15, rh: 1.35, plaster: plasterMat, roof: roofMat }],
+    [18.4, 3.6, -0.5, { w: 2.4, d: 2.2, h: 2.0, rh: 1.25, plaster: plasterMatB, roof: roofBrown }],
+    [21.6, 1.4, 0.2, { w: 2.7, d: 2.4, h: 2.25, rh: 1.4, plaster: plasterMat, roof: slateMat }],
+    [16.4, -1.6, 0.9, { w: 2.3, d: 2.2, h: 1.9, rh: 1.2, plaster: plasterMatB, roof: roofMat }],
+    [20.2, -2.2, 2.4, { w: 2.5, d: 2.15, h: 2.05, rh: 1.3, plaster: plasterMat, roof: roofBrown }],
+    [23.4, -0.4, -0.8, { w: 2.2, d: 2.1, h: 1.85, rh: 1.15, plaster: plasterMatB, roof: slateMat }],
+  ];
+  houses.forEach((h) => house(h[0], h[1], h[2], h[3]));
+
+  (function tavern() {
+    const x = 18.6, z = -0.2;
+    const root = new B.TransformNode("tavern", scene);
+    root.position.set(x, groundHeight(x, z), z);
+    root.rotation.y = 0.35;
+    const body = parentAt(box("tbody", 4.4, 3.1, 3.2, plasterMat), root, 0, 1.55, 0);
+    cast(body);
+    const roof = parentAt(makeRoof("troof", 5.1, 3.9, 1.8, roofMat), root, 0, 3.1, 0);
+    cast(roof);
+    parentAt(box("signpole", 0.1, 2.2, 0.1, darkWood), root, -2.4, 1.1, 1.8);
+    const sign = parentAt(box("sign", 0.12, 0.7, 1.3, bannerRed), root, -2.4, 2.15, 1.8);
+    banners.push(sign);
+    parentAt(box("twin1", 0.55, 0.55, 0.08, winMat), root, -1.1, 1.7, 1.62);
+    parentAt(box("twin2", 0.55, 0.55, 0.08, winMat), root, 1.1, 1.7, 1.62);
+    parentAt(box("twin3", 0.7, 0.45, 0.08, winMat), root, 0, 2.45, 1.62);
+    parentAt(box("tdoor", 0.8, 1.4, 0.1, doorMat), root, 0, 0.7, 1.62);
+    const chim = parentAt(box("tchim", 0.46, 1.05, 0.46, stoneMat), root, 1.3, 3.7, -0.4);
+    cast(chim);
+    const smoke = new B.ParticleSystem("smoke", 40, scene);
+    smoke.particleTexture = puffTex;
+    smoke.emitter = new B.Vector3(x + 1.1, groundHeight(x, z) + 4.3, z);
+    smoke.minLifeTime = 0.8;
+    smoke.maxLifeTime = 1.8;
+    smoke.emitRate = 6;
+    smoke.minSize = 0.15;
+    smoke.maxSize = 0.55;
+    smoke.minEmitPower = 0.25;
+    smoke.maxEmitPower = 0.55;
+    smoke.gravity = new B.Vector3(0, 0.15, 0);
+    smoke.direction1 = new B.Vector3(-0.15, 0.4, -0.1);
+    smoke.direction2 = new B.Vector3(0.25, 0.9, 0.15);
+    smoke.color1 = new B.Color4(0.85, 0.82, 0.78, 0.35);
+    smoke.color2 = new B.Color4(0.7, 0.7, 0.7, 0.02);
+    smoke.blendMode = B.ParticleSystem.BLENDMODE_STANDARD;
+    smoke.start();
+    const barrel = (bx, bz) => {
+      const b = B.MeshBuilder.CreateCylinder("barrel", { height: 0.7, diameter: 0.55, tessellation: 10 }, scene);
+      b.material = woodMat;
+      parentAt(b, root, bx, 0.35, bz);
+      cast(b);
+    };
+    barrel(2.3, 1.5);
+    barrel(2.55, 2.0);
+    barrel(-2.2, 1.7);
+    still(root);
+  })();
+
+  function stall(x, z, rot, tex) {
+    const root = new B.TransformNode("stall", scene);
+    root.position.set(x, groundHeight(x, z), z);
+    root.rotation.y = rot;
+    const mat = stdMat("aw" + x, "#ffffff", tex, 0.03);
+    [[-1, 0], [1, 0], [-1, -1.1], [1, -1.1]].forEach((p) => {
+      parentAt(box("post", 0.08, 1.5, 0.08, darkWood), root, p[0], 0.75, p[1]);
+    });
+    const aw = parentAt(box("aw", 2.3, 0.08, 1.5, mat), root, 0, 1.55, -0.55);
+    aw.rotation.x = -0.18;
+    cast(aw);
+    parentAt(box("table", 1.8, 0.1, 0.7, woodMat), root, 0, 0.75, -0.4);
+    for (let i = 0; i < 4; i++) {
+      const fruit = B.MeshBuilder.CreateSphere("fruit", { diameter: 0.22, segments: 8 }, scene);
+      fruit.material = i % 2 ? bannerRed : leafMatB;
+      parentAt(fruit, root, -0.5 + (i % 4) * 0.28, 0.92, -0.35);
+    }
+    const crate = parentAt(box("crate", 0.4, 0.35, 0.4, woodMat), root, 1.15, 0.18, 0.2);
+    cast(crate);
+    still(root);
+  }
+  stall(14.2, 5.4, 0.2, stripeRed);
+  stall(16.6, 6.2, -0.4, stripeGreen);
+  stall(19.2, 5.6, 0.5, stripeBlue);
+
+  (function mill() {
+    const x = 10.4, z = 11.35;
+    const root = new B.TransformNode("mill", scene);
+    root.position.set(x, groundHeight(x, z), z);
+    root.rotation.y = 0.08;
+    const body = parentAt(box("mbody", 3.2, 2.8, 2.6, plasterMatB), root, 0, 1.4, 0);
+    cast(body);
+    const roof = parentAt(makeRoof("mroof", 3.8, 3.2, 1.5, slateMat), root, 0, 2.8, 0);
+    cast(roof);
+    parentAt(box("mwin", 0.5, 0.5, 0.08, winMat), root, 0.7, 1.7, 1.32);
+    parentAt(box("mdoor", 0.6, 1.2, 0.08, doorMat), root, -0.5, 0.6, 1.32);
+    const wheel = new B.TransformNode("wheel", scene);
+    wheel.parent = root;
+    wheel.position.set(0.2, 1.15, 2.35);
+    wheel.rotation.y = Math.PI / 2;
+    const hub = B.MeshBuilder.CreateCylinder("hub", { height: 0.28, diameter: 0.4, tessellation: 12 }, scene);
+    hub.material = darkWood;
+    hub.parent = wheel;
+    hub.rotation.x = Math.PI / 2;
+    const rim = B.MeshBuilder.CreateTorus("wrim", { diameter: 2.7, thickness: 0.08, tessellation: 28 }, scene);
+    rim.material = woodMat;
+    rim.parent = wheel;
+    cast(rim);
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const p = box("paddle", 0.7, 0.12, 0.38, woodMat);
+      p.parent = wheel;
+      p.position.set(Math.cos(a) * 1.35, Math.sin(a) * 1.35, 0);
+      p.rotation.z = a;
+    }
+    scene.onBeforeRenderObservable.add(() => {
+      const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
+      wheel.rotation.z += dt * 0.7;
+    });
+    still(body);
+  })();
+
+  function bridge(x, z, rot) {
+    const root = new B.TransformNode("bridge", scene);
+    const y = Math.max(groundHeight(x, z - 3.4), groundHeight(x, z + 3.4), 4.6) + 0.12;
+    root.position.set(x, y, z);
+    root.rotation.y = rot;
+    const deck = parentAt(box("deck", 2.3, 0.16, 6.4, woodMat), root, 0, 0, 0);
+    cast(deck);
+    [-0.95, 0.95].forEach((sx) => {
+      parentAt(box("rail", 0.1, 0.1, 6.2, darkWood), root, sx, 0.55, 0);
+      for (let i = -2; i <= 2; i++) parentAt(box("rpost", 0.1, 0.6, 0.1, darkWood), root, sx, 0.3, i * 1.3);
+    });
+    still(root);
+  }
+  bridge(2.1, 15.2, 0);
+  bridge(17.2, 14.6, 0.15);
+
+  (function watchtower() {
+    const x = -23.6, z = -9.2;
+    const gy = groundHeight(x, z);
+    const root = new B.TransformNode("ruin", scene);
+    root.position.set(x, gy, z);
+    root.rotation.y = 0.55;
+    const wall = B.MeshBuilder.CreateCylinder("rwall", {
+      height: 8.2, diameter: 3.8, tessellation: 16, arc: 0.58,
+    }, scene);
+    wall.material = stoneMat;
+    parentAt(wall, root, 0, 4.1, 0);
+    cast(wall);
+    const lip = B.MeshBuilder.CreateCylinder("rlip", {
+      height: 0.45, diameter: 4.15, tessellation: 16, arc: 0.42,
+    }, scene);
+    lip.material = stoneMat;
+    parentAt(lip, root, 0.15, 7.5, 0.1);
+    lip.rotation.z = -0.18;
+    cast(lip);
+    const broken = parentAt(box("slab", 2.2, 0.32, 0.85, stoneMat), root, 0.7, 6.7, 0.5);
+    broken.rotation.z = 0.62;
+    broken.rotation.x = 0.35;
+    cast(broken);
+    const beam = parentAt(box("beam", 0.22, 0.22, 2.4, darkWood), root, 0.3, 5.1, 0.6);
+    beam.rotation.z = 0.7;
+    beam.rotation.y = 0.4;
+    cast(beam);
+    parentAt(box("slit", 0.18, 0.7, 0.12, winMat), root, 1.15, 4.4, 0.85);
+    for (let i = 0; i < 9; i++) {
+      const rb = B.MeshBuilder.CreatePolyhedron("rubble", { type: 1, size: 0.32 + (i % 3) * 0.16 }, scene);
+      rb.material = stoneMat;
+      parentAt(rb, root, -1.6 + (i % 3) * 0.85, 0.28 + (i % 2) * 0.15, 1.2 + (i % 3) * 0.45);
+      rb.rotation.set(i * 0.4, i * 0.5, 0.2);
+      cast(rb);
+    }
+    const ivy = B.MeshBuilder.CreateSphere("ivy", { diameter: 1.6, segments: 8 }, scene);
+    ivy.material = leafMatC;
+    ivy.scaling.set(0.9, 2.1, 0.8);
+    parentAt(ivy, root, 1.05, 2.6, 0.55);
+    const ivy2 = B.MeshBuilder.CreateSphere("ivy2", { diameter: 1.1, segments: 8 }, scene);
+    ivy2.material = leafMat;
+    ivy2.scaling.set(0.7, 1.4, 0.7);
+    parentAt(ivy2, root, 0.4, 5.2, 0.7);
+    still(root);
+  })();
+
+  const leafMats = [leafMat, leafMatB, leafMatC];
+  function pineProto(scaleName, mat) {
+    const root = new B.TransformNode(scaleName, scene);
+    const trunk = B.MeshBuilder.CreateCylinder(scaleName + "t", { height: 1.2, diameterTop: 0.16, diameterBottom: 0.34, tessellation: 8 }, scene);
+    trunk.material = trunkMat;
+    trunk.position.y = 0.55;
+    trunk.parent = root;
+    const cones = [];
+    [[1.7, 1.35, 1.55], [1.25, 2.15, 1.15], [0.8, 2.85, 0.85]].forEach((c, i) => {
+      const cone = B.MeshBuilder.CreateCylinder(scaleName + "c" + i, {
+        height: c[2], diameterTop: 0.02, diameterBottom: c[0], tessellation: 10,
+      }, scene);
+      cone.material = mat;
+      cone.position.y = c[1];
+      cone.parent = root;
+      cones.push(cone);
+    });
+    return { root, trunk, cones };
+  }
+  const protos = [pineProto("pA", leafMats[0]), pineProto("pB", leafMats[1]), pineProto("pC", leafMats[2])];
+  protos.forEach((p) => {
+    p.trunk.isVisible = false;
+    p.cones.forEach((c) => { c.isVisible = false; });
+  });
+
+  let pines = 0;
+  for (let n = 0; n < 520 && pines < 74; n++) {
+    const a = rnd() * Math.PI * 2;
+    const rr = 8 + rnd() * 20.5;
+    const x = Math.cos(a) * rr;
+    const z = Math.sin(a) * rr;
+    if (Math.hypot(x, z) > 28.5) continue;
+    if (Math.hypot(x, z) < 12) continue;
+    if (x > 12 && x < 26 && z > -5 && z < 8) continue;
+    if (riverAt(x, z).d < 4.2) continue;
+    if (pathDist(x, z) < 1.6) continue;
+    if (Math.hypot(x + 23.6, z + 9.2) < 3.6) continue;
+    const e = 0.8;
+    const slope = Math.hypot(groundHeight(x + e, z) - groundHeight(x - e, z), groundHeight(x, z + e) - groundHeight(x, z - e));
+    if (slope > 1.3) continue;
+    const y = groundHeight(x, z);
+    const proto = protos[pines % 3];
+    const s = 0.85 + rnd() * 0.7;
+    const rot = rnd() * Math.PI * 2;
+    const place = (src) => {
+      const inst = src.createInstance("pine" + pines);
+      inst.position.set(x, y, z);
+      inst.rotation.y = rot;
+      inst.scaling.set(s, s * (0.9 + rnd() * 0.25), s);
+      inst.isPickable = false;
+      if (pines % 2 === 0) cast(inst);
+      else inst.receiveShadows = true;
+      return inst;
+    };
+    place(proto.trunk);
+    proto.cones.forEach((c) => place(c));
+    pines++;
+  }
+
+  for (let i = 0; i < 16; i++) {
+    const a = rnd() * Math.PI * 2;
+    const rr = 20 + rnd() * 8;
+    const x = Math.cos(a) * rr;
+    const z = Math.sin(a) * rr;
+    const rock = B.MeshBuilder.CreatePolyhedron("rock", { type: i % 2 ? 1 : 3, size: 0.45 + rnd() * 0.7 }, scene);
+    rock.material = stoneMat;
+    rock.position.set(x, groundHeight(x * 0.92, z * 0.92) - 0.2, z);
+    rock.scaling.set(1 + rnd(), 0.55 + rnd() * 0.4, 1 + rnd() * 0.4);
+    rock.rotation.set(rnd(), rnd() * 3, rnd());
+    cast(rock);
+    still(rock);
+  }
+
+  const tuftSrc = B.MeshBuilder.CreateCylinder("tuft", {
+    height: 0.42, diameterTop: 0.02, diameterBottom: 0.28, tessellation: 5,
+  }, scene);
+  tuftSrc.material = leafMatB;
+  tuftSrc.isVisible = false;
+  let tufts = 0;
+  for (let n = 0; n < 280 && tufts < 90; n++) {
+    const a = rnd() * Math.PI * 2;
+    const rr = 6 + rnd() * 18;
+    const x = Math.cos(a) * rr;
+    const z = Math.sin(a) * rr;
+    if (riverAt(x, z).d < 3.2) continue;
+    if (pathDist(x, z) < 1.2) continue;
+    if (x > 12 && x < 26 && z > -5 && z < 8) continue;
+    if (Math.hypot(x, z) < 11) continue;
+    const inst = tuftSrc.createInstance("tuft" + tufts);
+    const s = 0.7 + rnd() * 0.8;
+    inst.position.set(x, groundHeight(x, z) + 0.12, z);
+    inst.scaling.set(s, 0.7 + rnd() * 0.9, s);
+    inst.rotation.y = rnd() * 3;
+    inst.isPickable = false;
+    tufts++;
+  }
+
+  const bloomColors = ["#e24b6a", "#f2c14e", "#f7f3ea", "#d45d8c"];
+  for (let i = 0; i < 18; i++) {
+    const a = rnd() * Math.PI * 2;
+    const rr = 14 + rnd() * 12;
+    const x = Math.cos(a) * rr;
+    const z = Math.sin(a) * rr;
+    if (riverAt(x, z).d < 3) continue;
+    if (x > 13 && z > -4 && z < 8) continue;
+    const fl = B.MeshBuilder.CreateSphere("bloom", { diameter: 0.22, segments: 6 }, scene);
+    fl.material = stdMat("bloom" + i, bloomColors[i % bloomColors.length], null, 0.05);
+    fl.position.set(x, groundHeight(x, z) + 0.16, z);
+    fl.isPickable = false;
+  }
+
+  function sheep(x, z, face) {
+    const root = new B.TransformNode("sheep", scene);
+    root.position.set(x, groundHeight(x, z), z);
+    root.rotation.y = face;
+    const body = B.MeshBuilder.CreateSphere("sb", { diameter: 0.85, segments: 10 }, scene);
+    body.material = woolMat;
+    body.scaling.y = 0.78;
+    parentAt(body, root, 0, 0.62, 0);
+    const head = B.MeshBuilder.CreateSphere("sh", { diameter: 0.38, segments: 8 }, scene);
+    head.material = skinMat;
+    parentAt(head, root, 0, 0.62, 0.48);
+    for (let i = 0; i < 4; i++) {
+      const leg = B.MeshBuilder.CreateCylinder("sl", { height: 0.38, diameter: 0.1, tessellation: 6 }, scene);
+      leg.material = skinMat;
+      parentAt(leg, root, i < 2 ? -0.22 : 0.22, 0.2, i % 2 ? 0.22 : -0.22);
+    }
+    return root;
+  }
+  const flock = [sheep(8.4, -6.2, 0.4), sheep(10.2, -7.4, 1.2), sheep(-8.5, -4, -0.6)];
+
+  function buildWater() {
+    const segments = 90;
+    const half = 1.45;
+    const positions = [];
+    const indices = [];
+    const uvs = [];
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments;
+      const dist = t * riverTotal;
+      let ax = RIVER[0][0], az = RIVER[0][1], bx = RIVER[1][0], bz = RIVER[1][1], local = 0, segLen = 1;
+      for (let s = 0; s < riverSeg.length; s++) {
+        if (dist <= riverSeg[s].acc + riverSeg[s].len || s === riverSeg.length - 1) {
+          ax = riverSeg[s].ax; az = riverSeg[s].az; bx = riverSeg[s].bx; bz = riverSeg[s].bz;
+          segLen = riverSeg[s].len || 1;
+          local = (dist - riverSeg[s].acc) / segLen;
+          break;
+        }
+      }
+      const x = lerp(ax, bx, local);
+      const z = lerp(az, bz, local);
+      const dx = bx - ax, dz = bz - az;
+      const len = Math.hypot(dx, dz) || 1;
+      const nx = -dz / len, nz = dx / len;
+      const edge = Math.min(t, 1 - t);
+      const lip = edge < 0.05 ? (0.05 - edge) / 0.05 * 0.35 : 0;
+      const y = groundHeight(x, z) + 0.2 - lip;
+      const widen = 1 + 0.15 * Math.sin(t * 18);
+      positions.push(x + nx * half * widen, y, z + nz * half * widen);
+      positions.push(x - nx * half * widen, y, z - nz * half * widen);
+      uvs.push(0, t * 6, 1, t * 6);
+    }
+    for (let i = 0; i < segments; i++) {
+      const a = i * 2;
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+    const normals = [];
+    B.VertexData.ComputeNormals(positions, indices, normals);
+    const mesh = new B.Mesh("river", scene);
+    const vd = new B.VertexData();
+    vd.positions = positions;
+    vd.indices = indices;
+    vd.normals = normals;
+    vd.uvs = uvs;
+    vd.applyToMesh(mesh);
+    mesh.material = waterMat;
+    mesh.receiveShadows = true;
+    mesh.isPickable = false;
+    const base = positions.slice();
+    return { mesh, base };
+  }
+  const riverMesh = buildWater();
+
+  function waterfall(which) {
+    const end = which === "west" ? RIVER[0] : RIVER[RIVER.length - 1];
+    const sx = end[0], sz = end[1];
+    const rad0 = Math.hypot(sx, sz) || 1;
+    const rx = sx / rad0, rz = sz / rad0;
+    const lip = groundHeight(sx, sz) + 0.12;
+    const segs = 42;
+    const positions = [];
+    const indices = [];
+    const uvs = [];
+    const half = which === "west" ? 1.35 : 1.65;
+    const nx = -rz, nz = rx;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      let r, y;
+      if (t < 0.08) {
+        const u = t / 0.08;
+        r = rad0 + u * Math.max(0.4, 29.7 - rad0);
+        y = lip - u * 0.08;
+      } else {
+        const u = (t - 0.08) / 0.92;
+        r = 29.7 + Math.pow(u, 0.4) * 12.5;
+        y = lip - 0.2 - Math.pow(u, 0.82) * (lip + 10.2);
+      }
+      const x = rx * r;
+      const z = rz * r;
+      const flare = 1 + Math.pow(t, 0.8) * 0.85;
+      const wave = Math.sin(t * 18 + rad0) * 0.18 * t;
+      positions.push(x + nx * (half * flare + wave), y, z + nz * (half * flare + wave));
+      positions.push(x - nx * (half * flare - wave), y, z - nz * (half * flare - wave));
+      uvs.push(0, t * 8, 1, t * 8);
+    }
+    for (let i = 0; i < segs; i++) {
+      const a = i * 2;
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+    const normals = [];
+    B.VertexData.ComputeNormals(positions, indices, normals);
+    const mesh = new B.Mesh("fall" + which, scene);
+    const vd = new B.VertexData();
+    vd.positions = positions;
+    vd.indices = indices;
+    vd.normals = normals;
+    vd.uvs = uvs;
+    vd.applyToMesh(mesh);
+    const mat = new B.StandardMaterial("fallMat" + which, scene);
+    mat.diffuseTexture = foamTex;
+    mat.diffuseColor = new B.Color3(0.85, 1, 1);
+    mat.emissiveColor = new B.Color3(0.55, 0.95, 0.96);
+    mat.specularColor = new B.Color3(0.3, 0.4, 0.4);
+    mat.alpha = 1;
+    mat.backFaceCulling = false;
+    mesh.material = mat;
+    mesh.isPickable = false;
+    glow.addExcludedMesh(mesh);
+
+    const by = lip - 0.2 - (lip + 10.2);
+    const splashR = 29.7 + 12.5;
+    const ps = new B.ParticleSystem("mist" + which, 60, scene);
+    ps.particleTexture = puffTex;
+    ps.emitter = new B.Vector3(rx * splashR, by + 1.2, rz * splashR);
+    ps.minLifeTime = 0.5;
+    ps.maxLifeTime = 1.3;
+    ps.emitRate = 14;
+    ps.minSize = 0.35;
+    ps.maxSize = 1.1;
+    ps.minEmitPower = 0.1;
+    ps.maxEmitPower = 0.4;
+    ps.gravity = new B.Vector3(0, 0.25, 0);
+    ps.direction1 = new B.Vector3(-0.35, 0.05, -0.35);
+    ps.direction2 = new B.Vector3(0.35, 0.45, 0.35);
+    ps.color1 = new B.Color4(0.95, 0.98, 1, 0.4);
+    ps.color2 = new B.Color4(0.8, 0.92, 0.96, 0.05);
+    ps.blendMode = B.ParticleSystem.BLENDMODE_STANDARD;
+    ps.start();
+    return mesh;
+  }
+  const falls = [waterfall("west"), waterfall("east")];
+
+  for (let i = 0; i < 5; i++) {
+    const disc = B.MeshBuilder.CreateDisc("mist" + i, { radius: 16 + i * 4, tessellation: 40 }, scene);
+    disc.rotation.x = Math.PI / 2;
+    disc.position.y = -12.5 - i * 1.5;
+    disc.material = mistMat.clone("mist" + i);
+    disc.material.alpha = 0.16 - i * 0.02;
+    disc.isPickable = false;
+    disc.scaling.x = 1.4;
+  }
+
+  const clouds = [];
+  for (let i = 0; i < 5; i++) {
+    const c = B.MeshBuilder.CreateSphere("cloud", { diameter: 7, segments: 10 }, scene);
+    c.material = cloudMat;
+    c.scaling.set(2.4, 0.55, 1.3);
+    c.position.set(-40 + i * 22, 46 + (i % 2) * 4, -55 - (i % 3) * 8);
+    c.isPickable = false;
+    glow.addExcludedMesh(c);
+    clouds.push(c);
+  }
+  glow.addExcludedMesh(riverMesh.mesh);
+
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2 + 0.2;
+    const rr = 36.5;
+    const spike = B.MeshBuilder.CreateCylinder("spike", {
+      height: 3.2 + (i % 3), diameterTop: 0.15, diameterBottom: 1.3, tessellation: 7,
+    }, scene);
+    spike.material = stoneMat;
+    spike.position.set(Math.cos(a) * 24, -11.2 - (i % 3) * 0.8, Math.sin(a) * 24);
+    spike.rotation.z = Math.cos(a) * 0.25;
+    spike.rotation.x = Math.sin(a) * 0.2;
+    cast(spike);
+    still(spike);
+  }
+
+  [stoneMat, woodMat, darkWood, plasterMat, plasterMatB, roofMat, slateMat, roofBrown, doorMat, leafMat, leafMatB, leafMatC, trunkMat, woolMat, metalMat].forEach((m) => {
+    try { m.freeze(); } catch (e) { /* moving uv materials stay live */ }
+  });
+
+  new B.FxaaPostProcess("fxaa", 1.0, camera);
+
+  let time = 0;
+  const riverPositions = riverMesh.mesh.getVerticesData(B.VertexBuffer.PositionKind);
+  scene.onBeforeRenderObservable.add(() => {
+    const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
+    time += dt;
+    if (waterMat.diffuseTexture) waterMat.diffuseTexture.vOffset = time * 0.18;
+    const pos = riverMesh.base;
+    for (let i = 0; i < pos.length; i += 3) {
+      const wobble = Math.sin(time * 1.6 + pos[i] * 0.35 + pos[i + 2] * 0.25) * 0.045;
+      riverPositions[i] = pos[i];
+      riverPositions[i + 1] = pos[i + 1] + wobble;
+      riverPositions[i + 2] = pos[i + 2];
+    }
+    riverMesh.mesh.updateVerticesData(B.VertexBuffer.PositionKind, riverPositions, false, false);
+    banners.forEach((f, i) => {
+      f.rotation.z = Math.sin(time * 1.4 + i) * 0.12;
+    });
+    flock.forEach((s, i) => {
+      s.position.y = groundHeight(s.position.x, s.position.z) + Math.sin(time * 2 + i) * 0.03;
+    });
+    falls.forEach((f, i) => {
+      if (f.material && f.material.diffuseTexture) f.material.diffuseTexture.vOffset = -time * 0.9;
+    });
+    clouds.forEach((c, i) => {
+      c.position.x += dt * (0.35 + i * 0.05);
+      if (c.position.x > 48) c.position.x = -48;
+    });
+  });
+
+  spinBtn.addEventListener("click", () => {
+    const on = spinBtn.getAttribute("aria-pressed") !== "true";
+    spinBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    spinBtn.textContent = on ? "Pause spin" : "Spin";
+    camera.useAutoRotationBehavior = on;
+    if (on && camera.autoRotationBehavior) {
+      camera.autoRotationBehavior.idleRotationSpeed = 0.055;
+      camera.autoRotationBehavior.idleRotationWaitTime = 400;
+    }
+  });
+
+  window.addEventListener("keydown", (e) => {
+    const step = 0.06;
+    if (e.key === "ArrowLeft") { camera.alpha += step; e.preventDefault(); }
+    else if (e.key === "ArrowRight") { camera.alpha -= step; e.preventDefault(); }
+    else if (e.key === "ArrowUp") { camera.beta = Math.max(camera.lowerBetaLimit, camera.beta - step); e.preventDefault(); }
+    else if (e.key === "ArrowDown") { camera.beta = Math.min(camera.upperBetaLimit, camera.beta + step); e.preventDefault(); }
+  });
+
+  let shown = false;
+  scene.onAfterRenderObservable.add(() => {
+    if (shown) return;
+    shown = true;
+    boot.classList.add("hide");
+    setTimeout(() => { boot.style.display = "none"; }, 500);
+  });
+  engine.runRenderLoop(() => scene.render());
+  window.__cam = camera;
+  window.addEventListener("resize", () => engine.resize());
+})();
+</script>
+</body>
+</html>

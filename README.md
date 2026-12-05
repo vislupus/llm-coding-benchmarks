@@ -32,8 +32,9 @@ Testing different LLMs to do software tasks
 | **Gemini 3 flash**    | **3/10** |
 | **Gemini 2.5**        | **1/10** |
 | **Gemma 4 31B**       | **2/10** |
+| **ChatGPT 6.2 Astra** | **10/10** |
 | **ChatGPT 6.1**       | **10/10** |
-| **ChatGPT 6**         | **8/10** |
+| **ChatGPT 6 Astra**   | **8/10** |
 | **ChatGPT 5.6**       | **5/10** |
 | **ChatGPT 5.5**       | **2/10** |
 | **ChatGPT 5.4**       | **6/10** |
@@ -52,6 +53,7 @@ Testing different LLMs to do software tasks
 | **Grok 4.3**          | **3/10** |
 | **Grok 4.2**          | **4/10** |
 | **Grok 4.1**          | **1/10** |
+| **Claude Fable 5.2**  | **9/10** |
 | **Claude Fable 5.1**  | **8/10** |
 | **Claude Fable 5**    | **8/10** |
 | **Claude Opus 5.5**   | **10/10** |
@@ -69,6 +71,7 @@ Testing different LLMs to do software tasks
 | **Glm 5**             | **3/10** |
 | **Glm 4.7**           | **2/10** |
 | **Glm 4.6**           | **2/10** |
+| **Kimi K3.1**         | **6/10** |
 | **Kimi K3**           | **7/10** |
 | **Kimi K2.7 code**    | **1/10** |
 | **Kimi K2.6**         | **7/10** |
@@ -132,6 +135,7 @@ Testing different LLMs to do software tasks
 | **Gemini 3 flash**    | **3/10** |
 | **Gemini 2.5**        | **2/10** |
 | **Gemma 4 31B**       | **1/10** |
+| **ChatGPT 6.2 Astra** | **10/10** |
 | **ChatGPT 6.1**       | **10/10** |
 | **ChatGPT 6**         | **9/10** |
 | **ChatGPT 5.6**       | **6/10** |
@@ -146,12 +150,13 @@ Testing different LLMs to do software tasks
 | **ChatGPT 4o**        | **2/10** |
 | **ChatGPT 3.5**       | **2/10** |
 | **GPT-OSS-120b**      | **1/10** |
-| **Grok 4.7**          | **0/10** |
+| **Grok 4.7**          | **6/10** |
 | **Grok 4.6**          | **7/10** |
 | **Grok 4.5**          | **4/10** |
 | **Grok 4.3**          | **3/10** |
 | **Grok 4.2**          | **1/10** |
 | **Grok 4.1**          | **3/10** |
+| **Claude Fable 5.2**  | **10/10** |
 | **Claude Fable 5.1**  | **10/10** |
 | **Claude Fable 5**    | **7/10** |
 | **Claude Opus 5.5**   | **10/10** |
@@ -169,6 +174,7 @@ Testing different LLMs to do software tasks
 | **Glm 5**             | **1/10** |
 | **Glm 4.7**           | **3/10** |
 | **Glm 4.6**           | **3/10** |
+| **Kimi K3.1**         | **1/10** |
 | **Kimi K3**           | **6/10** |
 | **Kimi K2.7 code**    | **5/10** |
 | **Kimi K2.6**         | **1/10** |
@@ -232,6 +238,7 @@ Testing different LLMs to do software tasks
 | **Gemini 3 flash**    | **1/10** |
 | **Gemini 2.5**        | **1/10** |
 | **Gemma 4 31B**       | **1/10** |
+| **ChatGPT 6.2 Astra** | **10/10** |
 | **ChatGPT 6.1**       | **8/10** |
 | **ChatGPT 6**         | **8/10** |
 | **ChatGPT 5.6**       | **9/10** |
@@ -246,12 +253,13 @@ Testing different LLMs to do software tasks
 | **ChatGPT 4o**        | **1/10** |
 | **ChatGPT 3.5**       | **1/10** |
 | **GPT-OSS-120b**      | **1/10** |
-| **Grok 4.7**          | **0/10** |
+| **Grok 4.7**          | **8/10** |
 | **Grok 4.6**          | **8/10** |
 | **Grok 4.5**          | **7/10** |
 | **Grok 4.3**          | **1/10** |
 | **Grok 4.2**          | **1/10** |
 | **Grok 4.1**          | **2/10** |
+| **Claude Fable 5.2**  | **10/10** |
 | **Claude Fable 5.1**  | **10/10** |
 | **Claude Fable 5**    | **9/10** |
 | **Claude Opus 5.5**   | **10/10** |
@@ -269,6 +277,7 @@ Testing different LLMs to do software tasks
 | **Glm 5**             | **3/10** |
 | **Glm 4.7**           | **1/10** |
 | **Glm 4.6**           | **1/10** |
+| **Kimi K3.1**         | **8/10** |
 | **Kimi K3**           | **8/10** |
 | **Kimi K2.7 code**    | **5/10** |
 | **Kimi K2.6**         | **5/10** |
@@ -332,6 +341,7 @@ Testing different LLMs to do software tasks
 | **Gemini 3 flash**    | **3/10** |
 | **Gemini 2.5**        | **1/10** |
 | **Gemma 4 31B**       | **2/10** |
+| **ChatGPT 6.2 Astra** | **10/10** |
 | **ChatGPT 6.1**       | **10/10** |
 | **ChatGPT 6**         | **8/10** |
 | **ChatGPT 5.6**       | **9/10** |
@@ -346,12 +356,13 @@ Testing different LLMs to do software tasks
 | **ChatGPT 4o**        | **1/10** |
 | **ChatGPT 3.5**       | **1/10** |
 | **GPT-OSS-120b**      | **1/10** |
-| **Grok 4.7**          | **0/10** |
+| **Grok 4.7**          | **7/10** |
 | **Grok 4.6**          | **10/10** |
 | **Grok 4.5**          | **10/10** |
 | **Grok 4.3**          | **2/10** |
 | **Grok 4.2**          | **3/10** |
 | **Grok 4.1**          | **1/10** |
+| **Claude Fable 5.2**  | **9/10** |
 | **Claude Fable 5.1**  | **9/10** |
 | **Claude Fable 5**    | **8/10** |
 | **Claude Opus 5.5**   | **10/10** |
@@ -369,6 +380,7 @@ Testing different LLMs to do software tasks
 | **Glm 5**             | **6/10** |
 | **Glm 4.7**           | **1/10** |
 | **Glm 4.6**           | **2/10** |
+| **Kimi K3.1**         | **4/10** |
 | **Kimi K3**           | **7/10** |
 | **Kimi K2.7 code**    | **5/10** |
 | **Kimi K2.6**         | **1/10** |
@@ -378,7 +390,7 @@ Testing different LLMs to do software tasks
 | **Deepseek 4 flash**  | **6/10** |
 | **Deepseek 4**        | **3/10** |
 | **Deepseek 3.2**      | **3/10** |
-| **Мinimax m3.1**      | **0/10** |
+| **Мinimax m3.1**      | **6/10** |
 | **Мinimax m3**        | **5/10** |
 | **Мinimax m2.7**      | **1/10** |
 | **Мinimax m2.5**      | **5/10** |
@@ -432,6 +444,7 @@ Testing different LLMs to do software tasks
 | **Gemini 3 flash**    | **1/10** |
 | **Gemini 2.5**        | **1/10** |
 | **Gemma 4 31B**       | **1/10** |
+| **ChatGPT 6.2 Astra** | **10/10** |
 | **ChatGPT 6.1**       | **9/10** |
 | **ChatGPT 6**         | **8/10** |
 | **ChatGPT 5.6**       | **1/10** |
@@ -452,6 +465,7 @@ Testing different LLMs to do software tasks
 | **Grok 4.3**          | **2/10** |
 | **Grok 4.2**          | **1/10** |
 | **Grok 4.1**          | **2/10** |
+| **Claude Fable 5.2**  | **10/10** |
 | **Claude Fable 5.1**  | **9/10** |
 | **Claude Fable 5**    | **6/10** |
 | **Claude Opus 5.5**   | **8/10** |
@@ -469,6 +483,7 @@ Testing different LLMs to do software tasks
 | **Glm 5**             | **2/10** |
 | **Glm 4.7**           | **2/10** |
 | **Glm 4.6**           | **2/10** |
+| **Kimi K3.1**         | **0/10** |
 | **Kimi K3**           | **5/10** |
 | **Kimi K2.7 code**    | **1/10** |
 | **Kimi K2.6**         | **2/10** |
@@ -478,7 +493,7 @@ Testing different LLMs to do software tasks
 | **Deepseek 4 flash**  | **2/10** |
 | **Deepseek 4**        | **0/10** |
 | **Deepseek 3.2**      | **0/10** |
-| **Мinimax m3.1**      | **0/10** |
+| **Мinimax m3.1**      | **7/10** |
 | **Мinimax m3**        | **1/10** |
 | **Мinimax m2.7**      | **2/10** |
 | **Мinimax m2.5**      | **2/10** |
@@ -532,8 +547,9 @@ Testing different LLMs to do software tasks
 | **Gemini 3 flash**    | **3/10** |
 | **Gemini 2.5**        | **3/10** |
 | **Gemma 4 31B**       | **2/10** |
+| **ChatGPT 6.2 Astra** | **8/10** |
 | **ChatGPT 6.1**       | **8/10** |
-| **ChatGPT 6**         | **8/10** |
+| **ChatGPT 6 Astra**   | **8/10** |
 | **ChatGPT 5.6**       | **6/10** |
 | **ChatGPT 5.5**       | **4/10** |
 | **ChatGPT 5.4**       | **3/10** |
@@ -552,6 +568,7 @@ Testing different LLMs to do software tasks
 | **Grok 4.3**          | **3/10** |
 | **Grok 4.2**          | **4/10** |
 | **Grok 4.1**          | **2/10** |
+| **Claude Fable 5.2**  | **9/10** |
 | **Claude Fable 5.1**  | **7/10** |
 | **Claude Fable 5**    | **7/10** |
 | **Claude Opus 5.5**   | **9/10** |
@@ -569,6 +586,7 @@ Testing different LLMs to do software tasks
 | **Glm 5**             | **4/10** |
 | **Glm 4.7**           | **3/10** |
 | **Glm 4.6**           | **2/10** |
+| **Kimi K3.1**         | **6/10** |
 | **Kimi K3**           | **5/10** |
 | **Kimi K2.7 code**    | **4/10** |
 | **Kimi K2.6**         | **4/10** |
@@ -632,8 +650,9 @@ Testing different LLMs to do software tasks
 | **Gemini 3 flash**    | **4/10** |
 | **Gemini 2.5**        | **3/10** |
 | **Gemma 4 31B**       | **3/10** |
+| **ChatGPT 6.2 Astra** | **10/10** |
 | **ChatGPT 6.1**       | **10/10** |
-| **ChatGPT 6**         | **10/10** |
+| **ChatGPT 6 Astra**   | **10/10** |
 | **ChatGPT 5.6**       | **7/10** |
 | **ChatGPT 5.5**       | **6/10** |
 | **ChatGPT 5.4**       | **3/10** |
@@ -646,12 +665,13 @@ Testing different LLMs to do software tasks
 | **ChatGPT 4o**        | **2/10** |
 | **ChatGPT 3.5**       | **2/10** |
 | **GPT-OSS-120b**      | **2/10** |
-| **Grok 4.7**          | **0/10** |
+| **Grok 4.7**          | **5/10** |
 | **Grok 4.6**          | **5/10** |
 | **Grok 4.5**          | **6/10** |
 | **Grok 4.3**          | **4/10** |
 | **Grok 4.2**          | **3/10** |
 | **Grok 4.1**          | **3/10** |
+| **Claude Fable 5.2**  | **10/10** |
 | **Claude Fable 5.1**  | **9/10** |
 | **Claude Fable 5**    | **8/10** |
 | **Claude Opus 5.5**   | **9/10** |
@@ -669,6 +689,7 @@ Testing different LLMs to do software tasks
 | **Glm 5**             | **4/10** |
 | **Glm 4.7**           | **3/10** |
 | **Glm 4.6**           | **2/10** |
+| **Kimi K3.1**         | **7/10** |
 | **Kimi K3**           | **6/10** |
 | **Kimi K2.7 code**    | **4/10** |
 | **Kimi K2.6**         | **3/10** |
@@ -732,8 +753,9 @@ Testing different LLMs to do software tasks
 | **Gemini 3 flash**    | **2/10** |
 | **Gemini 2.5**        | **2/10** |
 | **Gemma 4 31B**       | **3/10** |
+| **ChatGPT 6.2 Astra** | **10/10** |
 | **ChatGPT 6.1**       | **10/10** |
-| **ChatGPT 6**         | **10/10** |
+| **ChatGPT 6 Astra**   | **10/10** |
 | **ChatGPT 5.6**       | **7/10** |
 | **ChatGPT 5.5**       | **5/10** |
 | **ChatGPT 5.4**       | **4/10** |
@@ -746,12 +768,13 @@ Testing different LLMs to do software tasks
 | **ChatGPT 4o**        | **1/10** |
 | **ChatGPT 3.5**       | **1/10** |
 | **GPT-OSS-120b**      | **1/10** |
-| **Grok 4.7**          | **0/10** |
+| **Grok 4.7**          | **6/10** |
 | **Grok 4.6**          | **6/10** |
 | **Grok 4.5**          | **6/10** |
 | **Grok 4.3**          | **3/10** |
 | **Grok 4.2**          | **4/10** |
 | **Grok 4.1**          | **2/10** |
+| **Claude Fable 5.2**  | **9/10** |
 | **Claude Fable 5.1**  | **8/10** |
 | **Claude Fable 5**    | **8/10** |
 | **Claude Opus 5.5**   | **9/10** |
@@ -769,6 +792,7 @@ Testing different LLMs to do software tasks
 | **Glm 5**             | **4/10** |
 | **Glm 4.7**           | **4/10** |
 | **Glm 4.6**           | **1/10** |
+| **Kimi K3.1**         | **7/10** |
 | **Kimi K3**           | **7/10** |
 | **Kimi K2.7 code**    | **5/10** |
 | **Kimi K2.6**         | **4/10** |
@@ -832,8 +856,9 @@ Testing different LLMs to do software tasks
 | **Gemini 3 flash**    | **1/10** |
 | **Gemini 2.5**        | **1/10** |
 | **Gemma 4 31B**       | **1/10** |
+| **ChatGPT 6.2 Astra** | **0/10** |
 | **ChatGPT 6.1**       | **10/10** |
-| **ChatGPT 6**         | **9/10** |
+| **ChatGPT 6 Astra**   | **9/10** |
 | **ChatGPT 5.6**       | **6/10** |
 | **ChatGPT 5.5**       | **5/10** |
 | **ChatGPT 5.4**       | **1/10** |
@@ -852,6 +877,7 @@ Testing different LLMs to do software tasks
 | **Grok 4.3**          | **1/10** |
 | **Grok 4.2**          | **1/10** |
 | **Grok 4.1**          | **1/10** |
+| **Claude Fable 5.2**  | **0/10** |
 | **Claude Fable 5.1**  | **10/10** |
 | **Claude Fable 5**    | **8/10** |
 | **Claude Opus 5.5**   | **9/10** |
@@ -869,6 +895,7 @@ Testing different LLMs to do software tasks
 | **Glm 5**             | **1/10** |
 | **Glm 4.7**           | **1/10** |
 | **Glm 4.6**           | **1/10** |
+| **Kimi K3.1**         | **0/10** |
 | **Kimi K3**           | **7/10** |
 | **Kimi K2.7 code**    | **1/10** |
 | **Kimi K2.6**         | **1/10** |
@@ -932,8 +959,9 @@ Testing different LLMs to do software tasks
 | **Gemini 3 flash**    | **2/10** |
 | **Gemini 2.5**        | **1/10** |
 | **Gemma 4 31B**       | **1/10** |
+| **ChatGPT 6.2 Astra** | **8/10** |
 | **ChatGPT 6.1**       | **6/10** |
-| **ChatGPT 6**         | **6/10** |
+| **ChatGPT 6 Astra**   | **6/10** |
 | **ChatGPT 5.6**       | **1/10** |
 | **ChatGPT 5.5**       | **3/10** |
 | **ChatGPT 5.4**       | **1/10** |
@@ -946,12 +974,13 @@ Testing different LLMs to do software tasks
 | **ChatGPT 4o**        | **1/10** |
 | **ChatGPT 3.5**       | **1/10** |
 | **GPT-OSS-120b**      | **2/10** |
-| **Grok 4.7**          | **0/10** |
+| **Grok 4.7**          | **6/10** |
 | **Grok 4.6**          | **6/10** |
 | **Grok 4.5**          | **3/10** |
 | **Grok 4.3**          | **1/10** |
 | **Grok 4.2**          | **1/10** |
 | **Grok 4.1**          | **1/10** |
+| **Claude Fable 5.2**  | **8/10** |
 | **Claude Fable 5.1**  | **8/10** |
 | **Claude Fable 5**    | **4/10** |
 | **Claude Opus 5.5**   | **8/10** |
@@ -969,6 +998,7 @@ Testing different LLMs to do software tasks
 | **Glm 5**             | **1/10** |
 | **Glm 4.7**           | **1/10** |
 | **Glm 4.6**           | **1/10** |
+| **Kimi K3.1**         | **1/10** |
 | **Kimi K3**           | **5/10** |
 | **Kimi K2.7 code**    | **2/10** |
 | **Kimi K2.6**         | **2/10** |
@@ -978,7 +1008,7 @@ Testing different LLMs to do software tasks
 | **Deepseek 4 flash**  | **1/10** |
 | **Deepseek 4**        | **1/10** |
 | **Deepseek 3.2**      | **2/10** |
-| **Мinimax m3.1**      | **0/10** |
+| **Мinimax m3.1**      | **7/10** |
 | **Мinimax m3**        | **2/10** |
 | **Мinimax m2.7**      | **1/10** |
 | **Мinimax m2.5**      | **1/10** |
@@ -1032,8 +1062,9 @@ Testing different LLMs to do software tasks
 | **Gemini 3 flash**    | **2/10** |
 | **Gemini 2.5**        | **5/10** |
 | **Gemma 4 31B**       | **4/10** |
+| **ChatGPT 6.2 Astra** | **10/10** |
 | **ChatGPT 6.1**       | **10/10** |
-| **ChatGPT 6**         | **8/10** |
+| **ChatGPT 6 Astra**   | **8/10** |
 | **ChatGPT 5.6**       | **5/10** |
 | **ChatGPT 5.5**       | **4/10** |
 | **ChatGPT 5.4**       | **3/10** |
@@ -1046,12 +1077,13 @@ Testing different LLMs to do software tasks
 | **ChatGPT 4o**        | **1/10** |
 | **ChatGPT 3.5**       | **2/10** |
 | **GPT-OSS-120b**      | **3/10** |
-| **Grok 4.7**          | **0/10** |
+| **Grok 4.7**          | **6/10** |
 | **Grok 4.6**          | **6/10** |
 | **Grok 4.5**          | **9/10** |
 | **Grok 4.3**          | **3/10** |
 | **Grok 4.2**          | **3/10** |
 | **Grok 4.1**          | **2/10** |
+| **Claude Fable 5.2**  | **10/10** |
 | **Claude Fable 5.1**  | **8/10** |
 | **Claude Fable 5**    | **8/10** |
 | **Claude Opus 5.5**   | **9/10** |
@@ -1069,6 +1101,7 @@ Testing different LLMs to do software tasks
 | **Glm 5**             | **6/10** |
 | **Glm 4.7**           | **5/10** |
 | **Glm 4.6**           | **3/10** |
+| **Kimi K3.1**         | **8/10** |
 | **Kimi K3**           | **5/10** |
 | **Kimi K2.7 code**    | **4/10** |
 | **Kimi K2.6**         | **1/10** |
@@ -1132,8 +1165,9 @@ Testing different LLMs to do software tasks
 | **Gemini 3 flash**    | **1/10** |
 | **Gemini 2.5**        | **1/10** |
 | **Gemma 4 31B**       | **2/10** |
+| **ChatGPT 6.2 Astra** | **9/10** |
 | **ChatGPT 6.1**       | **7/10** |
-| **ChatGPT 6**         | **9/10** |
+| **ChatGPT 6 Astra**   | **9/10** |
 | **ChatGPT 5.6**       | **3/10** |
 | **ChatGPT 5.5**       | **1/10** |
 | **ChatGPT 5.4**       | **1/10** |
@@ -1146,12 +1180,13 @@ Testing different LLMs to do software tasks
 | **ChatGPT 4o**        | **1/10** |
 | **ChatGPT 3.5**       | **0/10** |
 | **GPT-OSS-120b**      | **1/10** |
-| **Grok 4.7**          | **0/10** |
+| **Grok 4.7**          | **4/10** |
 | **Grok 4.6**          | **4/10** |
 | **Grok 4.5**          | **4/10** |
 | **Grok 4.3**          | **2/10** |
 | **Grok 4.2**          | **1/10** |
 | **Grok 4.1**          | **1/10** |
+| **Claude Fable 5.2**  | **8/10** |
 | **Claude Fable 5.1**  | **9/10** |
 | **Claude Fable 5**    | **6/10** |
 | **Claude Opus 5.5**   | **8/10** |
@@ -1169,6 +1204,7 @@ Testing different LLMs to do software tasks
 | **Glm 5**             | **1/10** |
 | **Glm 4.7**           | **1/10** |
 | **Glm 4.6**           | **1/10** |
+| **Kimi K3.1**         | **6/10** |
 | **Kimi K3**           | **5/10** |
 | **Kimi K2.7 code**    | **2/10** |
 | **Kimi K2.6**         | **3/10** |

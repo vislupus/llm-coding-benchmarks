@@ -1,0 +1,3479 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>XENOA — a WebXR exploration of the luminous waste</title>
+<style>
+  :root{
+    --ink:#dff4f6; --dim:#7f9aa6; --edge:rgba(120,220,230,.22);
+    --cyan:#63e6e0; --amber:#ffc06a; --deep:#05090f;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--deep);color:var(--ink);overflow:hidden;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+  #shell{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+    background:radial-gradient(ellipse at 50% 42%,rgba(18,38,52,.92),rgba(3,6,11,.97) 70%);
+    transition:opacity .6s ease;z-index:10}
+  #shell.gone{opacity:0;pointer-events:none}
+  .card{width:min(760px,92vw);border:1px solid var(--edge);background:rgba(6,12,18,.72);
+    padding:34px 38px 30px;box-shadow:0 0 70px rgba(40,180,200,.09) inset,0 24px 80px rgba(0,0,0,.6);
+    backdrop-filter:blur(3px)}
+  h1{margin:0 0 6px;font-size:clamp(34px,6vw,62px);letter-spacing:.30em;font-weight:600;
+    color:#eafcff;text-shadow:0 0 34px rgba(90,230,235,.45)}
+  .sub{color:var(--cyan);letter-spacing:.34em;font-size:12px;margin-bottom:22px;opacity:.85}
+  p{line-height:1.65;color:#b9d3d9;font-size:14px;margin:0 0 14px}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:10px 26px;margin:18px 0 22px;
+    border-top:1px solid var(--edge);border-bottom:1px solid var(--edge);padding:16px 0}
+  .cols div{font-size:12.5px;color:#9db9c2;letter-spacing:.04em}
+  .cols b{color:#e8feff;font-weight:600;letter-spacing:.10em;margin-right:8px}
+  button{pointer-events:auto;cursor:pointer;font:inherit;font-size:14px;letter-spacing:.28em;
+    color:#04161a;background:linear-gradient(180deg,#7ef0ea,#38b7bd);border:0;padding:15px 34px;
+    border-radius:2px;box-shadow:0 0 28px rgba(70,220,215,.4);transition:transform .15s,box-shadow .2s}
+  button:hover{transform:translateY(-2px);box-shadow:0 0 44px rgba(90,240,235,.62)}
+  button:disabled{filter:grayscale(.7) brightness(.7);cursor:default}
+  #status{margin-top:18px;font-size:12.5px;color:var(--amber);line-height:1.7;min-height:20px}
+  .foot{margin-top:20px;font-size:11px;color:#5d7680;letter-spacing:.12em}
+  #ready{display:none}
+  #hint2{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:9;
+    font-size:12px;letter-spacing:.22em;color:#8fd8dd;opacity:.55;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="gfx"></canvas>
+
+<div id="shell">
+  <div class="card">
+    <h1>XENOA</h1>
+    <div class="sub">A WEBXR EXPEDITION TO THE LUMINOUS WASTE</div>
+    <p>Two suns hang over a shelf of glass and spore-marsh. Something here was shaped,
+       and then left. Walk the terraces, enter the hollow caves, wake the altars, and
+       recover the ten resonance tablets that remember the people who came before.</p>
+    <div class="cols">
+      <div><b>LEFT STICK</b>move</div>
+      <div><b>RIGHT STICK</b>snap turn</div>
+      <div><b>TRIGGER</b>grab / release</div>
+      <div><b>GRIP</b>field log</div>
+      <div><b>A</b>teleport / place tablet</div>
+      <div><b>LEFT TRIGGER</b>resonance scan</div>
+      <div><b>B</b>drop</div>
+      <div><b>HEADSET</b>look</div>
+    </div>
+    <button id="enter">ENTER THE WASTE</button>
+    <div id="status">preparing the world…</div>
+    <div class="foot">pure webgl2 + webxr · no libraries · no assets · headset required</div>
+  </div>
+</div>
+
+<div id="ready" style="display:none"></div>
+<div id="hint2">AUDIO AND ROOM-SCALE ARE SUPPORTED · HEADSET REQUIRED</div>
+
+<script type="module">
+/* ===========================================================================
+   part 2 — maths, noise, deterministic RNG
+   =========================================================================== */
+
+const PI = Math.PI, TAU = PI * 2, DEG = PI / 180;
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+const smoothstep = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+const mix3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+/* Palette colours (sky, fog) are authored as display-space values, but the
+   renderer works in linear light. Converting them once here keeps the fog
+   from bleaching the world out to a pale grey wash. */
+const toLinear = (c) => [c[0] * c[0], c[1] * c[1], c[2] * c[2]];
+
+/* ---------------------------------------------------------------- random */
+function mulberry(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* ----------------------------------------------------------------- noise */
+function hash2(x, y) {
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function hash3(x, y, z) {
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 2147483647);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function vnoise2(x, y) {
+  const ix = Math.floor(x), iy = Math.floor(y);
+  const fx = x - ix, fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+  const a = hash2(ix, iy), b = hash2(ix + 1, iy), c = hash2(ix, iy + 1), d = hash2(ix + 1, iy + 1);
+  return lerp(lerp(a, b, ux), lerp(c, d, ux), uy);
+}
+function vnoise3(x, y, z) {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+  const fx = x - ix, fy = y - iy, fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy), uz = fz * fz * (3 - 2 * fz);
+  const n = (a, b, c) => hash3(ix + a, iy + b, iz + c);
+  const x00 = lerp(n(0, 0, 0), n(1, 0, 0), ux), x10 = lerp(n(0, 1, 0), n(1, 1, 0), ux);
+  const x01 = lerp(n(0, 0, 1), n(1, 0, 1), ux), x11 = lerp(n(0, 1, 1), n(1, 1, 1), ux);
+  return lerp(lerp(x00, x10, uy), lerp(x01, x11, uy), uz);
+}
+function fbm2(x, y, oct, lac, gain) {
+  lac = lac || 2.03; gain = gain || 0.5;
+  let a = 0.5, f = 1, s = 0, n = 0;
+  for (let i = 0; i < oct; i++) { s += a * vnoise2(x * f, y * f); n += a; a *= gain; f *= lac; }
+  return s / n;
+}
+function fbm3(x, y, z, oct, lac, gain) {
+  lac = lac || 2.07; gain = gain || 0.5;
+  let a = 0.5, f = 1, s = 0, n = 0;
+  for (let i = 0; i < oct; i++) { s += a * vnoise3(x * f, y * f, z * f); n += a; a *= gain; f *= lac; }
+  return s / n;
+}
+function ridged2(x, y, oct) {
+  let a = 0.5, f = 1, s = 0, n = 0;
+  for (let i = 0; i < oct; i++) {
+    const v = 1 - Math.abs(vnoise2(x * f, y * f) * 2 - 1);
+    s += a * v * v; n += a; a *= 0.52; f *= 2.07;
+  }
+  return s / n;
+}
+
+/* ---------------------------------------------------------------- mat4 */
+function m4() { return new Float32Array(16); }
+function m4identity(o) {
+  o = o || new Float32Array(16);
+  o[0] = 1; o[1] = 0; o[2] = 0; o[3] = 0; o[4] = 0; o[5] = 1; o[6] = 0; o[7] = 0;
+  o[8] = 0; o[9] = 0; o[10] = 1; o[11] = 0; o[12] = 0; o[13] = 0; o[14] = 0; o[15] = 1;
+  return o;
+}
+function m4mul(a, b, o) {
+  o = o || new Float32Array(16);
+  for (let c = 0; c < 4; c++) {
+    const b0 = b[c * 4], b1 = b[c * 4 + 1], b2 = b[c * 4 + 2], b3 = b[c * 4 + 3];
+    o[c * 4] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+    o[c * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+    o[c * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+    o[c * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+  }
+  return o;
+}
+function m4perspective(fovy, aspect, near, far, o) {
+  o = o || new Float32Array(16);
+  const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+  o.fill(0);
+  o[0] = f / aspect; o[5] = f; o[10] = (far + near) * nf; o[11] = -1; o[14] = 2 * far * near * nf;
+  return o;
+}
+function m4ortho(l, r, b, t, n, f, o) {
+  o = o || new Float32Array(16);
+  o.fill(0);
+  o[0] = 2 / (r - l); o[5] = 2 / (t - b); o[10] = -2 / (f - n); o[15] = 1;
+  o[12] = -(r + l) / (r - l); o[13] = -(t + b) / (t - b); o[14] = -(f + n) / (f - n);
+  return o;
+}
+function m4lookAt(eye, center, up, o) {
+  o = o || new Float32Array(16);
+  const z = norm3([eye[0] - center[0], eye[1] - center[1], eye[2] - center[2]]);
+  const x = norm3(cross3(up, z));
+  const y = cross3(z, x);
+  o[0] = x[0]; o[1] = y[0]; o[2] = z[0]; o[3] = 0;
+  o[4] = x[1]; o[5] = y[1]; o[6] = z[1]; o[7] = 0;
+  o[8] = x[2]; o[9] = y[2]; o[10] = z[2]; o[11] = 0;
+  o[12] = -(x[0] * eye[0] + x[1] * eye[1] + x[2] * eye[2]);
+  o[13] = -(y[0] * eye[0] + y[1] * eye[1] + y[2] * eye[2]);
+  o[14] = -(z[0] * eye[0] + z[1] * eye[1] + z[2] * eye[2]);
+  o[15] = 1;
+  return o;
+}
+function m4translate(x, y, z, o) { o = m4identity(o); o[12] = x; o[13] = y; o[14] = z; return o; }
+function m4scale(x, y, z, o) { o = m4identity(o); o[0] = x; o[5] = y; o[10] = z; return o; }
+function m4rotY(a, o) {
+  o = m4identity(o); const c = Math.cos(a), s = Math.sin(a);
+  o[0] = c; o[2] = -s; o[8] = s; o[10] = c; return o;
+}
+function m4rotX(a, o) {
+  o = m4identity(o); const c = Math.cos(a), s = Math.sin(a);
+  o[5] = c; o[6] = s; o[9] = -s; o[10] = c; return o;
+}
+function m4rotZ(a, o) {
+  o = m4identity(o); const c = Math.cos(a), s = Math.sin(a);
+  o[0] = c; o[1] = s; o[4] = -c + c, o[4] = -s; o[5] = c; return o;
+}
+/* compose TRS with yaw/pitch/roll (radians) */
+function m4compose(px, py, pz, yaw, pitch, roll, sx, sy, sz, o) {
+  o = o || new Float32Array(16);
+  const cy = Math.cos(yaw), sy_ = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const cr = Math.cos(roll), sr = Math.sin(roll);
+  // R = Ry * Rx * Rz
+  const m00 = cy * cr + sy_ * sp * sr, m01 = -cy * sr + sy_ * sp * cr, m02 = sy_ * cp;
+  const m10 = cp * sr, m11 = cp * cr, m12 = -sp;
+  const m20 = -sy_ * cr + cy * sp * sr, m21 = sy_ * sr + cy * sp * cr, m22 = cy * cp;
+  o[0] = m00 * sx; o[1] = m10 * sx; o[2] = m20 * sx; o[3] = 0;
+  o[4] = m01 * sy; o[5] = m11 * sy; o[6] = m21 * sy; o[7] = 0;
+  o[8] = m02 * sz; o[9] = m12 * sz; o[10] = m22 * sz; o[11] = 0;
+  o[12] = px; o[13] = py; o[14] = pz; o[15] = 1;
+  return o;
+}
+function m4invert(m, o) {
+  o = o || new Float32Array(16);
+  const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3], a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7],
+    a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11], a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+  const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10,
+    b03 = a01 * a12 - a02 * a11, b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12,
+    b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30, b08 = a20 * a33 - a23 * a30,
+    b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
+  let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (!det) return m4identity(o);
+  det = 1 / det;
+  o[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+  o[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+  o[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+  o[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+  o[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
+  o[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+  o[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
+  o[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+  o[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+  o[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+  o[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+  o[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+  o[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
+  o[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+  o[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
+  o[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+  return o;
+}
+function m4transpose(m, o) {
+  o = o || new Float32Array(16);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) o[i * 4 + j] = m[j * 4 + i];
+  return o;
+}
+function m4transformPoint(m, p) {
+  const x = p[0], y = p[1], z = p[2];
+  const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+  return [
+    (m[0] * x + m[4] * y + m[8] * z + m[12]) / w,
+    (m[1] * x + m[5] * y + m[9] * z + m[13]) / w,
+    (m[2] * x + m[6] * y + m[10] * z + m[14]) / w
+  ];
+}
+function m4transformDir(m, p) {
+  const x = p[0], y = p[1], z = p[2];
+  return [m[0] * x + m[4] * y + m[8] * z, m[1] * x + m[5] * y + m[9] * z, m[2] * x + m[6] * y + m[10] * z];
+}
+
+/* ----------------------------------------------------------------- vec3 */
+const cross3 = (a, b) => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0]
+];
+function norm3(a) {
+  const l = Math.hypot(a[0], a[1], a[2]) || 1;
+  return [a[0] / l, a[1] / l, a[2] / l];
+}
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const len3 = (a) => Math.hypot(a[0], a[1], a[2]);
+function sub3(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+function add3(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+function scale3(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; }
+function rotY3(p, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return [p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c];
+}
+function rotX3(p, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return [p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c];
+}
+
+/* ------------------------------------------------------- quaternion (xyzw) */
+function qIdentity() { return [0, 0, 0, 1]; }
+function qMul(a, b) {
+  return [
+    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
+  ];
+}
+function qAxisAngle(ax, ang) {
+  const s = Math.sin(ang / 2);
+  return [ax[0] * s, ax[1] * s, ax[2] * s, Math.cos(ang / 2)];
+}
+function qRotate(q, v) {
+  const t = [2 * (q[1] * v[2] - q[2] * v[1]), 2 * (q[2] * v[0] - q[0] * v[2]), 2 * (q[0] * v[1] - q[1] * v[0])];
+  return [
+    v[0] + q[3] * t[0] + q[1] * t[2] - q[2] * t[1],
+    v[1] + q[3] * t[1] + q[2] * t[0] - q[0] * t[2],
+    v[2] + q[3] * t[2] + q[0] * t[1] - q[1] * t[0]
+  ];
+}
+function qFromMat4(m) {
+  // rotation only, column-major
+  const m00 = m[0], m01 = m[4], m02 = m[8];
+  const m10 = m[1], m11 = m[5], m12 = m[9];
+  const m20 = m[2], m21 = m[6], m22 = m[10];
+  const tr = m00 + m11 + m22;
+  if (tr > 0) {
+    const s = Math.sqrt(tr + 1) * 2;
+    return [(m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s];
+  } else if (m00 > m11 && m00 > m22) {
+    const s = Math.sqrt(1 + m00 - m11 - m22) * 2;
+    return [0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s];
+  } else if (m11 > m22) {
+    const s = Math.sqrt(1 + m11 - m00 - m22) * 2;
+    return [(m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s];
+  }
+  const s = Math.sqrt(1 + m22 - m00 - m11) * 2;
+  return [(m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s];
+}
+/* quaternion → 3x3 basis (columns x,y,z) for drawing */
+function qToMat3(q, o) {
+  o = o || new Float32Array(9);
+  const x = q[0], y = q[1], z = q[2], w = q[3];
+  const x2 = x + x, y2 = y + y, z2 = z + z;
+  const xx = x * x2, xy = x * y2, xz = x * z2;
+  const yy = y * y2, yz = y * z2, zz = z * z2;
+  const wx = w * x2, wy = w * y2, wz = w * z2;
+  o[0] = 1 - (yy + zz); o[1] = xy + wz; o[2] = xz - wy;
+  o[3] = xy - wz; o[4] = 1 - (xx + zz); o[5] = yz + wx;
+  o[6] = xz + wy; o[7] = yz - wx; o[8] = 1 - (xx + yy);
+  return o;
+}
+
+/* --------------------------------------------------- ray / geometry utils */
+function raySphere(ro, rd, center, radius) {
+  const ox = ro[0] - center[0], oy = ro[1] - center[1], oz = ro[2] - center[2];
+  const b = ox * rd[0] + oy * rd[1] + oz * rd[2];
+  const c = ox * ox + oy * oy + oz * oz - radius * radius;
+  const disc = b * b - c;
+  if (disc < 0) return -1;
+  const s = Math.sqrt(disc);
+  let t = -b - s;
+  if (t < 0) t = -b + s;
+  return t < 0 ? -1 : t;
+}
+function rayAABB(ro, rd, min, max) {
+  let tmin = -1e9, tmax = 1e9;
+  for (let i = 0; i < 3; i++) {
+    const inv = 1 / (rd[i] || 1e-9);
+    let t1 = (min[i] - ro[i]) * inv, t2 = (max[i] - ro[i]) * inv;
+    if (t1 > t2) { const t = t1; t1 = t2; t2 = t; }
+    tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+  }
+  if (tmax < Math.max(tmin, 0)) return -1;
+  return tmin > 0 ? tmin : tmax;
+}
+function segClosestPoint(p, a, b) {
+  const ab = sub3(b, a);
+  const l2 = dot3(ab, ab);
+  let t = l2 > 1e-9 ? dot3(sub3(p, a), ab) / l2 : 0;
+  t = clamp(t, 0, 1);
+  return { p: add3(a, scale3(ab, t)), t };
+}
+
+/* ===========================================================================
+   part 3 — the planet: biomes, terrain field, caves, ruins, artefacts
+   =========================================================================== */
+
+const WORLD_SEED = 20260404;
+const CHUNK = 32;            // metres per chunk
+const CHUNK_RES = 32;        // cells per chunk axis (1 m blocks)
+const CHUNK_V = CHUNK_RES + 1;
+
+/* ---------------------------------------------------------------- biomes */
+const BIOMES = [
+  {
+    id: 'glassfrost', name: 'GLASSFROST',
+    ground: [[0.21, 0.33, 0.50], [0.33, 0.50, 0.66], [0.13, 0.21, 0.37]],
+    rock: [0.28, 0.38, 0.52], cliff: [0.17, 0.24, 0.37],
+    fog: [0.44, 0.56, 0.74], fogD: 0.0052, ambient: [0.26, 0.34, 0.50], ambientI: 0.72,
+    sky: [0.26, 0.44, 0.78], snow: true,
+    flora: 'shard', floraCol: [0.42, 0.78, 1.0], floraDensity: 0.55, floraGlow: 0.70,
+    weather: 'snow', wind: [0.7, 0, 0.35], tint: [0.86, 0.94, 1.06]
+  },
+  {
+    id: 'emberwaste', name: 'EMBERWASTE',
+    ground: [[0.14, 0.07, 0.06], [0.27, 0.13, 0.08], [0.07, 0.04, 0.05]],
+    rock: [0.19, 0.11, 0.10], cliff: [0.10, 0.06, 0.07],
+    fog: [0.34, 0.16, 0.13], fogD: 0.0076, ambient: [0.34, 0.17, 0.12], ambientI: 0.60,
+    sky: [0.46, 0.18, 0.12],
+    flora: 'cinder', floraCol: [1.0, 0.34, 0.08], floraDensity: 0.30, floraGlow: 0.95,
+    weather: 'ash', wind: [0.5, 0, -0.6], tint: [1.08, 0.94, 0.88]
+  },
+  {
+    id: 'sporemarch', name: 'SPORE MARCH',
+    ground: [[0.11, 0.08, 0.15], [0.16, 0.12, 0.20], [0.05, 0.05, 0.10]],
+    rock: [0.13, 0.10, 0.18], cliff: [0.07, 0.06, 0.12],
+    fog: [0.24, 0.17, 0.36], fogD: 0.0088, ambient: [0.22, 0.17, 0.33], ambientI: 0.66,
+    sky: [0.17, 0.10, 0.32],
+    flora: 'mushroom', floraCol: [0.62, 0.30, 1.0], floraDensity: 1.25, floraGlow: 0.90,
+    weather: 'spores', wind: [0.2, 0, 0.15], tint: [0.98, 0.94, 1.06]
+  },
+  {
+    id: 'lumenwood', name: 'LUMENWOOD',
+    ground: [[0.05, 0.24, 0.19], [0.10, 0.34, 0.26], [0.03, 0.15, 0.15]],
+    rock: [0.13, 0.24, 0.26], cliff: [0.07, 0.16, 0.19],
+    fog: [0.11, 0.29, 0.29], fogD: 0.0070, ambient: [0.14, 0.32, 0.29], ambientI: 0.74,
+    sky: [0.07, 0.24, 0.33],
+    flora: 'stalk', floraCol: [0.16, 1.0, 0.66], floraDensity: 1.5, floraGlow: 1.05,
+    weather: 'mist', wind: [0.35, 0, 0.45], tint: [0.94, 1.04, 1.0]
+  },
+  {
+    id: 'crystalflats', name: 'CRYSTAL FLATS',
+    ground: [[0.42, 0.35, 0.26], [0.56, 0.47, 0.34], [0.28, 0.25, 0.21]],
+    rock: [0.34, 0.30, 0.24], cliff: [0.22, 0.20, 0.18],
+    fog: [0.62, 0.56, 0.48], fogD: 0.0034, ambient: [0.38, 0.35, 0.31], ambientI: 0.76,
+    sky: [0.40, 0.38, 0.58], snow: true,
+    flora: 'crystal', floraCol: [0.30, 0.72, 1.0], floraDensity: 0.65, floraGlow: 0.80,
+    weather: 'clear', wind: [0.6, 0, 0.2], tint: [1.02, 1.0, 0.98]
+  },
+  {
+    id: 'silentdunes', name: 'SILENT DUNES',
+    ground: [[0.44, 0.29, 0.14], [0.60, 0.43, 0.21], [0.30, 0.21, 0.13]],
+    rock: [0.32, 0.23, 0.16], cliff: [0.24, 0.18, 0.12],
+    fog: [0.66, 0.51, 0.36], fogD: 0.0042, ambient: [0.42, 0.33, 0.24], ambientI: 0.74,
+    sky: [0.55, 0.39, 0.25],
+    flora: 'reed', floraCol: [0.85, 0.68, 0.30], floraDensity: 0.42, floraGlow: 0.55,
+    weather: 'sand', wind: [0.85, 0, 0.45], tint: [1.06, 1.0, 0.92]
+  }
+];
+
+/* ------------------------------------------------------------ terrain field */
+function terrainHeight(x, z) {
+  const s = WORLD_SEED * 0.001;
+  // continental swell — the lowlands must actually get low, or the
+  // basin biomes (spore march, silent dunes) can never be reached
+  let h = 4 + fbm2((x + s) * 0.0042, (z - s) * 0.0042, 4) * 34;
+  // medium relief
+  h += fbm2((x - s) * 0.021, (z + s) * 0.021, 4) * 6.5;
+  // ridged mountains (north-west quadrant)
+  const ridgeMask = smoothstep(-40, 120, -x * 0.7 + z * 0.7);
+  h += ridged2(x * 0.0085 + 31, z * 0.0085 + 17, 4) * 26 * ridgeMask;
+  // dune ripples in the lowlands
+  const duneMask = smoothstep(24, 4, h);
+  h += Math.sin(x * 0.09 + fbm2(x * 0.01, z * 0.01, 2) * 7) * 1.1 * duneMask;
+  // the hollow basin at the origin: the starting plateau
+  const d0 = Math.hypot(x, z);
+  h = lerp(h, 22 + Math.sin(d0 * 0.012) * 1.2, smoothstep(64, 26, d0));
+  // broad marsh basins: carve shallow bowls where the moisture field peaks
+  const wet = fbm2((x + 900) * 0.0032, (z - 640) * 0.0032, 3);
+  h -= smoothstep(0.58, 0.80, wet) * 12;
+  // fine detail
+  h += (vnoise2(x * 0.33 + 5, z * 0.33 - 9) - 0.5) * 0.55;
+  return h;
+}
+
+function moistureAt(x, z) { return fbm2((x + 900) * 0.0032, (z - 640) * 0.0032, 3); }
+function heatAt(x, z) { return fbm2((x - 1500) * 0.0029, (z + 1200) * 0.0029, 3); }
+
+function biomeAt(x, z) {
+  const h = terrainHeight(x, z);
+  const m = moistureAt(x, z);
+  const t = heatAt(x, z);
+  // 0 glassfrost   — high and cold, glass sheets on the peaks
+  if (h > 33 && t < 0.42) return 0;
+  // 1 emberwaste   — very hot, cracked basalt
+  if (t > 0.54) return 1;
+  // 5 silent dunes — warm and dry, low ground
+  if (t > 0.40 && h < 28) return 5;
+  // 2 spore march  — wet lowland, fungal basins
+  if (m > 0.55 && h < 31) return 2;
+  // 3 lumenwood   — the glowing forest, wet uplands
+  if (m > 0.47) return 3;
+  // 4 crystal flats — the default temperate plateau
+  return 4;
+}
+
+/* blended ground colour for a terrain vertex */
+function groundColor(x, z, h, bi) {
+  const B = BIOMES[bi];
+  const n1 = fbm2(x * 0.035, z * 0.035, 2);
+  const n2 = vnoise2(x * 0.21 + 3, z * 0.21 - 7);
+  const n3 = vnoise2(x * 0.78 + 11, z * 0.78 - 5);
+  let c = mix3(B.ground[0], B.ground[1], n1);
+  c = mix3(c, B.ground[2], n2 * 0.45);
+  // metre-scale grain: keeps wide flats from reading as painted slabs
+  c = scale3(c, 0.86 + 0.28 * n3);
+  // slope -> rock
+  const e = 1.2;
+  const slope = Math.min(1, Math.hypot(
+    terrainHeight(x + e, z) - terrainHeight(x - e, z),
+    terrainHeight(x, z + e) - terrainHeight(x, z - e)) / (e * 2.6));
+  c = mix3(c, B.cliff, slope * 0.85);
+  // hollows darken
+  const hollow = smoothstep(26, 14, h);
+  c = mix3(c, scale3(c, 0.72), hollow * 0.45);
+  // only the cold biomes carry a snow cap on their high ground
+  if (B.snow) {
+    const alt = smoothstep(34, 50, h);
+    c = mix3(c, [0.80, 0.85, 0.92], alt * 0.62);
+  }
+  return c;
+}
+
+/* ------------------------------------------------------------------ caves */
+/* Each system is a node graph; tunnels are swept tubes. Node 0 is the mouth
+   that sits on the surface, the rest run deeper. */
+function buildCaves() {
+  const systems = [];
+  const defs = [
+    { name: 'THE HOLLOW LUNG', ox: -14, oz: -161, depth: 26, nodes: 9, spread: 46, seed: 11 },
+    { name: 'GLASSROOT CATACOMBS', ox: -170, oz: -115, depth: 34, nodes: 11, spread: 58, seed: 27 },
+    { name: 'THE SUNKEN CHOIR', ox: 227, oz: 152, depth: 30, nodes: 10, spread: 52, seed: 43 }
+  ];
+  for (const d of defs) {
+    const rnd = mulberry(WORLD_SEED + d.seed);
+    const groundY = Math.floor(terrainHeight(d.ox, d.oz));
+    const nodes = [];
+    nodes.push({ p: [d.ox, groundY - 2.2, d.oz], r: 2.5, mouth: true });
+    for (let i = 1; i < d.nodes; i++) {
+      const a = rnd() * TAU;
+      const rad = d.spread * (0.25 + rnd() * 0.75);
+      const x = d.ox + Math.cos(a) * rad + (rnd() - 0.5) * 14;
+      const z = d.oz + Math.sin(a) * rad + (rnd() - 0.5) * 14;
+      const y = groundY - d.depth * (0.35 + rnd() * 0.85);
+      // narrow passages: a minecut is a metre or two across, not a cavern
+      nodes.push({ p: [x, y, z], r: 1.5 + rnd() * 1.4, mouth: false });
+    }
+    const edges = [];
+    const linked = new Set([0]);
+    for (let i = 1; i < nodes.length; i++) {
+      // attach to the nearest already-linked node, plus a random extra link
+      let best = 1, bd = 1e9;
+      for (const j of linked) {
+        const dd = Math.hypot(nodes[i].p[0] - nodes[j].p[0], nodes[i].p[2] - nodes[j].p[2]);
+        if (dd < bd) { bd = dd; best = j; }
+      }
+      edges.push([best, i]);
+      linked.add(i);
+      if (rnd() < 0.55) {
+        const k = 1 + Math.floor(rnd() * (nodes.length - 1));
+        if (k !== i && !edges.some(e => (e[0] === i && e[1] === k) || (e[0] === k && e[1] === i)))
+          edges.push([i, k]);
+      }
+    }
+    systems.push({
+      name: d.name, nodes, edges,
+      tint: [0.30 + rnd() * 0.2, 0.45 + rnd() * 0.3, 0.55 + rnd() * 0.3],
+      spores: d.name === 'THE SUNKEN CHOIR' ? 'spores' : (d.name === 'GLASSROOT CATACOMBS' ? 'snow' : 'mist')
+    });
+  }
+  return systems;
+}
+const CAVES = buildCaves();
+
+/* distance from a point to the nearest cave tunnel axis + the tunnel radius */
+function caveConstraint(p) {
+  let best = 1e9, bestR = 3, bestSeg = null;
+  for (const sys of CAVES) {
+    for (const [a, b] of sys.edges) {
+      const A = sys.nodes[a].p, B = sys.nodes[b].p;
+      const c = segClosestPoint(p, A, B);
+      const d = len3(sub3(c.p, p));
+      const r = (sys.nodes[a].r + sys.nodes[b].r) * 0.5;
+      if (d - r < best) { best = d - r; bestR = r; bestSeg = c; }
+    }
+  }
+  return { dist: best, radius: bestR, seg: bestSeg };
+}
+function insideCave(p) { return caveConstraint(p).dist < 0.05; }
+
+
+/* ------------------------------------------------------------------ ruins */
+/* block-quantised ground height (matches what the mesher draws) */
+function groundY(x, z) { return Math.floor(terrainHeight(x, z)); }
+
+const RUIN_TYPES = ['monolith', 'arch', 'ring', 'stair', 'obelisk'];
+function chunkProps(cx, cz) {
+  const rnd = mulberry(WORLD_SEED + (cx * 73856093) ^ (cz * 19349663));
+  const out = { flora: [], rocks: [], ruins: [], crystals: [] };
+  const bx = cx * CHUNK, bz = cz * CHUNK;
+  const bi = biomeAt(bx + CHUNK / 2, bz + CHUNK / 2);
+  const B = BIOMES[bi];
+  // flora
+  const n = Math.floor(10 + B.floraDensity * 26);
+  for (let i = 0; i < n; i++) {
+    const x = bx + rnd() * CHUNK, z = bz + rnd() * CHUNK;
+    const h = groundY(x, z);
+    const t = rnd();
+    if (t < 0.62) {
+      const s = (0.55 + rnd() * rnd() * 1.15) * (0.75 + B.floraDensity * 0.35);
+      out.flora.push({ x, y: h, z, s, rot: rnd() * TAU, type: B.flora, ph: rnd() * TAU });
+    } else if (t < 0.86) {
+      const s = 0.5 + rnd() * 1.7;
+      out.rocks.push({ x, y: h - s * 0.25, z, s, rot: rnd() * TAU, tilt: (rnd() - 0.5) * 0.5, seed: rnd() * 100 });
+    } else {
+      out.crystals.push({ x, y: h, z, s: 0.6 + rnd() * 1.5, rot: rnd() * TAU, seed: rnd() * 100 });
+    }
+  }
+  // ruins are rarer and clustered
+  if (rnd() < 0.42) {
+    const clusterN = 2 + Math.floor(rnd() * 4);
+    const cx0 = bx + CHUNK * (0.2 + rnd() * 0.6), cz0 = bz + CHUNK * (0.2 + rnd() * 0.6);
+    for (let i = 0; i < clusterN; i++) {
+      const x = cx0 + (rnd() - 0.5) * 22, z = cz0 + (rnd() - 0.5) * 22;
+      const h = groundY(x, z);
+      const type = RUIN_TYPES[Math.floor(rnd() * RUIN_TYPES.length)];
+      out.ruins.push({
+        x, y: h, z, type, rot: rnd() * TAU, s: 0.8 + rnd() * 0.9,
+        lit: rnd() < 0.28, ph: rnd() * TAU, seed: rnd() * 100
+      });
+    }
+  }
+  return out;
+}
+
+/* -------------------------------------------------------------- artefacts */
+const ARTEFACTS = [
+  { id: 'seed', name: 'THE FIRST SEED', lore: 'It was warm when we found it. Everything else here is cold, and everything else here is waiting.' },
+  { id: 'lens', name: 'THE LISTENING LENS', lore: 'Hold it to the wind. The wind is speaking, and the wind has been alone for a very long time.' },
+  { id: 'mask', name: 'THE WEARER OF TWO SKIES', lore: 'Two suns, one shadow. Whoever carved this understood the arithmetic of our own sky.' },
+  { id: 'bell', name: 'THE SILENT BELL', lore: 'Struck it and the whole shelf answered, in voices that had not been used in nine thousand years.' },
+  { id: 'thread', name: 'THE ROOT THREAD', lore: 'Cut it and the forest dimmed for exactly four seconds. Then it forgave us.' },
+  { id: 'map', name: 'THE UNFINISHED MAP', lore: 'It shows the shelf as it was, before the sea. The coastline on the right is wrong on purpose.' },
+  { id: 'key', name: 'THE HOLLOW KEY', lore: 'It fits a lock nobody built. It has been carried, patiently, for longer than the ruins have stood.' },
+  { id: 'eye', name: 'THE OPEN EYE', lore: 'It does not observe. It waits. Its owner is still somewhere below the crust, waiting with it.' },
+  { id: 'crown', name: 'CROWN OF SALT', lore: 'Woven from the crystal flats, worn by something that lived on light and drank the sky.' },
+  { id: 'ember', name: 'THE LAST EMBER', lore: 'Take it to the ashlands and the ground will remember what it used to be.' }
+];
+
+/* altars: insert an artefact to unlock a sector of the world */
+const ALTARS = [
+  { x: 0, z: 0, name: 'FIRST ALTAR', slot: 0 },
+  { x: -96, z: -22, name: 'WESTERN ALTAR', slot: 1 },
+  { x: 112, z: 78, name: 'EASTERN ALTAR', slot: 2 },
+  { x: 38, z: -70, name: 'HOLLOW ALTAR', slot: 3 }
+];
+
+/* ------------------------------------------------------------------ misc */
+const START_POS = [-88, 0, 179];
+function surfaceY(x, z) { return terrainHeight(x, z); }
+/* block height, and the pit carved for a cave mouth */
+function groundYAt(x, z) {
+  let h = Math.floor(terrainHeight(x, z));
+  for (const sys of CAVES) {
+    const m = sys.nodes[0];
+    const d = Math.hypot(x - m.p[0], z - m.p[2]);
+    if (d < 3.4) h -= 1 + Math.floor((1 - d / 3.4) * 4);
+  }
+  return h;
+}
+
+/* per-chunk deterministic rock/ruin helpers used by the renderer */
+function chunkKey(cx, cz) { return cx + ',' + cz; }
+
+/* ===========================================================================
+   part 4 — geometry builders (CPU side, produce plain arrays)
+   Vertex layout for all opaque scene geometry:
+     position(3) normal(3) colour(3) emissive(1) = 10 floats
+   =========================================================================== */
+
+const VSTRIDE = 10;
+
+class Mesh {
+  constructor() { this.v = []; this.i = []; }
+  get vcount() { return this.v.length / VSTRIDE; }
+  push(px, py, pz, nx, ny, nz, r, g, b, e) {
+    this.v.push(px, py, pz, nx, ny, nz, r, g, b, e);
+    return this.v.length / VSTRIDE - 1;
+  }
+  tri(a, b, c) { this.i.push(a, b, c); }
+  quad(a, b, c, d) { this.i.push(a, b, c, a, c, d); }
+  box(cx, cy, cz, sx, sy, sz, col, em, taper) {
+    const t = taper === undefined ? 1 : taper;
+    const x0 = cx - sx / 2, x1 = cx + sx / 2;
+    const y0 = cy - sy / 2, y1 = cy + sy / 2;
+    const z0 = cz - sz / 2, z1 = cz + sz / 2;
+    const bx = sx * t, bz = sz * t;
+    const faces = [
+      // +X
+      [[x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], [1, 0, 0]],
+      // -X
+      [[x0, y0, z1], [x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [-1, 0, 0]],
+      // +Y
+      [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], [0, 1, 0]],
+      // -Y
+      [[x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0], [0, -1, 0]],
+      // +Z
+      [[x1, y0, z1], [x0, y0, z1], [x0, y1, z1], [x1, y1, z1], [0, 0, 1]],
+      // -Z
+      [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [0, 0, -1]]
+    ];
+    for (const f of faces) {
+      const n = f[4];
+      const idx = [];
+      for (let k = 0; k < 4; k++) {
+        const p = f[k];
+        idx.push(this.push(p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2], em));
+      }
+      this.quad(idx[0], idx[1], idx[2], idx[3]);
+    }
+    // taper: pull the top ring inwards (for monoliths) by re-writing the top verts
+    if (taper !== 1) {
+      const base = (this.v.length / VSTRIDE) - 24;
+      for (let k = 0; k < 8; k++) {
+        const vi = base + k;
+        const o = vi * VSTRIDE;
+        const isTop = this.v[o + 1] > cy;
+        if (isTop) { this.v[o] = cx + (this.v[o] - cx) * t; this.v[o + 2] = cz + (this.v[o + 2] - cz) * t; }
+      }
+    }
+  }
+  cylinder(cx, cy, cz, r0, r1, h, seg, col, em, cap) {
+    const base = this.vcount;
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * TAU;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const slope = (r0 - r1) / h;
+      const n = norm3([ca, slope, sa]);
+      this.push(cx + ca * r0, cy, cz + sa * r0, n[0], n[1], n[2], col[0], col[1], col[2], em);
+      this.push(cx + ca * r1, cy + h, cz + sa * r1, n[0], n[1], n[2], col[0], col[1], col[2], em);
+    }
+    for (let i = 0; i < seg; i++) {
+      const a = base + i * 2, b = base + i * 2 + 1, c = base + (i + 1) * 2, d = base + (i + 1) * 2 + 1;
+      this.quad(a, c, d, b);
+    }
+    if (cap) {
+      const c0 = this.push(cx, cy + h, cz, 0, 1, 0, col[0], col[1], col[2], em);
+      const ring = [];
+      for (let i = 0; i <= seg; i++) {
+        const a = (i / seg) * TAU;
+        ring.push(this.push(cx + Math.cos(a) * r1, cy + h, cz + Math.sin(a) * r1, 0, 1, 0, col[0], col[1], col[2], em));
+      }
+      for (let i = 0; i < seg; i++) this.tri(c0, ring[i], ring[i + 1]);
+    }
+  }
+  sphere(cx, cy, cz, r, seg, rings, col, em, squash) {
+    squash = squash === undefined ? 1 : squash;
+    const base = this.vcount;
+    for (let j = 0; j <= rings; j++) {
+      const v = j / rings, phi = v * PI;
+      for (let i = 0; i <= seg; i++) {
+        const u = i / seg, th = u * TAU;
+        const nx = Math.sin(phi) * Math.cos(th), ny = Math.cos(phi), nz = Math.sin(phi) * Math.sin(th);
+        this.push(cx + nx * r, cy + ny * r * squash, cz + nz * r, nx, ny / squash, nz, col[0], col[1], col[2], em);
+      }
+    }
+    for (let j = 0; j < rings; j++) for (let i = 0; i < seg; i++) {
+      const a = base + j * (seg + 1) + i, b = a + seg + 1;
+      this.quad(a, b, b + 1, a + 1);
+    }
+  }
+  /* a tapered blade / tendril: a strip of quads bending along +Y */
+  strip(x0, y0, z0, x1, y1, z1, width, seg, col, em, twist) {
+    const base = this.vcount;
+    const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    const dir = [dx / len, dy / len, dz / len];
+    let side = norm3(cross3(dir, [0, 0, 1]));
+    if (len3(side) < 0.01) side = [1, 0, 0];
+    for (let i = 0; i <= seg; i++) {
+      const t = i / seg;
+      const px = x0 + dx * t, py = y0 + dy * t, pz = z0 + dz * t;
+      const w = width * (1 - t * 0.75);
+      const tw = twist ? twist * t : 0;
+      const sx = side[0] * Math.cos(tw) - side[2] * Math.sin(tw);
+      const sz = side[0] * Math.sin(tw) + side[2] * Math.cos(tw);
+      this.push(px - sx * w, py, pz - sz * w, dir[0], dir[1], dir[2], col[0], col[1], col[2], em);
+      this.push(px + sx * w, py, pz + sz * w, dir[0], dir[1], dir[2], col[0], col[1], col[2], em);
+    }
+    for (let i = 0; i < seg; i++) {
+      const a = base + i * 2, b = base + i * 2 + 1, c = base + (i + 1) * 2, d = base + (i + 1) * 2 + 1;
+      this.quad(a, c, d, b);
+    }
+  }
+}
+
+/* ------------------------------------------------------------ terrain tile */
+/* Voxel terrain: every cell is a column of whole blocks. Tops are flat quads at
+   the quantised height and vertical walls are emitted wherever a neighbour is
+   lower, which gives the stepped, blocky silhouette of a minecraft-style world. */
+function terrainBlockY(x, z) { return Math.floor(terrainHeight(x, z)); }
+
+/* cave mouths punch a pit into the surface so the player can walk in */
+function cavePitDepth(x, z) {
+  let best = 0;
+  for (const sys of CAVES) {
+    const m = sys.nodes[0];
+    const d = Math.hypot(x - m.p[0], z - m.p[2]);
+    const r = 3.4;
+    if (d < r) {
+      const k = 1 - d / r;
+      best = Math.max(best, 1 + Math.floor(k * 4));
+    }
+  }
+  return best;
+}
+
+function buildTerrainChunk(cx, cz) {
+  const m = new Mesh();
+  const N = CHUNK_RES;                 // cells per axis
+  const CS = CHUNK / N;                 // cell size in metres
+  const x0 = cx * CHUNK, z0 = cz * CHUNK;
+  const hAt = (i, j) => {
+    const wx = x0 + (i + 0.5) * CS, wz = z0 + (j + 0.5) * CS;
+    let h = terrainBlockY(wx, wz);
+    h -= cavePitDepth(wx, wz);
+    return h;
+  };
+  const topCol = (wx, wz, h) => {
+    const bi = biomeAt(wx, wz);
+    const B = BIOMES[bi];
+    let col = groundColor(wx, wz, h, bi);
+    // per block colour jitter keeps large flat areas from banding
+    const j = 0.88 + 0.24 * hash3(Math.floor(wx), h, Math.floor(wz));
+    col = [col[0] * j, col[1] * j, col[2] * j];
+    let em = 0;
+    // Mineral veins are thin filaments, not continents. A low-frequency
+    // threshold here covers whole biomes with glowing ground, which is what
+    // turned the spore marsh into a flat pink sheet.
+    const veinA = Math.abs(fbm2(wx * 0.27 + 3, wz * 0.27 - 5, 3) - 0.5);
+    const veinB = Math.abs(fbm2(wx * 0.12 - 2, wz * 0.12 + 7, 2) - 0.5);
+    if (bi === 1) em = Math.pow(clamp((0.085 - veinA) / 0.085, 0, 1), 2.2) * 1.05;
+    else if (bi === 2) em = Math.pow(clamp((0.075 - veinB) / 0.075, 0, 1), 2.0) * 0.65;
+    if (em > 0) col = mix3(col, B.floraCol, em * 0.35);
+    return { col, em };
+  };
+
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const wx = x0 + (i + 0.5) * CS, wz = z0 + (j + 0.5) * CS;
+    const h = hAt(i, j);
+    const ax = x0 + i * CS, az = z0 + j * CS;
+    const bx = ax + CS, bz = az + CS;
+    const tc = topCol(wx, wz, h);
+    // top face (two triangles, flat normal)
+    let t0 = m.push(ax, h, az, 0, 1, 0, tc.col[0], tc.col[1], tc.col[2], tc.em);
+    let t1 = m.push(bx, h, az, 0, 1, 0, tc.col[0], tc.col[1], tc.col[2], tc.em);
+    let t2 = m.push(bx, h, bz, 0, 1, 0, tc.col[0], tc.col[1], tc.col[2], tc.em);
+    let t3 = m.push(ax, h, bz, 0, 1, 0, tc.col[0], tc.col[1], tc.col[2], tc.em);
+    m.quad(t0, t3, t2, t1);
+
+    // side walls against lower neighbours
+    const sides = [
+      { d: hAt(i, j - 1), n: [0, 0, -1], p: [[ax, az], [bx, az]] },
+      { d: hAt(i + 1, j), n: [1, 0, 0], p: [[bx, az], [bx, bz]] },
+      { d: hAt(i, j + 1), n: [0, 0, 1], p: [[bx, bz], [ax, bz]] },
+      { d: hAt(i - 1, j), n: [-1, 0, 0], p: [[ax, bz], [ax, az]] }
+    ];
+    for (const s of sides) {
+      if (s.d >= h) continue;
+      const lo = s.d, hi = h;
+      const c0 = [s.p[0][0], hi, s.p[0][1]], c1 = [s.p[1][0], hi, s.p[1][1]];
+      const c2 = [s.p[1][0], lo, s.p[1][1]], c3 = [s.p[0][0], lo, s.p[0][1]];
+      const sc = [tc.col[0] * 0.86, tc.col[1] * 0.86, tc.col[2] * 0.88];
+      const i0 = m.push(c0[0], c0[1], c0[2], s.n[0], s.n[1], s.n[2], sc[0], sc[1], sc[2], tc.em * 0.4);
+      const i1 = m.push(c1[0], c1[1], c1[2], s.n[0], s.n[1], s.n[2], sc[0], sc[1], sc[2], tc.em * 0.4);
+      const i2 = m.push(c2[0], c2[1], c2[2], s.n[0], s.n[1], s.n[2], sc[0], sc[1], sc[2], tc.em * 0.4);
+      const i3 = m.push(c3[0], c3[1], c3[2], s.n[0], s.n[1], s.n[2], sc[0], sc[1], sc[2], tc.em * 0.4);
+      // wind so the wall faces outward
+      const flip = (s.n[0] + s.n[2]) > 0 ? 1 : -1;
+      if (flip > 0) m.quad(i0, i1, i2, i3); else m.quad(i0, i3, i2, i1);
+    }
+  }
+  return m;
+}
+
+/* the arch that marks a cave mouth on the surface */
+function buildCaveMouth() {
+  const m = new Mesh();
+  const stone = [0.30, 0.29, 0.32];
+  const glyph = [0.45, 0.95, 1.0];
+  // a ring of leaning slabs framing the entrance
+  for (let i = 0; i < 11; i++) {
+    const a = PI * (i / 10);
+    const x = -Math.cos(a) * 3.4, y = 1.4 + Math.sin(a) * 3.1;
+    m.box(x, y, 0, 1.35, 1.15, 1.7, stone, 0, 0.9);
+    if (i % 2 === 0) m.box(x * 0.92, y + 0.5, 0, 0.30, 0.30, 1.75, glyph, 1.0);
+  }
+  // rubble around the base
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * TAU + 0.4;
+    m.box(Math.cos(a) * 3.9, 0.35, Math.sin(a) * 3.9, 1.5, 0.8, 1.5, stone, 0, 0.8);
+  }
+  return m;
+}
+
+/* a colony of glowing fungus on the cave floor */
+function buildCaveFungus() {
+  const m = new Mesh();
+  const cap = [0.22, 0.82, 0.72];
+  const glow = [0.40, 0.95, 0.86];
+  const rnd = mulberry(4242);
+  for (let i = 0; i < 7; i++) {
+    const a = rnd() * TAU, r = rnd() * 0.42;
+    const h = 0.20 + rnd() * 0.55;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    m.cylinder(x, 0, z, 0.050 + rnd() * 0.045, 0.030, h, 5, [0.16, 0.19, 0.20], 0.03);
+    m.sphere(x, h, z, 0.075 + rnd() * 0.085, 8, 5, cap, 0.42, 0.72);
+    m.sphere(x, h + 0.02, z, 0.035 + rnd() * 0.03, 6, 4, glow, 0.80, 0.8);
+  }
+  // a taller, brighter mushroom at the centre
+  m.cylinder(0, 0, 0, 0.085, 0.065, 0.78, 7, [0.17, 0.20, 0.22], 0.04);
+  m.sphere(0, 0.86, 0, 0.21, 10, 6, cap, 0.50, 0.55);
+  m.cylinder(0, 0.80, 0, 0.185, 0.04, 0.09, 10, glow, 0.95);
+  return m;
+}
+
+/* a cluster of cave crystals growing out of the rock */
+function buildCaveGeode() {
+  const m = new Mesh();
+  const body = [0.38, 0.30, 0.62];
+  const glow = [0.62, 0.48, 1.0];
+  const rnd = mulberry(8181);
+  for (let i = 0; i < 6; i++) {
+    const a = rnd() * TAU, r = rnd() * 0.30;
+    const h = 0.30 + rnd() * 0.80;
+    const w = 0.085 + rnd() * 0.10;
+    m.box(Math.cos(a) * r, h / 2, Math.sin(a) * r, w, h, w, body, 0.30, 0.35);
+    // a bright tip on the larger shards
+    if (h > 0.7) {
+      m.box(Math.cos(a) * r, h + 0.06, Math.sin(a) * r, w * 0.6, 0.14, w * 0.6, glow, 0.85);
+    }
+  }
+  // a dark rubble base so it does not float
+  m.box(0, 0.05, 0, 0.62, 0.14, 0.62, [0.17, 0.16, 0.20], 0, 0.85);
+  return m;
+}
+
+/* ------------------------------------------------------------- cave voxels */
+/* The caves are carved out of the rock as a voxel volume, exactly like the
+   surface, so the tunnels read as blocky minecuts rather than smooth pipes.
+   A cell is air if it lies within the tube radius of any tunnel axis; the
+   faces between air and solid are the visible cave wall. */
+const CAVE_VOX = 1.0;                 // metres per cave block
+
+function caveGridBounds(sys) {
+  let minX = 1e9, minY = 1e9, minZ = 1e9, maxX = -1e9, maxY = -1e9, maxZ = -1e9;
+  for (const n of sys.nodes) {
+    const r = n.r + CAVE_VOX * 2;
+    minX = Math.min(minX, n.p[0] - r); maxX = Math.max(maxX, n.p[0] + r);
+    minY = Math.min(minY, n.p[1] - r); maxY = Math.max(maxY, n.p[1] + r);
+    minZ = Math.min(minZ, n.p[2] - r); maxZ = Math.max(maxZ, n.p[2] + r);
+  }
+  const pad = CAVE_VOX * 3;
+  return {
+    x0: Math.floor(minX - pad), y0: Math.floor(minY - pad), z0: Math.floor(minZ - pad),
+    nx: Math.ceil((maxX - minX + pad * 2) / CAVE_VOX) + 1,
+    ny: Math.ceil((maxY - minY + pad * 2) / CAVE_VOX) + 1,
+    nz: Math.ceil((maxZ - minZ + pad * 2) / CAVE_VOX) + 1
+  };
+}
+
+/* how far inside the tunnel a world point is (negative = in solid rock) */
+function caveClearance(sys, x, y, z) {
+  let best = -1e9;
+  for (const [a, b] of sys.edges) {
+    const A = sys.nodes[a].p, B = sys.nodes[b].p;
+    const dx = B[0] - A[0], dy = B[1] - A[1], dz = B[2] - A[2];
+    const l2 = dx * dx + dy * dy + dz * dz;
+    if (l2 < 1e-9) continue;
+    let t = ((x - A[0]) * dx + (y - A[1]) * dy + (z - A[2]) * dz) / l2;
+    t = Math.max(0, Math.min(1, t));
+    const px = A[0] + dx * t, py = A[1] + dy * t, pz = A[2] + dz * t;
+    const d = Math.hypot(x - px, y - py, z - pz);
+    // the tube radius tapers between the two nodes
+    const rad = sys.nodes[a].r * (1 - t) + sys.nodes[b].r * t;
+    // the wall is rough, so wobble the radius with noise. Two octaves at
+    // different scales give the passage a lumpy, hand-cut profile instead of
+    // a smooth pipe.
+    const wob = 0.74 + 0.30 * vnoise3(x * 0.31, y * 0.27, z * 0.31)
+                     + 0.16 * vnoise3(x * 0.93, y * 0.87, z * 0.91);
+    const c = rad * wob - d;
+    if (c > best) best = c;
+  }
+  return best;
+}
+
+/* the cave wall mesh for one system, carved as blocks */
+function buildCaveVoxelMesh(sys) {
+  const B = caveGridBounds(sys);
+  const { x0, y0, z0, nx, ny, nz } = B;
+  const air = new Uint8Array(nx * ny * nz);
+  const idx = (i, j, k) => (k * ny + j) * nx + i;
+  for (let k = 0; k < nz; k++) {
+    const wz = z0 + k * CAVE_VOX;
+    for (let j = 0; j < ny; j++) {
+      const wy = y0 + j * CAVE_VOX;
+      for (let i = 0; i < nx; i++) {
+        const wx = x0 + i * CAVE_VOX;
+        if (caveClearance(sys, wx, wy, wz) > 0) air[idx(i, j, k)] = 1;
+      }
+    }
+  }
+  const m = new Mesh();
+  const rock = [0.185, 0.168, 0.172];
+  const glow = sys.tint;
+  // face table: [normal, corner offsets]
+  // the normal points back into the tunnel (away from the solid neighbour)
+  const FACES = [
+    { n: [-1, 0, 0], o: [[1, 0, 0], [1, 0, 1], [1, 1, 1], [1, 1, 0]] },
+    { n: [1, 0, 0], o: [[0, 0, 1], [0, 0, 0], [0, 1, 0], [0, 1, 1]] },
+    { n: [0, -1, 0], o: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]] },
+    { n: [0, 1, 0], o: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]] },
+    { n: [0, 0, -1], o: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]] },
+    { n: [0, 0, 1], o: [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]] }
+  ];
+  const DIRS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  const glowSeed = sys.seed || 1;
+  for (let k = 0; k < nz; k++) {
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        if (!air[idx(i, j, k)]) continue;
+        const bx = x0 + i * CAVE_VOX, by = y0 + j * CAVE_VOX, bz = z0 + k * CAVE_VOX;
+        for (let f = 0; f < 6; f++) {
+          const d = DIRS[f];
+          const ni = i + d[0], nj = j + d[1], nk = k + d[2];
+          const outside = ni < 0 || nj < 0 || nk < 0 || ni >= nx || nj >= ny || nk >= nz;
+          if (!outside && air[idx(ni, nj, nk)]) continue;
+          // this face is the boundary between air and rock
+          const F = FACES[f];
+          // per-block colour: banded strata with occasional glowing veins
+          const strata = 0.80 + 0.34 * hash3(i, Math.floor(j / 2), k);
+          // occasional warm iron-oxide bands in the rock
+          const band = 0.5 + 0.5 * Math.sin(by * 0.35 + bx * 0.07);
+          let col = [rock[0] * strata * (1 + band * 0.13), rock[1] * strata * (1 - band * 0.03), rock[2] * strata * (1 - band * 0.20)];
+          let em = 0;
+          // mineral veins: thin, high-frequency filaments rather than broad
+          // patches, otherwise whole walls turn into glowing blobs
+          const vein = Math.abs(vnoise2(bx * 0.95 + glowSeed, by * 0.8 + bz * 0.22) - 0.5);
+          const vein2 = Math.abs(vnoise2(bx * 0.33 - glowSeed, bz * 0.29 + by * 0.14) - 0.5);
+          if (vein < 0.035 && vein2 < 0.11) {
+            em = 0.55;
+            col = mix3(col, glow, 0.30);
+          }
+          const ids = [];
+          for (const o of F.o) {
+            ids.push(m.push(
+              bx + o[0] * CAVE_VOX, by + o[1] * CAVE_VOX, bz + o[2] * CAVE_VOX,
+              F.n[0], F.n[1], F.n[2], col[0], col[1], col[2], em));
+          }
+          m.quad(ids[0], ids[1], ids[2], ids[3]);
+        }
+      }
+    }
+  }
+  return m;
+}
+
+/* the floor of the cave at (x, z): the top of the first solid block below
+   the tunnel axis, so the player always stands on rock */
+function caveFloorAt(sys, x, z) {
+  const B = caveGridBounds(sys);
+  const { x0, y0, z0, nx, ny, nz } = B;
+  const i = Math.floor((x - x0) / CAVE_VOX);
+  const k = Math.floor((z - z0) / CAVE_VOX);
+  if (i < 0 || k < 0 || i >= nx || k >= nz) return null;
+  // the local tunnel axis: project (x,z) onto every edge segment and take the
+  // closest one. Using the nearest *node* instead gives the wrong height on
+  // steeply sloping tunnels.
+  let axisY = sys.nodes[0].p[1], bestD = 1e9;
+  for (const [a, b] of sys.edges) {
+    const A = sys.nodes[a].p, Bp = sys.nodes[b].p;
+    const dx = Bp[0] - A[0], dz = Bp[2] - A[2];
+    const l2 = dx * dx + dz * dz;
+    let t = 0;
+    if (l2 > 1e-9) t = Math.max(0, Math.min(1, ((x - A[0]) * dx + (z - A[2]) * dz) / l2));
+    const px = A[0] + dx * t, py = A[1] + (Bp[1] - A[1]) * t, pz = A[2] + dz * t;
+    const d = Math.hypot(x - px, z - pz);
+    if (d < bestD) { bestD = d; axisY = py; }
+  }
+  const jTop = Math.max(0, Math.min(ny - 1, Math.floor((axisY - y0) / CAVE_VOX)));
+  // walk down from the axis until we hit rock; the top of that rock is the floor
+  for (let j = jTop; j >= 0; j--) {
+    const wy = y0 + j * CAVE_VOX;
+    if (caveClearance(sys, x, wy, z) <= 0) {
+      return { y: y0 + (j + 1) * CAVE_VOX, sys };
+    }
+  }
+  return { y: y0, sys };
+}
+
+/* ------------------------------------------------------------ flora kinds */
+function buildFlora(type) {
+  const m = new Mesh();
+  // near-white so the per-biome instance tint decides the colour
+  const glow = [0.92, 0.97, 1.0];
+  if (type === 'stalk') {
+    // a tall glowing bell on a slender stem
+    m.cylinder(0, 0, 0, 0.10, 0.05, 1.30, 6, [0.16, 0.22, 0.20], 0.04);
+    m.sphere(0, 1.38, 0, 0.19, 9, 6, glow, 0.70, 1.25);
+    for (let i = 0; i < 4; i++) {
+      const a = i * 1.57;
+      m.strip(Math.cos(a) * 0.06, 0.36, Math.sin(a) * 0.06,
+        Math.cos(a) * 0.38, 0.88, Math.sin(a) * 0.38, 0.08, 4, glow, 0.34, a);
+    }
+  } else if (type === 'mushroom') {
+    m.cylinder(0, 0, 0, 0.14, 0.10, 0.72, 6, [0.20, 0.17, 0.26], 0.04);
+    m.sphere(0, 0.80, 0, 0.44, 10, 6, glow, 0.80, 0.58);
+    m.cylinder(0, 0.72, 0, 0.40, 0.08, 0.12, 10, glow, 1.05);
+  } else if (type === 'shard') {
+    for (let i = 0; i < 3; i++) {
+      const a = i * 2.2, r = i * 0.16;
+      const h = 1.15 - i * 0.28;
+      m.box(Math.cos(a) * r, h / 2, Math.sin(a) * r, 0.15, h, 0.15, glow, 0.75, 0.25);
+    }
+  } else if (type === 'cinder') {
+    m.cylinder(0, 0, 0, 0.19, 0.07, 1.05, 6, [0.10, 0.08, 0.09], 0.04);
+    m.box(0, 0.92, 0, 0.09, 0.80, 0.09, glow, 1.25);
+    m.sphere(0, 0.30, 0, 0.26, 7, 4, glow, 0.62, 0.5);
+  } else if (type === 'crystal') {
+    for (let i = 0; i < 4; i++) {
+      const a = i * 1.57, r = 0.10 + i * 0.10;
+      const h = 0.9 + (i % 2) * 0.45;
+      m.box(Math.cos(a) * r, h / 2, Math.sin(a) * r, 0.17, h, 0.17, glow, 0.85, 0.3);
+    }
+  } else { /* reed */
+    for (let i = 0; i < 3; i++) {
+      const a = i * 2.1;
+      m.strip(0, 0, 0, Math.cos(a) * 0.20, 1.05, Math.sin(a) * 0.20, 0.05, 4, [0.42, 0.35, 0.20], 0.35, a);
+    }
+    m.sphere(0, 1.08, 0, 0.10, 6, 4, glow, 0.85);
+  }
+  return m;
+}
+
+/* ------------------------------------------------------------------ rock */
+function buildRock(seed) {
+  const m = new Mesh();
+  const rnd = mulberry(Math.floor(seed * 7919) + 13);
+  const seg = 7, rings = 5;
+  const base = m.vcount;
+  const col = [0.30, 0.29, 0.31];
+  for (let j = 0; j <= rings; j++) {
+    const phi = (j / rings) * PI;
+    for (let i = 0; i <= seg; i++) {
+      const th = (i / seg) * TAU;
+      const nx = Math.sin(phi) * Math.cos(th), ny = Math.cos(phi), nz = Math.sin(phi) * Math.sin(th);
+      const d = 0.72 + 0.42 * vnoise3(nx * 2 + seed, ny * 2, nz * 2);
+      const r = d;
+      m.push(nx * r, ny * r * 0.78, nz * r, nx, ny, nz, col[0] * d, col[1] * d, col[2] * d, 0);
+    }
+  }
+  for (let j = 0; j < rings; j++) for (let i = 0; i < seg; i++) {
+    const a = base + j * (seg + 1) + i, b = a + seg + 1;
+    m.quad(a, b, b + 1, a + 1);
+  }
+  return m;
+}
+
+/* --------------------------------------------------------------- ruin kit */
+function buildRuin(type) {
+  const m = new Mesh();
+  const stone = [0.42, 0.41, 0.44];
+  const glyph = [0.45, 0.95, 1.0];
+  if (type === 'monolith') {
+    m.box(0, 2.6, 0, 1.5, 5.2, 1.1, stone, 0, 0.72);
+    m.box(0, 2.9, 0, 1.56, 0.5, 1.16, glyph, 1.4);
+    m.box(0, 0.25, 0, 2.4, 0.5, 2.0, [0.34, 0.33, 0.35], 0);
+  } else if (type === 'arch') {
+    for (const sx of [-1, 1]) {
+      m.box(sx * 2.2, 2.2, 0, 0.8, 4.4, 0.9, stone, 0, 0.8);
+      m.box(sx * 2.2, 3.4, 0, 0.86, 0.34, 0.96, glyph, 1.1);
+    }
+    for (let i = 0; i < 7; i++) {
+      const a = PI * (i / 6);
+      const x = -Math.cos(a) * 2.2, y = 4.4 + Math.sin(a) * 1.5;
+      m.box(x, y, 0, 0.8, 0.8, 0.9, stone, 0, 1);
+    }
+  } else if (type === 'ring') {
+    const seg = 18, r = 3.0;
+    for (let i = 0; i < seg; i++) {
+      const a0 = (i / seg) * TAU, a1 = ((i + 1) / seg) * TAU;
+      const x = Math.cos(a0) * r, z = Math.sin(a0) * r;
+      const x2 = Math.cos(a1) * r, z2 = Math.sin(a1) * r;
+      const mx = (x + x2) / 2, mz = (z + z2) / 2;
+      const yy = 3.2 + Math.sin((a0 + a1) / 2) * 1.2;
+      m.box(mx, yy, mz, 0.55, 1.1, Math.hypot(x2 - x, z2 - z) * 0.6, stone, 0);
+      if (i % 3 === 0) m.box(mx, yy, mz, 0.58, 0.24, 0.6, glyph, 1.25);
+    }
+    for (let i = 0; i < 3; i++) {
+      const a = i * TAU / 3 + 0.4;
+      m.box(Math.cos(a) * r, 1.6, Math.sin(a) * r, 0.7, 3.2, 0.7, stone, 0, 0.85);
+    }
+  } else if (type === 'stair') {
+    for (let i = 0; i < 7; i++) {
+      m.box(0, 0.25 + i * 0.42, -i * 0.9, 4.2 - i * 0.16, 0.5, 1.0, stone, 0);
+      if (i % 2 === 0) m.box(0, 0.52 + i * 0.42, -i * 0.9, 4.0 - i * 0.16, 0.08, 0.86, glyph, 0.9);
+    }
+  } else { /* obelisk */
+    for (let i = 0; i < 4; i++) {
+      const a = i * TAU / 4 + 0.4;
+      m.box(Math.cos(a) * 1.1, 1.4, Math.sin(a) * 1.1, 0.55, 2.8, 0.55, stone, 0, 0.6);
+    }
+    m.box(0, 3.3, 0, 0.8, 2.0, 0.8, [0.3, 0.29, 0.33], 0, 0.35);
+    m.sphere(0, 4.6, 0, 0.42, 10, 7, glyph, 1.7);
+  }
+  return m;
+}
+
+/* -------------------------------------------------------------- artefacts */
+function buildTablet() {
+  const m = new Mesh();
+  m.box(0, 0, 0, 0.52, 0.1, 0.52, [0.18, 0.16, 0.22], 0);
+  m.cylinder(0, 0.05, 0, 0.16, 0.05, 0.95, 10, [0.30, 0.28, 0.34], 0.1);
+  m.sphere(0, 1.05, 0, 0.3, 12, 8, [0.55, 0.95, 1.0], 1.9, 1.1);
+  for (let i = 0; i < 3; i++) {
+    const a = i * TAU / 3;
+    m.box(Math.cos(a) * 0.42, 0.6, Math.sin(a) * 0.42, 0.1, 0.9, 0.1, [0.5, 0.9, 1.0], 1.2);
+  }
+  return m;
+}
+function buildAltar() {
+  const m = new Mesh();
+  m.cylinder(0, 0, 0, 1.5, 1.2, 0.35, 12, [0.34, 0.33, 0.36], 0);
+  m.cylinder(0, 0.35, 0, 0.85, 0.7, 0.85, 10, [0.40, 0.39, 0.42], 0);
+  m.cylinder(0, 1.2, 0, 1.05, 0.95, 0.25, 12, [0.46, 0.45, 0.48], 0);
+  m.cylinder(0, 1.45, 0, 0.42, 0.36, 0.12, 10, [0.5, 0.95, 1.0], 1.3);
+  for (let i = 0; i < 4; i++) {
+    const a = i * TAU / 4 + 0.78;
+    m.box(Math.cos(a) * 1.35, 0.7, Math.sin(a) * 1.35, 0.22, 1.4, 0.22, [0.44, 0.43, 0.46], 0);
+  }
+  return m;
+}
+
+/* -------------------------------------------------------------- creatures */
+function buildDrifter() {
+  const m = new Mesh();
+  m.sphere(0, 0, 0, 0.52, 12, 7, [0.55, 0.85, 0.95], 1.25, 0.8);
+  m.sphere(0, -0.12, 0, 0.3, 10, 6, [0.85, 0.95, 1.0], 1.8, 0.7);
+  for (let i = 0; i < 5; i++) {
+    const a = i * TAU / 5;
+    m.strip(Math.cos(a) * 0.3, -0.2, Math.sin(a) * 0.3,
+      Math.cos(a) * 0.55, -1.5, Math.sin(a) * 0.55, 0.06, 6, [0.5, 0.8, 0.9], 0.9, a);
+  }
+  return m;
+}
+function buildSkitter() {
+  const m = new Mesh();
+  m.sphere(0, 0.18, 0, 0.24, 8, 5, [0.28, 0.22, 0.30], 0.35, 0.75);
+  for (let i = 0; i < 4; i++) {
+    const a = i * TAU / 4 + 0.7;
+    m.box(Math.cos(a) * 0.2, 0.1, Math.sin(a) * 0.2, 0.06, 0.34, 0.06, [0.2, 0.16, 0.22], 0.15);
+  }
+  m.sphere(0, 0.28, 0.1, 0.1, 6, 4, [0.9, 0.5, 1.0], 1.6);
+  return m;
+}
+function buildMoth() {
+  const m = new Mesh();
+  m.sphere(0, 0, 0, 0.16, 7, 5, [0.3, 0.26, 0.34], 0.4, 0.9);
+  for (const sx of [-1, 1]) {
+    m.box(sx * 0.34, 0.02, 0, 0.5, 0.03, 0.34, [0.62, 0.78, 0.95], 1.1);
+    m.box(sx * 0.3, 0.02, 0.16, 0.36, 0.03, 0.22, [0.8, 0.6, 0.95], 0.9);
+  }
+  return m;
+}
+
+/* ------------------------------------------------------- pointer + gizmos */
+function buildPointerRay() {
+  const m = new Mesh();
+  const a = m.push(0, 0, 0, 0, 1, 0, 0.4, 0.9, 1.0, 1.2);
+  const b = m.push(0, 0, 1, 0, 1, 0, 0.4, 0.9, 1.0, 1.2);
+  m.quad(a, b, b, a);
+  return m;
+}
+function buildRing(r, thick, col, em) {
+  const m = new Mesh();
+  const seg = 28;
+  const base = m.vcount;
+  for (let i = 0; i <= seg; i++) {
+    const a = (i / seg) * TAU;
+    const c = Math.cos(a), s = Math.sin(a);
+    m.push(c * (r - thick), 0, s * (r - thick), 0, 1, 0, col[0], col[1], col[2], em);
+    m.push(c * (r + thick), 0, s * (r + thick), 0, 1, 0, col[0], col[1], col[2], em);
+  }
+  for (let i = 0; i < seg; i++) {
+    const a = base + i * 2, b = a + 1, c = base + (i + 1) * 2, d = c + 1;
+    m.quad(a, c, d, b);
+  }
+  return m;
+}
+
+/* ===========================================================================
+   part 5 — WebGL2 plumbing: context, programs, buffers, targets
+   =========================================================================== */
+
+let gl = null, glCanvas = null;
+const GLR = {                       // GL resources
+  progSky: null, progScene: null, progSceneI: null,
+  progShadow: null, progShadowI: null, progPart: null, progPanel: null,
+  meshes: {},                      // name -> {vbo, ibo, count}
+  instBuf: null, partBuf: null, partQuad: null, panelBuf: null,
+  shadowFbo: null, shadowTex: null, shadowSize: 2048,
+  instData: null, partData: null
+};
+
+const INST_STRIDE = 16;            // floats per instance
+const INST_CAP = 24000;
+const PART_CAP = 4200;
+const PART_STRIDE = 12;            // posSize(4) color(4) extra(4)
+
+/* #define directives must come after the #version line */
+function injectDefines(src, defines) {
+  if (!defines || !defines.length) return src;
+  const nl = src.indexOf('\n');
+  if (nl < 0) return src;
+  return src.slice(0, nl + 1) + defines.map(d => '#define ' + d + '\n').join('') + src.slice(nl + 1);
+}
+
+class Program {
+  constructor(vsSrc, fsSrc, defines) {
+    const vs = this.shader(gl.VERTEX_SHADER, injectDefines(vsSrc, defines));
+    const fs = this.shader(gl.FRAGMENT_SHADER, injectDefines(fsSrc, defines));
+    const p = gl.createProgram();
+    gl.attachShader(p, vs); gl.attachShader(p, fs);
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      throw new Error('link failed: ' + gl.getProgramInfoLog(p));
+    }
+    gl.deleteShader(vs); gl.deleteShader(fs);
+    this.p = p; this._loc = {};
+  }
+  shader(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(s);
+      const numbered = src.split('\n').map((l, i) => (i + 1) + ': ' + l).join('\n');
+      throw new Error('shader error: ' + log + '\n' + numbered.slice(0, 2400));
+    }
+    return s;
+  }
+  u(name) {
+    if (!(name in this._loc)) this._loc[name] = gl.getUniformLocation(this.p, name);
+    return this._loc[name];
+  }
+  use() { gl.useProgram(this.p); }
+}
+
+function initGL(canvasEl) {
+  glCanvas = canvasEl;
+  gl = canvasEl.getContext('webgl2', {
+    xrCompatible: true, antialias: true, alpha: false, depth: true,
+    stencil: false, powerPreference: 'high-performance',
+    preserveDrawingBuffer: false, desynchronized: false
+  });
+  if (!gl) throw new Error('WebGL2 is required for this experience.');
+  gl.getExtension('EXT_color_buffer_float');
+  gl.getExtension('OES_texture_float_linear');
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.CULL_FACE);
+  gl.cullFace(gl.BACK);
+  gl.frontFace(gl.CCW);
+  gl.clearColor(0, 0, 0, 1);
+
+  GLR.progSky = new Program(VS_SKY, FS_SKY);
+  GLR.progScene = new Program(VS_SCENE, FS_SCENE);
+  GLR.progSceneI = new Program(VS_SCENE, FS_SCENE, ['INSTANCED']);
+  GLR.progShadow = new Program(VS_SHADOW, FS_SHADOW);
+  GLR.progShadowI = new Program(VS_SHADOW, FS_SHADOW, ['INSTANCED']);
+  GLR.progPart = new Program(VS_PART, FS_PART);
+  GLR.progPanel = new Program(VS_PANEL, FS_PANEL);
+
+  GLR.instBuf = gl.createBuffer();
+  GLR.instData = new Float32Array(INST_CAP * INST_STRIDE);
+  gl.bindBuffer(gl.ARRAY_BUFFER, GLR.instBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, GLR.instData.byteLength, gl.DYNAMIC_DRAW);
+
+  GLR.partBuf = gl.createBuffer();
+  GLR.partData = new Float32Array(PART_CAP * PART_STRIDE);
+  gl.bindBuffer(gl.ARRAY_BUFFER, GLR.partBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, GLR.partData.byteLength, gl.DYNAMIC_DRAW);
+
+  GLR.partQuad = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, GLR.partQuad);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]), gl.STATIC_DRAW);
+
+  GLR.panelBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, GLR.panelBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(4 * 9), gl.DYNAMIC_DRAW);
+
+  createShadowTarget(GLR.shadowSize);
+  return gl;
+}
+
+function createShadowTarget(size) {
+  if (GLR.shadowTex) gl.deleteTexture(GLR.shadowTex);
+  if (GLR.shadowFbo) gl.deleteFramebuffer(GLR.shadowFbo);
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, size, size);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0);
+  gl.drawBuffers([gl.NONE]);
+  gl.readBuffer(gl.NONE);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  GLR.shadowTex = tex; GLR.shadowFbo = fbo; GLR.shadowSize = size;
+}
+
+/* upload a Mesh object into GPU buffers */
+function uploadMesh(name, m) {
+  if (GLR.meshes[name]) {
+    gl.deleteBuffer(GLR.meshes[name].vbo);
+    gl.deleteBuffer(GLR.meshes[name].ibo);
+  }
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(m.v), gl.STATIC_DRAW);
+  const ibo = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(m.i), gl.STATIC_DRAW);
+  GLR.meshes[name] = { vbo, ibo, count: m.i.length, verts: m.vcount };
+  return GLR.meshes[name];
+}
+
+function bindSceneAttribs(prog, mesh, instanced) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
+  const S = 40;
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, S, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, S, 12);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, S, 24);
+  gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, S, 36);
+  if (instanced) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, GLR.instBuf);
+    const IS = INST_STRIDE * 4;
+    for (let i = 0; i < 4; i++) {
+      const loc = 4 + i;
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, IS, i * 16);
+      gl.vertexAttribDivisor(loc, 1);
+    }
+  }
+}
+
+function unbindInstAttribs() {
+  for (let i = 4; i < 8; i++) { gl.vertexAttribDivisor(i, 0); gl.disableVertexAttribArray(i); }
+}
+
+/* panel quad: two triangles in local space (-0.5..0.5) with uv */
+const PANEL_QUAD = new Float32Array([
+  -0.5, -0.5, 0, 0, 1, -0.5, 1, 1, 0.5, 0.5, 0, 1, 1, 1,
+  -0.5, -0.5, 0, 0, 1, 0.5, 1, 0, 0.5, 0, 1, 1
+]);
+
+function makeTextureFromCanvas(cv) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return tex;
+}
+
+/* ===========================================================================
+   part 6 — GLSL (WebGL2 / GLSL ES 3.00)
+   =========================================================================== */
+
+const GLSL_COMMON = `
+precision highp float;
+precision highp int;
+precision highp sampler2DShadow;
+precision highp sampler2D;
+const float PI = 3.14159265;
+
+float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float h31(vec3 p){ p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3)); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float vn2(vec2 p){
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = h21(i), b = h21(i + vec2(1.0, 0.0)), c = h21(i + vec2(0.0, 1.0)), d = h21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+float vn3(vec3 p){
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float n000 = h31(i), n100 = h31(i + vec3(1,0,0)), n010 = h31(i + vec3(0,1,0)), n110 = h31(i + vec3(1,1,0));
+  float n001 = h31(i + vec3(0,0,1)), n101 = h31(i + vec3(1,0,1)), n011 = h31(i + vec3(0,1,1)), n111 = h31(i + vec3(1,1,1));
+  return mix(mix(mix(n000,n100,f.x), mix(n010,n110,f.x), f.y),
+             mix(mix(n001,n101,f.x), mix(n011,n111,f.x), f.y), f.z);
+}
+float fbm2g(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * vn2(p); p *= 2.03; a *= 0.5; } return s; }
+float fbm3g(vec3 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * vn3(p); p *= 2.07; a *= 0.5; } return s; }
+
+vec3 aces(vec3 x){
+  const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+/* Display-space grade shared by the sky and the scene so the two always
+   agree. Tonemap first, then gamma, then the look. Grading in linear space
+   is what makes everything look like a washed-out grey postcard. */
+vec3 gradeScene(vec3 lin, float night){
+  vec3 c = pow(aces(max(lin, vec3(0.0))), vec3(1.0 / 2.2));
+  float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = clamp(mix(vec3(lum), c, 1.24), 0.0, 1.0);
+  // contrast pivoted in the mid tones. At night the pivot drops and the gain
+  // softens, otherwise the curve crushes the moonlit terrain to pure black.
+  float piv = mix(0.36, 0.16, night);
+  float gain = mix(1.11, 1.05, night);
+  c = clamp((c - piv) * gain + piv, 0.0, 1.0);
+  // split tone: warm highlights, cool shadows
+  c += vec3(0.030, 0.012, -0.020) * smoothstep(0.45, 1.0, lum);
+  c += vec3(-0.016, 0.000, 0.038) * (1.0 - smoothstep(0.0, 0.34, lum));
+  // lift the deepest shadows a touch so night keeps some readable shape
+  c += vec3(0.020, 0.026, 0.052) * night * (1.0 - smoothstep(0.0, 0.30, lum));
+  return clamp(c, 0.0, 1.0);
+}
+vec3 qrot(vec4 q, vec3 v){ return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+`;
+
+/* ------------------------------------------------------------------- sky */
+const VS_SKY = `#version 300 es
+precision highp float;
+out vec2 vNdc;
+void main(){
+  vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+  vNdc = p;
+  gl_Position = vec4(p, 1.0, 1.0);
+}`;
+
+const FS_SKY = `#version 300 es
+${GLSL_COMMON}
+in vec2 vNdc;
+out vec4 outColor;
+
+uniform mat4 uInvVP;
+uniform vec3 uCamPos;
+uniform vec3 uSun0Dir, uSun0Col;
+uniform vec3 uSun1Dir, uSun1Col;
+uniform vec3 uSkyTop, uSkyHorz, uGround;
+uniform float uTime, uNight, uCloud, uStorm;
+
+void main(){
+  vec4 p = uInvVP * vec4(vNdc, 1.0, 1.0);
+  vec3 dir = normalize(p.xyz / p.w - uCamPos);
+
+  float up = clamp(dir.y, -1.0, 1.0);
+  vec3 sky = mix(uSkyHorz, uSkyTop, pow(clamp(up, 0.0, 1.0), 0.62));
+  // below the horizon fades into ground haze
+  sky = mix(sky, uGround, smoothstep(0.02, -0.28, up));
+
+  // stars
+  if (uNight > 0.01 && up > -0.05) {
+    vec2 sc = dir.xz / max(abs(up) + 0.12, 0.05) * 42.0;
+    vec2 gi = floor(sc);
+    float r = h21(gi);
+    if (r > 0.982) {
+      vec2 c = fract(sc) - 0.5;
+      float d = length(c);
+      float tw = 0.65 + 0.35 * sin(uTime * 2.1 + r * 90.0);
+      float s = smoothstep(0.30, 0.0, d) * tw;
+      sky += vec3(0.85, 0.9, 1.0) * s * uNight * 1.5;
+    }
+  }
+
+  // cloud bands
+  if (up > 0.005 && uCloud > 0.01) {
+    vec2 q = dir.xz / max(dir.y, 0.03) * 0.06;
+    q += vec2(uTime * 0.0055, uTime * 0.0022);
+    float d = fbm2g(q * 1.4 + vec2(uTime * 0.004, 0.0));
+    float cov = smoothstep(0.46, 0.78, d) * smoothstep(0.02, 0.26, up);
+    vec3 lit = mix(vec3(0.42, 0.44, 0.50), uSun0Col * 0.9 + vec3(0.30), 0.6);
+    vec3 cl = mix(lit, uSkyHorz * 1.05, uNight * 0.8);
+    sky = mix(sky, cl, clamp(cov * uCloud, 0.0, 0.88));
+    // storm lightning
+    if (uStorm > 0.01) {
+      float fl = step(0.985, h21(vec2(floor(uTime * 7.0), 3.0)));
+      sky += vec3(0.6, 0.7, 1.0) * fl * uStorm * 0.9 * smoothstep(0.0, 0.4, up);
+    }
+  }
+
+  // suns
+  float d0 = dot(dir, uSun0Dir);
+  sky += uSun0Col * pow(clamp(d0, 0.0, 1.0), 1400.0) * 11.0;
+  sky += uSun0Col * pow(clamp(d0, 0.0, 1.0), 30.0) * 0.42;
+  sky += uSun0Col * pow(clamp(d0, 0.0, 1.0), 5.0) * 0.16;
+  // warm scatter along the horizon in the sun's azimuth
+  vec2 sunAz = normalize(uSun0Dir.xz + vec2(1e-5));
+  float az = clamp(dot(normalize(dir.xz + vec2(1e-5)), sunAz), -1.0, 1.0);
+  float hz = exp(-abs(dir.y) * 5.0) * pow(clamp(az * 0.5 + 0.5, 0.0, 1.0), 3.0);
+  sky += uSun0Col * hz * 0.30 * smoothstep(-0.05, 0.35, uSun0Dir.y);
+  float d1 = dot(dir, uSun1Dir);
+  sky += uSun1Col * pow(clamp(d1, 0.0, 1.0), 2600.0) * 7.0;
+  sky += uSun1Col * pow(clamp(d1, 0.0, 1.0), 40.0) * 0.30;
+  sky += uSun1Col * pow(clamp(d1, 0.0, 1.0), 6.0) * 0.10;
+  // the second sun reads as a moon once the primary one is down
+  if (uNight > 0.05) {
+    float md = dot(dir, uSun1Dir);
+    float disc = smoothstep(0.99955, 0.99985, md);
+    float halo = pow(clamp(md, 0.0, 1.0), 900.0);
+    sky += vec3(0.72, 0.78, 1.0) * (disc * 2.6 + halo * 0.55) * uNight;
+  }
+
+  outColor = vec4(gradeScene(sky * 1.05, uNight), 1.0);
+}`;
+
+/* ----------------------------------------------------------------- scene */
+const VS_SCENE = `#version 300 es
+${GLSL_COMMON}
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNrm;
+layout(location=2) in vec3 aCol;
+layout(location=3) in float aEm;
+
+#ifdef INSTANCED
+layout(location=4) in vec4 iPosScale;
+layout(location=5) in vec4 iQuat;
+layout(location=6) in vec4 iColorEm;
+layout(location=7) in vec4 iParams;
+#endif
+
+uniform mat4 uViewProj, uModel;
+uniform vec3 uWind;
+uniform float uTime;
+
+out vec3 vNrm, vCol, vWPos;
+out float vEm;
+
+void main(){
+#ifdef INSTANCED
+  vec3 p = qrot(iQuat, aPos * iPosScale.w) + iPosScale.xyz;
+  vec3 n = qrot(iQuat, aNrm);
+  float kind = iParams.z;
+  // flora sway: displace the upper part of the plant by the wind
+  if (kind > 0.5 && kind < 1.5) {
+    float bend = clamp(aPos.y * 0.55, 0.0, 1.6);
+    float w = uWind.x * 0.25 + uWind.z * 0.18;
+    float ph = uTime * 1.6 + iParams.x;
+    p.x += sin(ph) * 0.16 * bend * w;
+    p.z += cos(ph * 0.83) * 0.13 * bend * w;
+    p.y -= bend * bend * 0.035 * abs(w);
+  }
+  // drifter: the bell pulses and the tendrils trail
+  if (kind > 1.5 && kind < 2.5) {
+    float pulse = 1.0 + sin(uTime * 1.9 + iParams.x) * 0.11;
+    p.xz *= pulse;
+    p.y += sin(uTime * 2.4 + iParams.x * 1.7) * 0.07 * max(0.0, -aPos.y);
+  }
+  // moth: wings flap
+  if (kind > 2.5 && kind < 3.5) {
+    float f = abs(sin(uTime * 22.0 + iParams.x));
+    p.y += (aPos.x) * f * 0.35;
+  }
+  vCol = aCol * iColorEm.rgb;
+  vEm = aEm * iColorEm.w;
+#else
+  vec3 p = (uModel * vec4(aPos, 1.0)).xyz;
+  vec3 n = aNrm;
+  vCol = aCol;
+  vEm = aEm;
+#endif
+  vNrm = normalize(n);
+  vWPos = p;
+  gl_Position = uViewProj * vec4(p, 1.0);
+}`;
+
+const FS_SCENE = `#version 300 es
+${GLSL_COMMON}
+in vec3 vNrm, vCol, vWPos;
+in float vEm;
+out vec4 outColor;
+
+uniform vec3 uCamPos, uSun0Dir, uSun0Col, uSun1Dir, uSun1Col;
+uniform vec3 uLampPos, uLampCol;
+uniform float uLampRange;
+uniform vec3 uAmbSky, uAmbGround, uFogCol;
+uniform float uFogDensity, uTime, uFogHeight, uShadowTexel;
+uniform mat4 uLightVP;
+uniform sampler2DShadow uShadow;
+uniform float uShadowOn, uNight;
+
+float shadowFactor(vec3 wpos, float ndl, vec3 nrm){
+  if (uShadowOn < 0.5) return 1.0;
+  // normal-offset the sample position: without this the stepped voxel walls
+  // shadow themselves and the ground shows triangular acne
+  vec3 offset = nrm * (0.35 + 1.1 * (1.0 - ndl));
+  vec4 sp = uLightVP * vec4(wpos + offset, 1.0);
+  vec3 pc = sp.xyz / sp.w * 0.5 + 0.5;
+  if (pc.x < 0.003 || pc.x > 0.997 || pc.y < 0.003 || pc.y > 0.997 || pc.z > 1.0) return 1.0;
+  float bias = max(0.0022 * (1.0 - ndl), 0.0009);
+  float s = 0.0;
+  for (int y = -1; y <= 1; y++){
+    for (int x = -1; x <= 1; x++){
+      s += texture(uShadow, vec3(pc.xy + vec2(float(x), float(y)) * uShadowTexel, pc.z - bias));
+    }
+  }
+  return s / 9.0;
+}
+
+void main(){
+  vec3 nrm = normalize(vNrm);
+  vec3 V = normalize(uCamPos - vWPos);
+  vec3 albedo = vCol;
+
+  // primary sun (shadow casting)
+  float ndl = max(dot(nrm, uSun0Dir), 0.0);
+  float sh = shadowFactor(vWPos, ndl, nrm);
+  vec3 lit = albedo * uSun0Col * ndl * sh;
+
+  // secondary sun (cold fill, no shadow)
+  float ndl1 = max(dot(nrm, uSun1Dir), 0.0);
+  lit += albedo * uSun1Col * ndl1 * 0.55;
+
+  // hemispheric ambient
+  vec3 amb = mix(uAmbGround, uAmbSky, clamp(nrm.y * 0.5 + 0.5, 0.0, 1.0));
+  lit += albedo * amb;
+
+  // emissive: pulsing for living things
+  float pulse = 0.78 + 0.22 * sin(uTime * 1.7 + vWPos.x * 0.4 + vWPos.z * 0.31);
+  lit += albedo * vEm * pulse * 0.32;
+
+  // the player's lamp: a soft point light that reveals nearby surfaces.
+  // Underground it is the only meaningful light source.
+  vec3 toLamp = uLampPos - vWPos;
+  float lampD = length(toLamp);
+  // torch falloff: uLampRange is the radius of the useful pool of light.
+  // The near-field rolloff keeps the wall right in front of the player from
+  // saturating to white, which is what made the caves look washed out.
+  float lampAtt = 1.0 / (1.0 + (lampD / uLampRange) * (lampD / uLampRange));
+  lampAtt *= clamp(lampD * 2.2, 0.0, 1.0);
+  float lampNd = max(dot(nrm, toLamp / max(lampD, 0.001)), 0.0);
+  lit += albedo * uLampCol * lampAtt * (0.14 + 0.86 * lampNd);
+
+  // Rim light for silhouettes. It must not wash out the ground: a flat
+  // surface seen at a grazing angle has dot(nrm,V) ~ 0 everywhere, so an
+  // unconstrained rim turns the whole plain into a flat pale sheet. Fade it
+  // out on up- and down-facing surfaces, where it has no business.
+  float rim = pow(1.0 - max(dot(nrm, V), 0.0), 3.5);
+  rim *= clamp(1.0 - abs(nrm.y) * 0.85, 0.0, 1.0);
+  lit += uSun0Col * rim * 0.09;
+
+  // fog: distance + low-lying mist band
+  float dist = length(vWPos - uCamPos);
+  float fog = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
+  float band = exp(-max(vWPos.y - uFogHeight, 0.0) * 0.11);
+  fog = clamp(fog + band * 0.18 * (1.0 - fog), 0.0, 0.96);
+  lit = mix(lit, uFogCol, fog);
+
+  outColor = vec4(gradeScene(lit, uNight), 1.0);
+}`;
+
+/* ---------------------------------------------------------------- shadow */
+const VS_SHADOW = `#version 300 es
+${GLSL_COMMON}
+layout(location=0) in vec3 aPos;
+#ifdef INSTANCED
+layout(location=4) in vec4 iPosScale;
+layout(location=5) in vec4 iQuat;
+#endif
+uniform mat4 uLightVP, uModel;
+void main(){
+#ifdef INSTANCED
+  vec3 p = qrot(iQuat, aPos * iPosScale.w) + iPosScale.xyz;
+#else
+  vec3 p = (uModel * vec4(aPos, 1.0)).xyz;
+#endif
+  gl_Position = uLightVP * vec4(p, 1.0);
+}`;
+
+const FS_SHADOW = `#version 300 es
+precision highp float;
+void main(){}`;
+
+/* -------------------------------------------------------------- particles */
+const VS_PART = `#version 300 es
+${GLSL_COMMON}
+layout(location=0) in vec2 aCorner;
+layout(location=1) in vec4 iPosSize;
+layout(location=2) in vec4 iColor;
+layout(location=3) in vec4 iExtra;   // x kind, y stretch, z phase, w fade
+uniform mat4 uViewProj;
+uniform vec3 uCamRight, uCamUp, uCamFwd;
+uniform float uTime;
+out vec2 vUV;
+out vec4 vCol;
+void main(){
+  float kind = iExtra.x;
+  vec3 right = uCamRight, up = uCamUp;
+  float stretch = iExtra.y;
+  if (kind > 1.5) {                 // streak aligned with travel
+    vec3 dir = normalize(iPosSize.xyz - uCamFwd);
+    vec3 v = normalize(cross(dir, uCamFwd));
+    right = v; up = dir;
+  }
+  vec3 wp = iPosSize.xyz + (right * aCorner.x + up * aCorner.y * (kind > 1.5 ? stretch : 1.0)) * iPosSize.w;
+  vUV = aCorner;
+  vCol = iColor;
+  gl_Position = uViewProj * vec4(wp, 1.0);
+}`;
+
+const FS_PART = `#version 300 es
+${GLSL_COMMON}
+in vec2 vUV;
+in vec4 vCol;
+out vec4 outColor;
+void main(){
+  float d = length(vUV);
+  float a;
+  if (vCol.a < 0.0) {              // streak (rain / sand)
+    a = smoothstep(1.0, 0.0, abs(vUV.x) * 3.2) * smoothstep(1.0, 0.0, abs(vUV.y));
+  } else {                          // soft puff
+    a = smoothstep(1.0, 0.0, d);
+    a = a * a;
+  }
+  if (a < 0.004) discard;
+  outColor = vec4(vCol.rgb * a * vCol.a, a);
+}`;
+
+/* ----------------------------------------------------------------- panels */
+const VS_PANEL = `#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec2 aUV;
+layout(location=2) in vec4 aColor;
+uniform mat4 uViewProj;
+uniform vec4 uRect;    // xyz origin, w scale
+uniform vec3 uRight, uUp;
+out vec2 vUV;
+out vec4 vCol;
+void main(){
+  vec3 p = uRect.xyz + (uRight * aPos.x + uUp * aPos.y) * uRect.w;
+  vUV = aUV;
+  vCol = aColor;
+  gl_Position = uViewProj * vec4(p, 1.0);
+}`;
+
+const FS_PANEL = `#version 300 es
+precision highp float;
+in vec2 vUV;
+in vec4 vCol;
+out vec4 outColor;
+uniform sampler2D uTex;
+uniform float uUseTex;
+void main(){
+  vec4 t = vec4(1.0);
+  if (uUseTex > 0.5) t = texture(uTex, vUV);
+  float a = t.a * vCol.a;
+  if (a < 0.004) discard;
+  outColor = vec4(t.rgb * vCol.rgb, a);
+}`;
+
+/* ===========================================================================
+   part 7 — renderer: chunk streaming, instancing, passes
+   =========================================================================== */
+
+const World = {
+  chunks: new Map(),        // "cx,cz" -> {cx, cz, mesh}
+  queue: [],                // chunks waiting to be built
+  staticBuckets: new Map(),// mesh name -> array of instance floats
+  caveMeshes: [],          // {name, mesh}
+  farMesh: null, farCx: 1e9, farCz: 1e9,
+  radius: 4,               // high-detail chunk radius
+  farRadius: 26,           // metres of coarse horizon shell
+  built: 0
+};
+
+const MESH_NAMES = ['flora_stalk', 'flora_mushroom', 'flora_shard', 'flora_cinder', 'flora_crystal', 'flora_reed',
+  'rock0', 'rock1', 'rock2', 'ruin_monolith', 'ruin_arch', 'ruin_ring', 'ruin_stair', 'ruin_obelisk',
+  'tablet', 'altar', 'drifter', 'skitter', 'moth'];
+
+function bucket(name) {
+  let b = World.staticBuckets.get(name);
+  if (!b) { b = []; World.staticBuckets.set(name, b); }
+  return b;
+}
+function pushInst(arr, px, py, pz, s, q, r, g, b, em, p0, p1, p2, p3) {
+  arr.push(px, py, pz, s, q[0], q[1], q[2], q[3], r, g, b, em, p0, p1, p2, p3);
+}
+
+/* --------------------------------------------------------------- streaming */
+function ensureChunks(px, pz) {
+  const ccx = Math.floor(px / CHUNK), ccz = Math.floor(pz / CHUNK);
+  const R = World.radius;
+  for (let dz = -R; dz <= R; dz++) for (let dx = -R; dx <= R; dx++) {
+    const cx = ccx + dx, cz = ccz + dz;
+    const key = cx + ',' + cz;
+    if (World.chunks.has(key)) continue;
+    if (!World.queue.some(q => q.key === key)) World.queue.push({ key, cx, cz });
+  }
+  // drop distant chunks
+  for (const [key, c] of World.chunks) {
+    if (Math.abs(c.cx - ccx) > R + 1 || Math.abs(c.cz - ccz) > R + 1) {
+      const g = GLR.meshes['chunk_' + key];
+      if (g) { gl.deleteBuffer(g.vbo); gl.deleteBuffer(g.ibo); delete GLR.meshes['chunk_' + key]; }
+      World.chunks.delete(key);
+    }
+  }
+  // nearest first
+  World.queue.sort((a, b) =>
+    ((a.cx - ccx) ** 2 + (a.cz - ccz) ** 2) - ((b.cx - ccx) ** 2 + (b.cz - ccz) ** 2));
+}
+
+function processChunkQueue(budgetMs) {
+  if (!World.queue.length) return false;
+  const t0 = performance.now();
+  while (World.queue.length && performance.now() - t0 < budgetMs) {
+    const c = World.queue.shift();
+    if (World.chunks.has(c.key)) continue;
+    const mesh = buildTerrainChunk(c.cx, c.cz);
+    uploadMesh('chunk_' + c.key, mesh);
+    World.chunks.set(c.key, { cx: c.cx, cz: c.cz, mesh });
+    World.built++;
+    return true;   // one chunk per frame keeps the frame time flat
+  }
+  return false;
+}
+
+/* static props from the loaded chunks */
+function rebuildStaticProps() {
+  World.staticBuckets.clear();
+  for (const [, c] of World.chunks) {
+    const props = chunkProps(c.cx, c.cz);
+    for (const f of props.flora) {
+      const bi = biomeAt(f.x, f.z);
+      const B = BIOMES[bi];
+      const q = qFromAxisY(f.rot);
+      const sway = 1;
+      pushInst(bucket('flora_' + f.type), f.x, f.y, f.z, f.s, q,
+        B.floraCol[0], B.floraCol[1], B.floraCol[2], B.floraGlow, f.ph, 0, sway, 0);
+    }
+    for (const r of props.rocks) {
+      const q = qFromAxisY(r.rot);
+      const n = [Math.sin(r.tilt) * 0.4, Math.cos(r.tilt), 0];
+      const q2 = qMul(qFromAxis(normalize3(n), r.tilt), q);
+      pushInst(bucket('rock' + (Math.floor(r.seed) % 3)), r.x, r.y, r.z, r.s, q2,
+        0.85, 0.83, 0.88, 0, r.seed, 0, 0, 0);
+    }
+    for (const cr of props.crystals) {
+      const bi = biomeAt(cr.x, cr.z);
+      const B = BIOMES[bi];
+      pushInst(bucket('flora_crystal'), cr.x, cr.y, cr.z, cr.s, qFromAxisY(cr.rot),
+        B.floraCol[0], B.floraCol[1], B.floraCol[2], 1.1, cr.seed, 0, 0, 0);
+    }
+    for (const u of props.ruins) {
+      const lit = u.lit ? 1 : 0;
+      pushInst(bucket('ruin_' + u.type), u.x, u.y, u.z, u.s, qFromAxisY(u.rot),
+        lit ? 1 : 0.85, lit ? 1 : 0.85, lit ? 1 : 0.85, lit ? 1.2 : 0.0, u.ph, 0, 0, 0);
+    }
+  }
+}
+function qFromAxisY(a) { return [0, Math.sin(a / 2), 0, Math.cos(a / 2)]; }
+function qFromAxis(axis, ang) { return qAxisAngle(axis, ang); }
+function normalize3(a) { const l = len3(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
+
+/* ------------------------------------------------------------- far shell */
+/* Coarse horizon shell: the same blocky columns at a larger cell size, so the
+   distant silhouette stays stepped. It never covers the detailed chunk field. */
+function buildFarShell(px, pz) {
+  const step = 8, N = 96;
+  const m = new Mesh();
+  const x0 = Math.round((px - N * step) / step) * step;
+  const z0 = Math.round((pz - N * step) / step) * step;
+  const inner = CHUNK * (World.radius + 1.5);
+  const hAt = (i, j) => {
+    const wx = x0 + (i + 0.5) * step, wz = z0 + (j + 0.5) * step;
+    return Math.floor(terrainHeight(wx, wz));
+  };
+  const colAt = (wx, wz, h) => {
+    const bi = biomeAt(wx, wz);
+    const B = BIOMES[bi];
+    let col = groundColor(wx, wz, h, bi);
+    const j = 0.88 + 0.24 * hash3(Math.floor(wx), h, Math.floor(wz));
+    return [col[0] * j, col[1] * j, col[2] * j];
+  };
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const wx = x0 + (i + 0.5) * step, wz = z0 + (j + 0.5) * step;
+    const d = Math.hypot(wx - px, wz - pz);
+    if (d > 780 || d < inner) continue;
+    const h = hAt(i, j);
+    const ax = x0 + i * step, az = z0 + j * step;
+    const bx = ax + step, bz = az + step;
+    const bi = biomeAt(wx, wz);
+    let col = colAt(wx, wz, h);
+    // dissolve the horizon into the sky colour so there is no hard seam
+    const skyMix = Frame.skyHorz || BIOMES[bi].fog;
+    col = mix3(col, skyMix, clamp((d - inner) / 520, 0, 0.94));
+    const t0 = m.push(ax, h, az, 0, 1, 0, col[0], col[1], col[2], 0);
+    const t1 = m.push(bx, h, az, 0, 1, 0, col[0], col[1], col[2], 0);
+    const t2 = m.push(bx, h, bz, 0, 1, 0, col[0], col[1], col[2], 0);
+    const t3 = m.push(ax, h, bz, 0, 1, 0, col[0], col[1], col[2], 0);
+    m.quad(t0, t3, t2, t1);
+    const sides = [
+      { d: hAt(i, j - 1), n: [0, 0, -1], p: [[ax, az], [bx, az]] },
+      { d: hAt(i + 1, j), n: [1, 0, 0], p: [[bx, az], [bx, bz]] },
+      { d: hAt(i, j + 1), n: [0, 0, 1], p: [[bx, bz], [ax, bz]] },
+      { d: hAt(i - 1, j), n: [-1, 0, 0], p: [[ax, bz], [ax, az]] }
+    ];
+    for (const sd of sides) {
+      if (sd.d >= h) continue;
+      const sc = [col[0] * 0.72, col[1] * 0.72, col[2] * 0.74];
+      const i0 = m.push(sd.p[0][0], h, sd.p[0][1], sd.n[0], sd.n[1], sd.n[2], sc[0], sc[1], sc[2], 0);
+      const i1 = m.push(sd.p[1][0], h, sd.p[1][1], sd.n[0], sd.n[1], sd.n[2], sc[0], sc[1], sc[2], 0);
+      const i2 = m.push(sd.p[1][0], sd.d, sd.p[1][1], sd.n[0], sd.n[1], sd.n[2], sc[0], sc[1], sc[2], 0);
+      const i3 = m.push(sd.p[0][0], sd.d, sd.p[0][1], sd.n[0], sd.n[1], sd.n[2], sc[0], sc[1], sc[2], 0);
+      if ((sd.n[0] + sd.n[2]) > 0) m.quad(i0, i1, i2, i3); else m.quad(i0, i3, i2, i1);
+    }
+  }
+  uploadMesh('far', m);
+  World.farMesh = GLR.meshes['far'];
+  World.farCx = Math.round(px / 96); World.farCz = Math.round(pz / 96);
+}
+
+/* --------------------------------------------------------------- cave kit */
+function buildCaveMeshes() {
+  World.caveMeshes.length = 0;
+  for (let s = 0; s < CAVES.length; s++) {
+    const sys = CAVES[s];
+    const mesh = buildCaveVoxelMesh(sys);
+    const name = 'cave_' + s;
+    uploadMesh(name, mesh);
+    World.caveMeshes.push({ name, sys });
+  }
+}
+
+/* Cave dressing: a stone mouth arch on the surface and, inside each tunnel,
+   a colony of glowing fungus and clusters of cave crystals. Everything is
+   placed on the tunnel floor so it sits on the ground, not in mid air. */
+function buildCaveDressing() {
+  World.caveDressing = [];
+  for (let si = 0; si < CAVES.length; si++) {
+    const sys = CAVES[si];
+    const rnd = mulberry(90210 + si * 17);
+    // the surface arch over the entrance
+    const mouth = sys.nodes[0];
+    World.caveDressing.push({
+      kind: 'mouth', sys, x: mouth.p[0], z: mouth.p[2], y: 0,
+      rot: Math.atan2(mouth.p[0] - sys.nodes[1].p[0], mouth.p[2] - sys.nodes[1].p[2]) + Math.PI
+    });
+    // colonies along every tunnel
+    for (const [a, b] of sys.edges) {
+      const A = sys.nodes[a].p, B = sys.nodes[b].p;
+      const len = Math.hypot(B[0] - A[0], B[1] - A[1], B[2] - A[2]);
+      const count = Math.max(4, Math.floor(len / 4.5));
+      for (let k = 0; k < count; k++) {
+        const t = (k + 0.35 + rnd() * 0.3) / count;
+        const ax = lerp(A[0], B[0], t), ay = lerp(A[1], B[1], t), az = lerp(A[2], B[2], t);
+        const rad = lerp(sys.nodes[a].r, sys.nodes[b].r, t);
+        const ang = rnd() * TAU;
+        const off = rad * (0.20 + rnd() * 0.40);
+        const x = ax + Math.cos(ang) * off, z = az + Math.sin(ang) * off;
+        // rest the colony on the actual rock floor of the voxel tunnel
+        const fl = caveFloorAt(sys, x, z);
+        const floorY = fl ? fl.y : ay - rad * 0.8;
+        if (rnd() < 0.62) {
+          World.caveDressing.push({
+            kind: 'fungus', sys, x, y: floorY, z,
+            rot: rnd() * TAU, s: 0.55 + rnd() * 0.85
+          });
+        } else {
+          World.caveDressing.push({
+            kind: 'geode', sys, x, y: floorY, z,
+            rot: rnd() * TAU, s: 0.6 + rnd() * 0.9
+          });
+        }
+      }
+    }
+  }
+}
+
+/* --------------------------------------------------------- instance upload */
+function uploadStaticInstances() {
+  let total = 0;
+  for (const [, arr] of World.staticBuckets) total += arr.length / INST_STRIDE;
+  const data = new Float32Array(Math.max(1, total) * INST_STRIDE);
+  let off = 0;
+  World.bucketLayout = [];
+  for (const [name, arr] of World.staticBuckets) {
+    const count = arr.length / INST_STRIDE;
+    World.bucketLayout.push({ name, start: off, count });
+    for (let i = 0; i < arr.length; i++) data[off * INST_STRIDE + i] = arr[i];
+    off += count;
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, GLR.instBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+}
+
+const DynBuckets = new Map();
+function dynBucket(name) {
+  let b = DynBuckets.get(name);
+  if (!b) { b = []; DynBuckets.set(name, b); }
+  return b;
+}
+function uploadDynamicInstances() {
+  let total = 0;
+  for (const [, arr] of DynBuckets) total += arr.length / INST_STRIDE;
+  const data = new Float32Array(Math.max(1, total) * INST_STRIDE);
+  let off = 0;
+  World.dynLayout = [];
+  for (const [name, arr] of DynBuckets) {
+    const count = arr.length / INST_STRIDE;
+    World.dynLayout.push({ name, start: off, count });
+    for (let i = 0; i < arr.length; i++) data[off * INST_STRIDE + i] = arr[i];
+    off += count;
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, GLR.dynBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+}
+
+/* -------------------------------------------------------------- particles */
+const Particles = {
+  list: [],
+  cap: PART_CAP,
+  spawnAcc: 0
+};
+function spawnParticle(x, y, z, vx, vy, vz, size, r, g, b, a, kind, stretch, fade) {
+  if (Particles.list.length >= Particles.cap) return;
+  Particles.list.push({ x, y, z, vx, vy, vz, size, r, g, b, a, kind, stretch, fade, life: 1 });
+}
+function uploadParticles(camPos) {
+  const arr = GLR.partData;
+  let n = 0;
+  for (const p of Particles.list) {
+    if (n >= Particles.cap) break;
+    const o = n * PART_STRIDE;
+    arr[o] = p.x; arr[o + 1] = p.y; arr[o + 2] = p.z; arr[o + 3] = p.size;
+    arr[o + 4] = p.r; arr[o + 5] = p.g; arr[o + 6] = p.b; arr[o + 7] = p.a;
+    arr[o + 8] = p.kind; arr[o + 9] = p.stretch; arr[o + 10] = p.phase || 0; arr[o + 11] = p.fade;
+    n++;
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, GLR.partBuf);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, arr, 0, n * PART_STRIDE);
+  return n;
+}
+
+/* ------------------------------------------------------------------ draw */
+const Frame = {
+  viewProj: new Float32Array(16),
+  invViewProj: new Float32Array(16),
+  lightVP: new Float32Array(16),
+  camPos: [0, 0, 0],
+  camRight: [1, 0, 0], camUp: [0, 1, 0], camFwd: [0, 0, -1],
+  time: 0, night: 0, storm: 0, cloud: 0.6,
+  sun0Dir: [0.4, 0.6, 0.3], sun0Col: [1.2, 0.9, 0.6],
+  sun1Dir: [-0.3, 0.5, -0.6], sun1Col: [0.35, 0.30, 0.65],
+  ambSky: [0.30, 0.34, 0.45], ambGround: [0.14, 0.12, 0.12],
+  fogCol: [0.35, 0.32, 0.42], fogDensity: 0.006, fogHeight: 6,
+  biome: 3
+};
+
+function computeLightMatrix(px, py, pz) {
+  const d = Frame.sun0Dir;
+  const cx = px + d[0] * 60, cy = py + d[1] * 60, cz = pz + d[2] * 60;
+  const view = m4lookAt([cx, cy, cz], [px, py, pz], [0, 1, 0]);
+  const proj = m4ortho(-46, 46, -46, 46, 1, 170);
+  m4mul(proj, view, Frame.lightVP);
+}
+
+function bindInstAttribs(buf, startInstance) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  const IS = INST_STRIDE * 4;
+  for (let i = 0; i < 4; i++) {
+    const loc = 4 + i;
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, IS, (startInstance * INST_STRIDE + i * 4) * 4);
+    gl.vertexAttribDivisor(loc, 1);
+  }
+}
+
+function drawScene(pass, vp, camPos, lighting) {
+  // terrain chunks
+  const sceneProg = pass === 'shadow' ? GLR.progShadow : GLR.progScene;
+  const model = m4identity(new Float32Array(16));
+  for (const [key, c] of World.chunks) {
+    const g = GLR.meshes['chunk_' + key];
+    if (!g) continue;
+    if (pass === 'shadow') {
+      sceneProg.use();
+      gl.uniformMatrix4fv(sceneProg.u('uLightVP'), false, Frame.lightVP);
+      gl.uniformMatrix4fv(sceneProg.u('uModel'), false, model);
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.vbo);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
+    } else {
+      sceneProg.use();
+      gl.uniformMatrix4fv(sceneProg.u('uViewProj'), false, vp);
+      gl.uniformMatrix4fv(sceneProg.u('uModel'), false, model);
+      gl.uniform3fv(sceneProg.u('uCamPos'), camPos);
+      gl.uniform3fv(sceneProg.u('uSun0Dir'), Frame.sun0Dir);
+      const sm = lighting.sunMul === undefined ? 1 : lighting.sunMul;
+      gl.uniform3fv(sceneProg.u('uSun0Col'), scale3(Frame.sun0Col, sm));
+      gl.uniform3fv(sceneProg.u('uSun1Dir'), Frame.sun1Dir);
+      gl.uniform3fv(sceneProg.u('uSun1Col'), scale3(Frame.sun1Col, sm));
+      gl.uniform3fv(sceneProg.u('uLampPos'), lighting.lampPos);
+      gl.uniform3fv(sceneProg.u('uLampCol'), lighting.lampCol);
+      gl.uniform1f(sceneProg.u('uLampRange'), lighting.lampRange);
+      gl.uniform3fv(sceneProg.u('uAmbSky'), lighting.ambSky);
+      gl.uniform3fv(sceneProg.u('uAmbGround'), lighting.ambGround);
+      gl.uniform3fv(sceneProg.u('uFogCol'), lighting.fogCol);
+      gl.uniform1f(sceneProg.u('uFogDensity'), lighting.fogDensity);
+      gl.uniform1f(sceneProg.u('uFogHeight'), lighting.fogHeight);
+      gl.uniform1f(sceneProg.u('uTime'), Frame.time);
+      gl.uniform1f(sceneProg.u('uShadowTexel'), 1 / GLR.shadowSize);
+      gl.uniform1f(sceneProg.u('uShadowOn'), lighting.shadows ? 1 : 0);
+      gl.uniform1f(sceneProg.u('uNight'), Frame.night || 0);
+      gl.uniformMatrix4fv(sceneProg.u('uLightVP'), false, Frame.lightVP);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, GLR.shadowTex);
+      gl.uniform1i(sceneProg.u('uShadow'), 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.vbo);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 40, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 40, 24);
+      gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 40, 36);
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, g.ibo);
+    gl.drawElements(gl.TRIANGLES, g.count, gl.UNSIGNED_INT, 0);
+  }
+  // far shell
+  if (World.farMesh) {
+    const g = World.farMesh;
+    if (pass === 'shadow') {
+      sceneProg.use();
+      gl.uniformMatrix4fv(sceneProg.u('uLightVP'), false, Frame.lightVP);
+      gl.uniformMatrix4fv(sceneProg.u('uModel'), false, model);
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.vbo);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
+    } else {
+      sceneProg.use();
+      gl.uniformMatrix4fv(sceneProg.u('uViewProj'), false, vp);
+      gl.uniformMatrix4fv(sceneProg.u('uModel'), false, model);
+      gl.uniform3fv(sceneProg.u('uCamPos'), camPos);
+      const sm = lighting.sunMul === undefined ? 1 : lighting.sunMul;
+      gl.uniform3fv(sceneProg.u('uSun0Dir'), Frame.sun0Dir);
+      gl.uniform3fv(sceneProg.u('uSun0Col'), scale3(Frame.sun0Col, sm));
+      gl.uniform3fv(sceneProg.u('uSun1Dir'), Frame.sun1Dir);
+      gl.uniform3fv(sceneProg.u('uSun1Col'), scale3(Frame.sun1Col, sm));
+      gl.uniform3fv(sceneProg.u('uAmbSky'), lighting.ambSky);
+      gl.uniform3fv(sceneProg.u('uAmbGround'), lighting.ambGround);
+      gl.uniform3fv(sceneProg.u('uFogCol'), lighting.fogCol);
+      gl.uniform1f(sceneProg.u('uFogDensity'), lighting.fogDensity);
+      gl.uniform1f(sceneProg.u('uFogHeight'), lighting.fogHeight);
+      gl.uniform1f(sceneProg.u('uTime'), Frame.time);
+      gl.uniform1f(sceneProg.u('uShadowTexel'), 1 / GLR.shadowSize);
+      gl.uniform1f(sceneProg.u('uShadowOn'), 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.vbo);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 40, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 40, 24);
+      gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 40, 36);
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, g.ibo);
+    gl.drawElements(gl.TRIANGLES, g.count, gl.UNSIGNED_INT, 0);
+  }
+}
+
+/* cave tubes are drawn with inward facing normals (seen from inside) */
+function drawCaves(pass, vp, camPos, lighting) {
+  if (!lighting.cave) return;
+  const prog = pass === 'shadow' ? GLR.progShadow : GLR.progScene;
+  for (const cm of World.caveMeshes) {
+    const g = GLR.meshes[cm.name];
+    if (!g) continue;
+    if (pass === 'shadow') {
+      prog.use();
+      gl.uniformMatrix4fv(prog.u('uLightVP'), false, Frame.lightVP);
+      gl.uniformMatrix4fv(prog.u('uModel'), false, m4identity(new Float32Array(16)));
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.vbo);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
+    } else {
+      prog.use();
+      gl.uniformMatrix4fv(prog.u('uViewProj'), false, vp);
+      gl.uniformMatrix4fv(prog.u('uModel'), false, m4identity(new Float32Array(16)));
+      gl.uniform3fv(prog.u('uCamPos'), camPos);
+      gl.uniform3fv(prog.u('uSun0Dir'), Frame.sun0Dir);
+      const sm = lighting.sunMul === undefined ? 1 : lighting.sunMul;
+      gl.uniform3fv(prog.u('uSun0Col'), scale3(Frame.sun0Col, sm));
+      gl.uniform3fv(prog.u('uSun1Dir'), Frame.sun1Dir);
+      gl.uniform3fv(prog.u('uSun1Col'), scale3(Frame.sun1Col, sm));
+      gl.uniform3fv(prog.u('uLampPos'), lighting.lampPos);
+      gl.uniform3fv(prog.u('uLampCol'), lighting.lampCol);
+      gl.uniform1f(prog.u('uLampRange'), lighting.lampRange);
+      gl.uniform3fv(prog.u('uAmbSky'), lighting.ambSky);
+      gl.uniform3fv(prog.u('uAmbGround'), lighting.ambGround);
+      gl.uniform3fv(prog.u('uFogCol'), lighting.fogCol);
+      gl.uniform1f(prog.u('uFogDensity'), lighting.fogDensity);
+      gl.uniform1f(prog.u('uFogHeight'), lighting.fogHeight);
+      gl.uniform1f(prog.u('uTime'), Frame.time);
+      gl.uniform1f(prog.u('uShadowTexel'), 1 / GLR.shadowSize);
+      gl.uniform1f(prog.u('uShadowOn'), 0);
+      gl.uniform1f(prog.u('uNight'), Frame.night || 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.vbo);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 40, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 40, 24);
+      gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 40, 36);
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, g.ibo);
+    gl.drawElements(gl.TRIANGLES, g.count, gl.UNSIGNED_INT, 0);
+  }
+}
+
+function drawInstanced(pass, vp, camPos, lighting, layout, buf) {
+  if (!layout.length) return;
+  const prog = pass === 'shadow' ? GLR.progShadowI : GLR.progSceneI;
+  prog.use();
+  if (pass === 'shadow') {
+    gl.uniformMatrix4fv(prog.u('uLightVP'), false, Frame.lightVP);
+    gl.uniformMatrix4fv(prog.u('uModel'), false, m4identity(new Float32Array(16)));
+  } else {
+    gl.uniformMatrix4fv(prog.u('uViewProj'), false, vp);
+    gl.uniformMatrix4fv(prog.u('uModel'), false, m4identity(new Float32Array(16)));
+    gl.uniform3fv(prog.u('uCamPos'), camPos);
+    const sm = lighting.sunMul === undefined ? 1 : lighting.sunMul;
+    gl.uniform3fv(prog.u('uSun0Dir'), Frame.sun0Dir);
+    gl.uniform3fv(prog.u('uSun0Col'), scale3(Frame.sun0Col, sm));
+    gl.uniform3fv(prog.u('uSun1Dir'), Frame.sun1Dir);
+    gl.uniform3fv(prog.u('uSun1Col'), scale3(Frame.sun1Col, sm));
+    gl.uniform3fv(prog.u('uAmbSky'), lighting.ambSky);
+    gl.uniform3fv(prog.u('uAmbGround'), lighting.ambGround);
+    gl.uniform3fv(prog.u('uFogCol'), lighting.fogCol);
+    gl.uniform1f(prog.u('uFogDensity'), lighting.fogDensity);
+    gl.uniform1f(prog.u('uFogHeight'), lighting.fogHeight);
+    gl.uniform1f(prog.u('uTime'), Frame.time);
+    gl.uniform1f(prog.u('uShadowTexel'), 1 / GLR.shadowSize);
+    gl.uniform1f(prog.u('uShadowOn'), lighting.shadows ? 1 : 0);
+    gl.uniform1f(prog.u('uNight'), Frame.night || 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, GLR.shadowTex);
+    gl.uniform1i(prog.u('uShadow'), 0);
+  }
+  for (const b of layout) {
+    const g = GLR.meshes[b.name];
+    if (!g || !b.count) continue;
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.vbo);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 40, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 40, 24);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 40, 36);
+    bindInstAttribs(buf, b.start);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, g.ibo);
+    gl.drawElementsInstanced(gl.TRIANGLES, g.count, gl.UNSIGNED_INT, 0, b.count);
+  }
+  unbindInstAttribs();
+}
+
+function drawParticles(vp, camPos) {
+  const n = uploadParticles(camPos);
+  if (!n) return;
+  const p = GLR.progPart;
+  p.use();
+  gl.uniformMatrix4fv(p.u('uViewProj'), false, vp);
+  gl.uniform3fv(p.u('uCamRight'), Frame.camRight);
+  gl.uniform3fv(p.u('uCamUp'), Frame.camUp);
+  gl.uniform3fv(p.u('uCamFwd'), Frame.camFwd);
+  gl.uniform1f(p.u('uTime'), Frame.time);
+  gl.bindBuffer(gl.ARRAY_BUFFER, GLR.partQuad);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, GLR.partBuf);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, PART_STRIDE * 4, 0); gl.vertexAttribDivisor(1, 1);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, PART_STRIDE * 4, 16); gl.vertexAttribDivisor(2, 1);
+  gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, PART_STRIDE * 4, 32); gl.vertexAttribDivisor(3, 1);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+  gl.depthMask(false);
+  gl.disable(gl.CULL_FACE);
+  gl.bindBuffer(gl.ARRAY_BUFFER, GLR.partQuad);
+  gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, n);
+  gl.enable(gl.CULL_FACE);
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
+  for (let i = 1; i < 4; i++) { gl.vertexAttribDivisor(i, 0); gl.disableVertexAttribArray(i); }
+}
+
+/* ------------------------------------------------------------- panel draw */
+const Panels = [];
+function drawPanels(vp, camPos) {
+  if (!Panels.length) return;
+  const p = GLR.progPanel;
+  p.use();
+  gl.uniformMatrix4fv(p.u('uViewProj'), false, vp);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.depthMask(false);
+  gl.disable(gl.CULL_FACE);
+  for (const pan of Panels) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, GLR.panelBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, pan.quad);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 36, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 36, 20);
+    gl.uniform4f(p.u('uRect'), pan.pos[0], pan.pos[1], pan.pos[2], pan.scale);
+    gl.uniform3fv(p.u('uRight'), pan.right);
+    gl.uniform3fv(p.u('uUp'), pan.up);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, pan.tex);
+    gl.uniform1i(p.u('uTex'), 0);
+    gl.uniform1f(p.u('uUseTex'), pan.useTex ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }
+  gl.depthMask(true);
+  gl.enable(gl.CULL_FACE);
+  gl.disable(gl.BLEND);
+}
+
+/* ===========================================================================
+   part 8 — simulation: time, weather, wildlife, physics, artefacts, journal
+   =========================================================================== */
+
+const Sim = {
+  time: 0,
+  dayPhase: 0.28,          // 0..1 around the alien day
+  dayLength: 420,          // seconds per full cycle
+  wind: [0.6, 0, 0.3],
+  windTarget: [0.6, 0, 0.3],
+  gust: 0,
+  gustTimer: 3,
+  stormTimer: 40,
+  storm: 0,
+  biome: 3,
+  night: 0,
+  insideCave: null,
+  caveDepth: 0,            // how deep the player has travelled into the cave
+};
+
+/* --------------------------------------------------------------- day cycle */
+function updateSimTime(dt) {
+  Sim.time += dt;
+  Sim.dayPhase = (Sim.dayPhase + dt / Sim.dayLength) % 1;
+  const a = Sim.dayPhase * TAU;
+  // primary (amber) sun: low arc, second (violet) sun: offset and slower
+  const el0 = Math.sin(a) * 0.85 + 0.06;
+  const az0 = a * 0.9 + 1.1;
+  Frame.sun0Dir = norm3([Math.cos(az0) * Math.cos(el0 * 1.2), Math.max(el0, -0.25), Math.sin(az0) * Math.cos(el0 * 1.2)]);
+  const el1 = Math.sin(a * 1.0 + 2.1) * 0.7 + 0.12;
+  const az1 = a * 0.9 + 3.6;
+  Frame.sun1Dir = norm3([Math.cos(az1) * Math.cos(el1), Math.max(el1, -0.2), Math.sin(az1) * Math.cos(el1)]);
+  const day = clamp(Math.sin(a) * 1.6 + 0.32, 0, 1);
+  Sim.night = 1 - day;
+  Frame.night = Sim.night;
+
+  const warm = [1.14, 0.94, 0.74], cool = [0.36, 0.48, 0.98];
+  const sunI = 0.09 + day * 0.74;
+  Frame.sun0Col = [warm[0] * sunI, warm[1] * sunI, warm[2] * sunI];
+  // the second sun doubles as the moon: it stays on at night, cold and dim,
+  // so the terrain is still legible instead of pure black
+  const s1 = 0.19 + day * 0.26;
+  Frame.sun1Col = [cool[0] * s1, cool[1] * s1, cool[2] * s1];
+  Frame.time = Sim.time;
+
+  // wind with gusts
+  Sim.gustTimer -= dt;
+  if (Sim.gustTimer <= 0) {
+    Sim.gustTimer = 2.5 + Math.random() * 6;
+    const B = BIOMES[Sim.biome];
+    const w = B.wind;
+    const g = 0.6 + Math.random() * 1.5;
+    Sim.windTarget = [w[0] * g, 0, w[2] * g];
+  }
+  Sim.gust += (1 - Sim.gust) * Math.min(1, dt * 0.6);
+  Sim.wind[0] += (Sim.windTarget[0] - Sim.wind[0]) * Math.min(1, dt * 0.8);
+  Sim.wind[2] += (Sim.windTarget[2] - Sim.wind[2]) * Math.min(1, dt * 0.8);
+
+  // storms roll in over the ember waste and the marches
+  Sim.stormTimer -= dt;
+  if (Sim.stormTimer <= 0) {
+    Sim.stormTimer = 45 + Math.random() * 70;
+    Frame.storm = (Sim.biome === 1 || Sim.biome === 2) ? 0.6 + Math.random() * 0.4 : 0;
+  }
+  Frame.cloud = 0.35 + (Sim.biome === 1 ? 0.35 : 0) + Frame.storm * 0.3;
+}
+
+/* --------------------------------------------------------------- lighting */
+function currentLighting() {
+  const B = BIOMES[Sim.biome];
+  const night = Sim.night;
+  // night ambient is lifted well above black: moonlight plus starlight still
+  // picks out the terrain silhouettes
+  const ambSky = mix3(scale3(B.ambient, B.ambientI * 0.95), [0.088, 0.104, 0.180], night);
+  const ambGround = mix3(scale3(B.ambient, B.ambientI * 0.80), [0.052, 0.056, 0.092], night);
+  // fog and sky are display-space palette values: convert them to linear
+  // light so the horizon fog matches the sky instead of washing the scene
+  const fogCol = mix3(toLinear(B.fog), toLinear([0.30, 0.34, 0.52]), night);
+  // the sky takes its colours from the biome so the two always agree
+  const sky = B.sky || B.fog;
+  Frame.skyTop = mix3(scale3(toLinear(sky), 1.35), toLinear([0.16, 0.19, 0.36]), night);
+  Frame.skyHorz = mix3(mix3(toLinear(sky), toLinear(B.fog), 0.22), toLinear([0.22, 0.24, 0.38]), night);
+  const inCave = !!Sim.insideCave;
+  const L = {
+    ambSky, ambGround, fogCol,
+    fogDensity: B.fogD * (inCave ? 2.4 : 0.82) * (1 + Frame.storm * 0.5),
+    fogHeight: inCave ? -100 : 4,
+    shadows: !inCave,
+    cave: inCave,
+    sunMul: inCave ? 0.0 : 1.0,
+    lampPos: Sim.lampPos || [0, 0, 0],
+    lampCol: inCave ? [0.78, 0.74, 0.68] : [0.16, 0.17, 0.19],
+    lampRange: inCave ? 6.0 : 4.0
+  };
+  if (inCave) {
+    // underground there is almost no sky light: only a faint cold bounce off
+    // the rock so unlit corners are dim rather than flat grey
+    L.ambSky = [0.030, 0.040, 0.056];
+    L.ambGround = [0.011, 0.012, 0.017];
+    L.fogCol = [0.016, 0.024, 0.034];
+  }
+  Frame.fogCol = L.fogCol;
+  Frame.fogDensity = L.fogDensity;
+  Frame.ambSky = L.ambSky;
+  Frame.ambGround = L.ambGround;
+  return L;
+}
+
+/* ------------------------------------------------------------------ props */
+const Props = [];           // grabbable world objects
+function addProp(kind, x, y, z, scale, extra) {
+  const p = {
+    kind, pos: [x, y, z], vel: [0, 0, 0], rot: [0, 0, 0, 1], spin: [0, 0, 0],
+    scale: scale || 1, held: null, rest: false, phase: Math.random() * TAU,
+    data: extra || {}
+  };
+  Props.push(p);
+  return p;
+}
+
+/* ---------------------------------------------------------------- wildlife */
+const Creatures = { drifters: [], skitters: [], moths: [] };
+function initWildlife() {
+  const rnd = mulberry(4242);
+  for (let i = 0; i < 44; i++) {
+    const a = rnd() * TAU, r = 30 + rnd() * 150;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    Creatures.drifters.push({
+      anchor: [x, terrainHeight(x, z) + 6 + rnd() * 12, z],
+      pos: [x, 0, z], phase: rnd() * TAU, speed: 0.4 + rnd() * 0.7, dir: rnd() * TAU
+    });
+  }
+  for (let i = 0; i < 38; i++) {
+    const a = rnd() * TAU, r = 20 + rnd() * 130;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    Creatures.skitters.push({
+      home: [x, 0, z], pos: [x, terrainHeight(x, z), z],
+      t: rnd() * 3, dir: rnd() * TAU, phase: rnd() * TAU
+    });
+  }
+  for (let i = 0; i < 30; i++) {
+    const a = rnd() * TAU, r = 15 + rnd() * 120;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    Creatures.moths.push({
+      anchor: [x, terrainHeight(x, z) + 2 + rnd() * 6, z],
+      pos: [x, 0, z], phase: rnd() * TAU, speed: 0.5 + rnd() * 0.8
+    });
+  }
+}
+
+function updateWildlife(dt, camPos) {
+  const t = Sim.time;
+  for (const d of Creatures.drifters) {
+    d.dir += Math.sin(t * 0.3 + d.phase) * dt * 0.5;
+    const sp = d.speed * (0.5 + 0.5 * Math.sin(t * 0.7 + d.phase));
+    d.pos[0] += Math.cos(d.dir) * sp * dt;
+    d.pos[2] += Math.sin(d.dir) * sp * dt;
+    d.pos[1] = d.anchor[1] + Math.sin(t * 0.8 + d.phase) * 1.6;
+    const dd = Math.hypot(d.pos[0] - d.anchor[0], d.pos[2] - d.anchor[2]);
+    if (dd > 26) { d.dir += PI; }
+  }
+  for (const s of Creatures.skitters) {
+    s.t -= dt;
+    if (s.t <= 0) {
+      s.t = 0.6 + Math.random() * 1.8;
+      s.dir += (Math.random() - 0.5) * 2.4;
+      s.hop = 1;
+    }
+    if (s.hop > 0) {
+      s.hop = Math.max(0, s.hop - dt * 2.2);
+      const hop = Math.sin((1 - s.hop) * PI) * 0.9;
+      const sp = 2.4 * s.hop;
+      s.pos[0] += Math.cos(s.dir) * sp * dt;
+      s.pos[2] += Math.sin(s.dir) * sp * dt;
+      s.pos[1] = terrainHeight(s.pos[0], s.pos[2]) + hop;
+    } else {
+      s.pos[1] = terrainHeight(s.pos[0], s.pos[2]);
+    }
+  }
+  for (const m of Creatures.moths) {
+    const a = t * 0.35 * m.speed + m.phase;
+    m.pos[0] = m.anchor[0] + Math.cos(a) * (5 + Math.sin(t * 0.9 + m.phase) * 3);
+    m.pos[2] = m.anchor[2] + Math.sin(a * 1.2) * (5 + Math.cos(t * 0.7 + m.phase) * 3);
+    m.pos[1] = m.anchor[1] + Math.sin(t * 1.7 + m.phase) * 0.8;
+  }
+}
+
+/* ---------------------------------------------------------------- physics */
+function updateProps(dt) {
+  const G = -9.8;
+  for (const p of Props) {
+    if (p.held) continue;
+    if (p.kind === 'artifact') {
+      // hovering tablets: slow spin and a gentle bob
+      p.rot = qMul(qAxisAngle([0, 1, 0], dt * 0.45), p.rot);
+      p.pos[1] += Math.sin(Sim.time * 1.1 + p.phase) * 0.0025;
+      continue;
+    }
+    if (p.rest) continue;
+    p.vel[1] += G * dt;
+    for (let i = 0; i < 3; i++) p.pos[i] += p.vel[i] * dt;
+    // terrain collision
+    const gy = terrainHeight(p.pos[0], p.pos[2]);
+    if (p.pos[1] < gy + 0.25) {
+      p.pos[1] = gy + 0.25;
+      p.vel[1] *= -0.25;
+      p.vel[0] *= 0.7; p.vel[2] *= 0.7;
+      if (Math.abs(p.vel[1]) < 0.4) { p.vel[1] = 0; p.rest = true; }
+    }
+    // simple spin
+    p.rot = qMul(qAxisAngle([0, 1, 0], p.spin[1] * dt), p.rot);
+    if (p.kind === 'artifact') {
+      p.rot = qMul(qAxisAngle([0, 1, 0], dt * 0.5), p.rot);
+      p.pos[1] += Math.sin(Sim.time * 1.2 + p.phase) * 0.004;
+    }
+  }
+}
+
+/* -------------------------------------------------------------- artefacts */
+const Artefacts = [];       // runtime state per artefact
+function initArtefacts() {
+  const rnd = mulberry(90210);
+  const spots = [];
+  // three in the deep caves
+  for (const sys of CAVES) {
+    let deepest = sys.nodes[1];
+    for (const n of sys.nodes) if (n.p[1] < deepest.p[1]) deepest = n;
+    spots.push({ p: [deepest.p[0], deepest.p[1] + 1.2, deepest.p[2]], cave: sys });
+    // the node furthest from the mouth (a different chamber from the deepest)
+    let far = sys.nodes[1], fd = -1;
+    for (const n of sys.nodes) {
+      const d = Math.hypot(n.p[0] - sys.nodes[0].p[0], n.p[2] - sys.nodes[0].p[2]);
+      if (d > fd) { fd = d; far = n; }
+    }
+    spots.push({ p: [far.p[0], far.p[1] + 1.0, far.p[2]], cave: sys });
+  }
+  // two near altars
+  for (const al of ALTARS.slice(0, 2)) {
+    const a = rnd() * TAU, r = 14 + rnd() * 10;
+    const x = al.x + Math.cos(a) * r, z = al.z + Math.sin(a) * r;
+    spots.push({ p: [x, terrainHeight(x, z) + 0.9, z] });
+  }
+  // the rest on the surface, scattered
+  for (let i = 0; i < ARTEFACTS.length - spots.length; i++) {
+    const a = rnd() * TAU, r = 70 + rnd() * 150;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    spots.push({ p: [x, terrainHeight(x, z) + 0.9, z] });
+  }
+  for (let i = 0; i < ARTEFACTS.length; i++) {
+    const s = spots[i % spots.length];
+    const meta = ARTEFACTS[i % ARTEFACTS.length];
+    const prop = addProp('artifact', s.p[0], s.p[1], s.p[2], 1.0, { id: meta.id, name: meta.name, lore: meta.lore, cave: !!s.cave });
+    prop.rest = true;         // resonance tablets hover, they do not fall
+    prop.spin[1] = 0.6;
+    Artefacts.push({ meta, prop, found: false, placed: false, index: i });
+  }
+}
+
+const Journal = { found: 0, entries: [], altarCount: 0, message: '', messageUntil: 0 };
+function journalMessage(txt, dur) {
+  Journal.message = txt;
+  Journal.messageUntil = Sim.time + (dur || 4);
+}
+function tryCollect(art) {
+  if (art.found || art.placed) return;
+  art.found = true;
+  Journal.found++;
+  Journal.entries.push(art.meta);
+  journalMessage('RECOVERED: ' + art.meta.name, 4.5);
+  refreshJournalTexture();
+}
+function tryPlaceAtAltar(altar, art) {
+  if (!art || art.placed) return false;
+  art.placed = true;
+  altar.slotFilled = true;
+  Journal.altarCount++;
+  journalMessage(altar.name + ' AWAKENS', 5);
+  // the world reacts: nearby ruins light up and a pulse of light spreads
+  triggerResonance(altar.pos);
+  refreshJournalTexture();
+  return true;
+}
+const Resonance = [];
+function triggerResonance(pos) {
+  Resonance.push({ pos: pos.slice(), t: 0, dur: 2.6 });
+  for (let i = 0; i < 90; i++) {
+    const a = Math.random() * TAU, r = Math.random() * 8;
+    spawnParticle(pos[0] + Math.cos(a) * r, pos[1] + Math.random() * 4, pos[2] + Math.sin(a) * r,
+      0, 1.2 + Math.random(), 0, 0.35, 0.6, 0.95, 1.0, 1.2, 0, 1, 1);
+  }
+}
+function updateResonance(dt) {
+  for (let i = Resonance.length - 1; i >= 0; i--) {
+    const R = Resonance[i];
+    R.t += dt;
+    if (R.t > R.dur) { Resonance.splice(i, 1); continue; }
+    const k = R.t / R.dur;
+    const n = 5;
+    for (let s = 0; s < n; s++) {
+      const a = (s / n) * TAU + R.t * 0.6;
+      spawnParticle(R.pos[0] + Math.cos(a) * k * 26, R.pos[1] + 0.4, R.pos[2] + Math.sin(a) * k * 26,
+        0, 0.4, 0, 0.6, 0.5, 0.9, 1.0, 1.0 * (1 - k), 0, 1, 1);
+    }
+  }
+}
+
+/* -------------------------------------------------------------- weather fx */
+function updateWeatherFx(dt, camPos) {
+  const B = BIOMES[Sim.biome];
+  const type = B.weather;
+  const wind = Sim.wind;
+  const inCave = !!Sim.insideCave;
+  // spawn rate per type
+  let rate = 0, kind = 0, col = [0.8, 0.8, 0.8], size = 0.1, alpha = 0.5, streak = 0;
+  if (inCave) { rate = 6; kind = 0; col = [0.45, 0.85, 0.95]; size = 0.09; alpha = 0.5; }
+  else if (type === 'spores') { rate = 26; kind = 0; col = [0.72, 0.55, 1.0]; size = 0.10; alpha = 0.55; }
+  else if (type === 'ash') { rate = 22; kind = 0; col = [0.5, 0.42, 0.40]; size = 0.11; alpha = 0.6; }
+  else if (type === 'snow') { rate = 20; kind = 0; col = [0.85, 0.92, 1.0]; size = 0.09; alpha = 0.6; }
+  else if (type === 'sand') { rate = 30; kind = 1; col = [0.78, 0.66, 0.48]; size = 0.10; alpha = 0.35; streak = 5; }
+  else if (type === 'mist') { rate = 10; kind = 0; col = [0.55, 0.85, 0.80]; size = 0.22; alpha = 0.18; }
+  Particles.spawnAcc += rate * dt;
+  while (Particles.spawnAcc >= 1) {
+    Particles.spawnAcc -= 1;
+    const a = Math.random() * TAU, r = 3 + Math.random() * 26;
+    const x = camPos[0] + Math.cos(a) * r, z = camPos[2] + Math.sin(a) * r;
+    const y = camPos[1] + (Math.random() - 0.3) * 16;
+    let vx = wind[0] * (0.6 + Math.random()), vz = wind[2] * (0.6 + Math.random()), vy = -0.25 - Math.random() * 0.5;
+    if (kind === 1) { vx = wind[0] * 7; vz = wind[2] * 7; vy = -0.4; }
+    if (inCave) { vx *= 0.15; vz *= 0.15; vy = 0.12 + Math.random() * 0.2; }
+    spawnParticle(x, y, z, vx, vy, vz, size, col[0], col[1], col[2], alpha, kind, streak, 1);
+  }
+  // glow motes drifting near bioluminescent flora
+  if (!inCave && (Sim.biome === 3 || Sim.biome === 2) && Math.random() < dt * 12) {
+    const a = Math.random() * TAU, r = Math.random() * 22;
+    const x = camPos[0] + Math.cos(a) * r, z = camPos[2] + Math.sin(a) * r;
+    const B2 = BIOMES[Sim.biome];
+    spawnParticle(x, terrainHeight(x, z) + 1 + Math.random() * 4, z,
+      (Math.random() - 0.5) * 0.4, 0.25 + Math.random() * 0.4, (Math.random() - 0.5) * 0.4,
+      0.09, B2.floraCol[0], B2.floraCol[1], B2.floraCol[2], 1.1, 0, 1, 1);
+  }
+  // integrate particles
+  const list = Particles.list;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const p = list[i];
+    p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+    if (kind === 0 && !inCave) p.vy -= 0.12 * dt;
+    const dx = p.x - camPos[0], dz = p.z - camPos[2];
+    if (p.y < terrainHeight(p.x, p.z) - 2 || dx * dx + dz * dz > 900) list.splice(i, 1);
+  }
+  if (list.length > Particles.cap - 200) list.splice(0, 200);
+}
+
+/* ------------------------------------------------------------- interactions */
+function rayPickProp(origin, dir) {
+  let best = null, bestT = 3.4;
+  for (const p of Props) {
+    if (p.held) continue;
+    const t = raySphere(origin, dir, p.pos, 0.55 * p.scale);
+    if (t > 0 && t < bestT) { bestT = t; best = p; }
+  }
+  return best ? { prop: best, dist: bestT } : null;
+}
+function rayPickAltar(origin, dir) {
+  let best = null, bestT = 2.6;
+  for (const a of ALTARS) {
+    const t = raySphere(origin, dir, [a.x, terrainHeight(a.x, a.z) + 1.3, a.z], 1.3);
+    if (t > 0 && t < bestT) { bestT = t; best = a; }
+  }
+  return best ? { altar: best, dist: bestT } : null;
+}
+
+/* ----------------------------------------------------------------- journal */
+const JournalUI = { canvas: null, ctx: null, tex: null, dirty: true };
+function initJournal() {
+  JournalUI.canvas = document.createElement('canvas');
+  JournalUI.canvas.width = 512; JournalUI.canvas.height = 640;
+  JournalUI.ctx = JournalUI.canvas.getContext('2d');
+  JournalUI.tex = makeTextureFromCanvas(JournalUI.canvas);
+  refreshJournalTexture();
+}
+function refreshJournalTexture() {
+  const c = JournalUI.ctx;
+  c.clearRect(0, 0, 512, 640);
+  c.fillStyle = 'rgba(8,14,22,0.82)';
+  c.fillRect(0, 0, 512, 640);
+  c.strokeStyle = 'rgba(120,220,230,0.55)';
+  c.lineWidth = 3;
+  c.strokeRect(8, 8, 496, 624);
+  c.fillStyle = '#9ff0ea';
+  c.font = 'bold 30px monospace';
+  c.fillText('XENOA FIELD LOG', 28, 56);
+  c.fillStyle = '#6fd3d8';
+  c.font = '20px monospace';
+  c.fillText('ARTEFACTS RECOVERED  ' + Journal.found + ' / ' + ARTEFACTS.length, 28, 92);
+  c.fillText('ALTARS AWAKENED    ' + Journal.altarCount + ' / ' + ALTARS.length, 28, 120);
+  c.strokeStyle = 'rgba(120,220,230,0.28)';
+  c.beginPath(); c.moveTo(28, 140); c.lineTo(484, 140); c.stroke();
+  c.font = '19px monospace';
+  let y = 172;
+  for (const e of Journal.entries) {
+    c.fillStyle = '#d8fbff';
+    c.fillText('◆ ' + e.name, 28, y);
+    y += 26;
+    c.fillStyle = 'rgba(190,220,230,0.75)';
+    const words = e.lore.split(' ');
+    let line = '';
+    for (const w of words) {
+      if ((line + w).length > 46) { c.fillText(line, 44, y); y += 22; line = ''; }
+      line += w + ' ';
+    }
+    if (line) { c.fillText(line, 44, y); y += 22; }
+    y += 14;
+    if (y > 600) break;
+  }
+  if (!Journal.entries.length) {
+    c.fillStyle = 'rgba(180,210,220,0.7)';
+    c.fillText('Nothing recovered yet.', 28, 180);
+    c.fillText('Seek the resonance tablets.', 28, 208);
+    c.fillText('They hum near ruins.', 28, 236);
+  }
+  if (Journal.message && Sim.time < Journal.messageUntil) {
+    c.fillStyle = 'rgba(255,214,120,0.95)';
+    c.font = 'bold 22px monospace';
+    c.fillText(Journal.message.slice(0, 34), 28, 618);
+  }
+  gl.bindTexture(gl.TEXTURE_2D, JournalUI.tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, JournalUI.canvas);
+  JournalUI.dirty = false;
+}
+
+/* ===========================================================================
+   part 9 — WebXR session, input, locomotion, frame loop
+   =========================================================================== */
+
+const XR = {
+  session: null, refSpace: null, layer: null,
+  running: false, frameId: 0,
+  rig: new Float32Array(16),
+  rigPos: [0, 0, 0], rigYaw: 0,
+  headYaw: 0, headPos: [0, 0, 0],
+  controllers: new Map(),
+  teleportTarget: null,
+  journalOpen: false,
+  scanPulse: 0,
+  lastScan: 0
+};
+
+function rigUpdate() {
+  const m = m4identity(XR.rig);
+  const cy = Math.cos(XR.rigYaw), sy = Math.sin(XR.rigYaw);
+  m[0] = cy; m[2] = -sy; m[8] = sy; m[10] = cy;
+  m[12] = XR.rigPos[0]; m[13] = XR.rigPos[1]; m[14] = XR.rigPos[2];
+  return m;
+}
+
+/* --------------------------------------------------------------- pointers */
+function makeControllerState(src) {
+  return {
+    src, handedness: src.handedness || 'right',
+    rayOrigin: [0, 0, 0], rayDir: [0, 0, -1], rayValid: false,
+    gripPos: [0, 0, 0], gripQuat: [0, 0, 0, 1], gripValid: false,
+    target: null, targetDist: 0,
+    thumb: [0, 0], axes: [0, 0],
+    trigger: 0, squeeze: 0, a: false, b: false,
+    prevA: false, prevB: false, prevSelect: false,
+    selectStart: false, selectEnd: false,
+    holding: null, hand: null
+  };
+}
+
+function updateControllerStates(frame) {
+  // controller poses arrive in reference space; the player rig moves them into
+  // world space so that they line up with the terrain and the props
+  const rig = rigUpdate();
+  const rigQ = qAxisAngle([0, 1, 0], XR.rigYaw);
+  for (const c of XR.controllers.values()) {
+    const src = c.src;
+    c.rayValid = false; c.gripValid = false;
+    if (src.targetRaySpace) {
+      const p = frame.getPose(src.targetRaySpace, XR.refSpace);
+      if (p) {
+        const m = p.transform.matrix;
+        c.rayOrigin = m4transformPoint(rig, [m[12], m[13], m[14]]);
+        const dir = m4transformDir(rig, [-m[8], -m[9], -m[10]]);
+        c.rayDir = norm3(dir);
+        c.rayValid = true;
+      }
+    }
+    if (src.gripSpace) {
+      const p = frame.getPose(src.gripSpace, XR.refSpace);
+      if (p) {
+        const m = p.transform.matrix;
+        c.gripPos = m4transformPoint(rig, [m[12], m[13], m[14]]);
+        c.gripQuat = qMul(rigQ, qFromMat4(m));
+        c.gripValid = true;
+      }
+    }
+    if (src.hand) {
+      c.hand = src.hand;
+      // pinch distance drives grabbing when no gamepad is present
+      const t = src.hand.get ? src.hand.get('thumb-tip') : null;
+      const i = src.hand.get ? src.hand.get('index-finger-tip') : null;
+      if (t && i) {
+        c.pinch = len3(sub3(t.position, i.position));
+        c.pinchPos = [(t.position.x + i.position.x) / 2, (t.position.y + i.position.y) / 2, (t.position.z + i.position.z) / 2];
+      }
+    }
+    const gp = src.gamepad;
+    if (gp) {
+      const ax = gp.axes || [];
+      c.thumb = (ax.length >= 4) ? [ax[2], ax[3]] : (ax.length >= 2 ? [ax[0], ax[1]] : [0, 0]);
+      c.axes = ax;
+      const btn = gp.buttons || [];
+      const val = i => btn[i] ? (btn[i].value !== undefined ? btn[i].value : (btn[i].pressed ? 1 : 0)) : 0;
+      const down = i => btn[i] ? (btn[i].pressed || btn[i].value > 0.5) : false;
+      c.trigger = val(0);
+      c.squeeze = val(1);
+      c.a = down(4); c.b = down(5);
+      c.aDown = down(4) && !c.prevA; c.bDown = down(5) && !c.prevB;
+      c.selectDown = down(0) && !c.prevSelect;
+      c.prevA = down(4); c.prevB = down(5); c.prevSelect = down(0);
+      c.hasGamepad = true;
+    } else {
+      c.aDown = false; c.bDown = false;
+      c.selectDown = false;
+      c.hasGamepad = false;
+    }
+  }
+}
+
+/* ------------------------------------------------------------- locomotion */
+function movePlayer(dx, dz) {
+  const p = XR.rigPos;
+  const cy = Math.cos(XR.rigYaw), sy = Math.sin(XR.rigYaw);
+  let nx = p[0] + dx * cy - dz * sy;
+  let nz = p[2] + dx * sy + dz * cy;
+  if (Sim.insideCave) {
+    const c = caveConstraint([nx, p[1], nz]);
+    if (c.dist > c.radius - 1.2) { nx = p[0]; nz = p[2]; }
+  } else {
+    const gy = groundYAt(nx, nz);
+    if (Math.abs(gy - p[1]) > 2.6) { nx = p[0]; nz = p[2]; }
+  }
+  p[0] = nx; p[2] = nz;
+  if (Sim.insideCave) {
+    const f = caveFloorAt(Sim.insideCave, p[0], p[2]);
+    if (f) p[1] = f.y;
+  } else {
+    p[1] = groundYAt(p[0], p[2]);
+  }
+}
+function snapTurn(rad) { XR.rigYaw += rad; }
+
+/* ---------------------------------------------------------------- panels */
+function panelQuad(r, g, b, a) {
+  const q = [];
+  const verts = [[-0.5, -0.5, 0, 0], [0.5, -0.5, 1, 0], [0.5, 0.5, 1, 1],
+  [-0.5, -0.5, 0, 0], [0.5, 0.5, 1, 1], [-0.5, 0.5, 0, 1]];
+  for (const v of verts) q.push(v[0], v[1], v[2], v[3], v[4], r, g, b, a);
+  return new Float32Array(q);
+}
+
+/* --------------------------------------------------------------- main loop */
+let lastFrameTime = 0;
+function onXRFrame(time, frame) {
+  XR.session.requestAnimationFrame(onXRFrame);
+  const dt = Math.min((time - lastFrameTime) / 1000, 0.05) || 0.016;
+  lastFrameTime = time;
+
+  const pose = frame.getViewerPose(XR.refSpace);
+  if (!pose) return;
+
+  updateSimTime(dt);
+  updateControllerStates(frame);
+
+  // --- head pose (rig relative) -> world
+  const headM = pose.transform.matrix;
+  const rig = rigUpdate();
+  const worldHead = m4transformPoint(rig, [headM[12], headM[13], headM[14]]);
+  const headWorld = m4transformPoint(rig, [headM[12], headM[13], headM[14]]);
+  XR.headPos = headWorld;
+  XR.headYaw = Math.atan2(-headM[8], -headM[10]);
+
+  // --- biome under the player
+  const bi = Sim.insideCave ? Sim.biome : biomeAt(XR.rigPos[0], XR.rigPos[2]);
+  Sim.biome = bi;
+
+  // --- cave detection (mouth proximity)
+  if (!Sim.insideCave) {
+    for (const sys of CAVES) {
+      const mouth = sys.nodes[0];
+      const d = Math.hypot(worldHead[0] - mouth.p[0], worldHead[2] - mouth.p[2]);
+      const dy = worldHead[1] - mouth.p[1];
+      if (d < 3.4 && dy > -2.5 && dy < 4.0) {
+        Sim.insideCave = sys;
+        Sim.caveDepth = 0;
+        XR.rigPos = [mouth.p[0], mouth.p[1] - 1.2, mouth.p[2]];
+        journalMessage('ENTERING ' + sys.name, 4);
+        break;
+      }
+    }
+  } else {
+    // the mouth only becomes an exit once the player has actually gone in,
+    // otherwise stepping onto it would instantly bounce back to the surface
+    const mouth = Sim.insideCave.nodes[0];
+    const d = Math.hypot(XR.rigPos[0] - mouth.p[0], XR.rigPos[2] - mouth.p[2]);
+    if (d > Sim.caveDepth) Sim.caveDepth = d;
+    if (d < 2.6 && Sim.caveDepth > 7) {
+      const sys = Sim.insideCave;
+      Sim.insideCave = null;
+      Sim.caveDepth = 0;
+      // step out onto firm ground: the mouth itself is a pit, so exit a
+      // little way clear of it and take the ground height from there
+      const ex = mouth.p[0], ez = mouth.p[2] + 5.5;
+      XR.rigPos = [ex, groundYAt(ex, ez) + 0.1, ez];
+      journalMessage('SURFACE', 2);
+    }
+  }
+
+  handleInput(dt, frame);
+  updateWildlife(dt, worldHead);
+  updateProps(dt);
+  updateResonance(dt);
+  updateWeatherFx(dt, worldHead);
+  updateDynamicInstances();
+
+  // --- streaming
+  ensureChunks(XR.rigPos[0], XR.rigPos[2]);
+  if (processChunkQueue(6)) {
+    rebuildStaticProps();
+    uploadStaticInstances();
+  }
+  if (Math.abs(XR.rigPos[0] / 120 - World.farCx) > 0 || Math.abs(XR.rigPos[2] / 120 - World.farCz) > 0)
+    buildFarShell(XR.rigPos[0], XR.rigPos[2]);
+
+  Sim.lampPos = [worldHead[0], worldHead[1], worldHead[2]];
+  const lighting = currentLighting();
+  computeLightMatrix(XR.rigPos[0], XR.rigPos[1], XR.rigPos[2]);
+
+  // --- shadow pass
+  gl.bindFramebuffer(gl.FRAMEBUFFER, GLR.shadowFbo);
+  gl.viewport(0, 0, GLR.shadowSize, GLR.shadowSize);
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.cullFace(gl.FRONT);
+  if (!Sim.insideCave) drawScene('shadow', null, worldHead, lighting);
+  drawCaves('shadow', null, worldHead, lighting);
+  drawInstanced('shadow', null, worldHead, lighting, World.bucketLayout, GLR.instBuf);
+  drawInstanced('shadow', null, worldHead, lighting, World.dynLayout, GLR.dynBuf);
+  gl.cullFace(gl.BACK);
+
+  // --- views
+  const layer = XR.layer;
+  const inCave = !!Sim.insideCave;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+  if (inCave) {
+    // deep underground: no sky, no daylight, a cold dark clear colour
+    gl.clearColor(0.012, 0.016, 0.022, 1);
+  } else {
+    gl.clearColor(Frame.skyHorz[0], Frame.skyHorz[1], Frame.skyHorz[2], 1);
+  }
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  for (const view of pose.views) {
+    const vp = layer.getViewport(view);
+    if (!vp) continue;
+    gl.viewport(vp.x, vp.y, vp.width, vp.height);
+    const eyeM = m4mul(rig, view.transform.matrix);
+    const viewMat = m4invert(eyeM);
+    const proj = view.projectionMatrix;
+    const VP = m4mul(proj, viewMat);
+    Frame.viewProj = VP;
+    Frame.invViewProj = m4invert(VP);
+    Frame.camPos = [eyeM[12], eyeM[13], eyeM[14]];
+    const fwd = norm3([-eyeM[8], -eyeM[9], -eyeM[10]]);
+    const right = norm3([eyeM[0], eyeM[1], eyeM[2]]);
+    const up = norm3([eyeM[4], eyeM[5], eyeM[6]]);
+    Frame.camRight = right; Frame.camUp = up; Frame.camFwd = fwd;
+
+    // sky (not underground)
+    if (!inCave) {
+    gl.disable(gl.DEPTH_TEST);
+    const sky = GLR.progSky;
+    sky.use();
+    gl.uniformMatrix4fv(sky.u('uInvVP'), false, Frame.invViewProj);
+    gl.uniform3fv(sky.u('uCamPos'), Frame.camPos);
+    gl.uniform3fv(sky.u('uSun0Dir'), Frame.sun0Dir);
+    gl.uniform3fv(sky.u('uSun0Col'), Frame.sun0Col);
+    gl.uniform3fv(sky.u('uSun1Dir'), Frame.sun1Dir);
+    gl.uniform3fv(sky.u('uSun1Col'), Frame.sun1Col);
+    gl.uniform3fv(sky.u('uSkyTop'), Frame.skyTop || [0.18, 0.24, 0.45]);
+    gl.uniform3fv(sky.u('uSkyHorz'), Frame.skyHorz || [0.55, 0.42, 0.46]);
+    gl.uniform3fv(sky.u('uGround'), [0.10, 0.09, 0.10]);
+    gl.uniform1f(sky.u('uTime'), Frame.time);
+    gl.uniform1f(sky.u('uNight'), Frame.night);
+    gl.uniform1f(sky.u('uCloud'), Frame.cloud);
+    gl.uniform1f(sky.u('uStorm'), Frame.storm);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.enable(gl.DEPTH_TEST);
+    }
+
+    if (inCave) {
+      // cave interiors: the tunnel walls are drawn with culling off so the
+      // player sees the inside of the rock, and no surface geometry is drawn
+      gl.disable(gl.CULL_FACE);
+      drawCaves('color', VP, Frame.camPos, lighting);
+      gl.enable(gl.CULL_FACE);
+    } else {
+      drawScene('color', VP, Frame.camPos, lighting);
+      drawCaves('color', VP, Frame.camPos, lighting);
+    }
+    drawInstanced('color', VP, Frame.camPos, lighting, World.bucketLayout, GLR.instBuf);
+    drawInstanced('color', VP, Frame.camPos, lighting, World.dynLayout, GLR.dynBuf);
+    drawParticles(VP, Frame.camPos);
+    buildPanels(VP);
+    drawPanels(VP, Frame.camPos);
+  }
+  XR.frameId++;
+}
+
+/* ------------------------------------------------------------------ input */
+function handleInput(dt, frame) {
+  for (const c of XR.controllers.values()) {
+    // smooth locomotion (left stick)
+    if (c.handedness === 'left') {
+      const mx = c.thumb[0], my = c.thumb[1];
+      if (Math.abs(mx) > 0.18) movePlayer(mx * 3.4 * dt, 0);
+      if (Math.abs(my) > 0.18) movePlayer(0, -my * 3.4 * dt);
+    } else {
+      const mx = c.thumb[0];
+      if (Math.abs(mx) > 0.72) {
+        c.snapCooldown = (c.snapCooldown || 0) - dt;
+        if (c.snapCooldown <= 0) { snapTurn(-Math.sign(mx) * 30 * DEG); c.snapCooldown = 0.35; }
+      }
+    }
+    // pointer target
+    if (c.rayValid) {
+      const hit = rayPickProp(c.rayOrigin, c.rayDir);
+      const alt = hit ? null : rayPickAltar(c.rayOrigin, c.rayDir);
+      if (hit) { c.target = hit.prop; c.targetDist = hit.dist; c.targetKind = 'prop'; }
+      else if (alt) { c.target = alt.altar; c.targetDist = alt.dist; c.targetKind = 'altar'; }
+      else { c.target = null; c.targetKind = null; }
+    }
+    // grab / release
+    const pinch = c.pinch !== undefined && c.pinch < 0.025;
+    if (c.selectStart || (pinch && !c.prevPinch)) {
+      if (c.holding) {
+        // release
+        const p = c.holding;
+        p.held = null; p.rest = false;
+        p.vel = [0, 0, 0];
+        c.holding = null;
+      } else if (c.targetKind === 'prop' && c.target) {
+        c.holding = c.target;
+        c.target.held = c;
+        c.target.rest = false;
+        if (c.target.kind === 'artifact') {
+          const art = Artefacts.find(a => a.prop === c.target);
+          if (art) tryCollect(art);
+        }
+      }
+    }
+    if (c.selectEnd) {
+      if (c.holding) { c.holding.held = null; c.holding = null; }
+    }
+    c.prevPinch = pinch;
+    c.selectStart = false; c.selectEnd = false;
+    // place an artefact into an altar
+    if (c.aDown) {
+      if (c.holding && c.holding.kind === 'artifact' && c.targetKind === 'altar') {
+        const art = Artefacts.find(a => a.prop === c.holding);
+        const al = ALTARS.find(x => x.name === c.target.name);
+        if (art && al) {
+          if (tryPlaceAtAltar(al, art)) {
+            art.prop.pos = [al.x, terrainHeight(al.x, al.z) + 1.6, al.z];
+            art.prop.rest = true;
+            c.holding.held = null;
+            c.holding = null;
+          }
+        }
+      } else if (c.handedness === 'right') {
+        // teleport to the aimed ground point
+        if (c.rayValid) {
+          const hit = rayGround(c.rayOrigin, c.rayDir);
+          if (hit) teleportTo(hit);
+        }
+      }
+    }
+    if (c.bDown) {
+      if (c.holding) { c.holding.held = null; c.holding = null; }
+    }
+    // journal on grip
+    if (c.squeeze > 0.6 && !c.prevSqueeze) {
+      XR.journalOpen = !XR.journalOpen;
+    }
+    c.prevSqueeze = c.squeeze > 0.6;
+    // scanner pulse (left trigger double purpose: scan when not grabbing)
+    if (c.handedness === 'left' && c.trigger > 0.85 && !c.prevTrigger && !c.holding) {
+      scanPulse(c);
+    }
+    c.prevTrigger = c.trigger > 0.85;
+    // keep held objects in the hand
+    if (c.holding && c.gripValid) {
+      const off = qRotate(c.gripQuat, [0, 0.05, -0.18]);
+      const target = add3(c.gripPos, off);
+      const d = sub3(target, c.holding.pos);
+      c.holding.vel = scale3(d, Math.min(1, dt * 18));
+      c.holding.pos = target;
+      c.holding.rest = false;
+    }
+  }
+}
+
+function rayGround(origin, dir) {
+  let t = 0.5;
+  for (let i = 0; i < 90; i++) {
+    const p = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+    const gy = terrainHeight(p[0], p[2]);
+    if (p[1] <= gy) {
+      return [p[0], gy, p[2]];
+    }
+    t += 0.6;
+    if (t > 90) break;
+  }
+  return null;
+}
+function teleportTo(p) {
+  if (Sim.insideCave) {
+    const c = caveConstraint(p);
+    if (c.dist > c.radius - 1) return;
+    XR.rigPos = [p[0], c.seg ? c.seg.p[1] : p[1], p[2]];
+  } else {
+    XR.rigPos = [p[0], terrainHeight(p[0], p[2]), p[2]];
+  }
+  journalMessage('', 0);
+}
+function scanPulse(c) {
+  XR.scanPulse = 1.0;
+  let found = null, bestD = 1e9;
+  for (const art of Artefacts) {
+    if (art.found) continue;
+    const d = len3(sub3(art.prop.pos, c.gripValid ? c.gripPos : c.rayOrigin));
+    if (d < 45 && d < bestD) { bestD = d; found = art; }
+  }
+  if (found) {
+    journalMessage('SIGNAL: ' + found.meta.name + ' (' + Math.round(bestD) + 'm)', 4);
+    found.prop.pinged = 1.4;
+  } else {
+    journalMessage('NO RESONANCE IN RANGE', 2.5);
+  }
+}
+
+/* -------------------------------------------------------- dynamic instances */
+function updateDynamicInstances() {
+  DynBuckets.clear();
+  for (const p of Props) {
+    if (p.held) continue;
+    const glow = p.kind === 'artifact' ? (p.pinged ? 2.6 : 1.5) : 0;
+    pushInst(dynBucket('tablet'), p.pos[0], p.pos[1], p.pos[2], p.scale, p.rot,
+      0.75, 0.95, 1.0, glow, p.phase, 0, 0, 0);
+  }
+  for (const alt of ALTARS) {
+    const filled = alt.slotFilled;
+    pushInst(dynBucket('altar'), alt.x, terrainHeight(alt.x, alt.z), alt.z, 1.0, [0, 0, 0, 1],
+      0.9, 0.95, 1.0, filled ? 1.8 : 0.25, 0, 0, 0, 0);
+  }
+  for (const d of Creatures.drifters) {
+    pushInst(dynBucket('drifter'), d.pos[0], d.pos[1], d.pos[2], 1.0, [0, 0, 0, 1],
+      0.65, 0.88, 0.98, 1.0, d.phase, 0, 2, 0);
+  }
+  for (const s of Creatures.skitters) {
+    pushInst(dynBucket('skitter'), s.pos[0], s.pos[1], s.pos[2], 1.0, [0, 0, 0, 1],
+      0.7, 0.55, 0.85, 0.8, s.phase, 0, 0, 0);
+  }
+  for (const m of Creatures.moths) {
+    pushInst(dynBucket('moth'), m.pos[0], m.pos[1], m.pos[2], 1.0, [0, 0, 0, 1],
+      0.75, 0.85, 1.0, 1.1, m.phase, 0, 3, 0);
+  }
+  // cave dressing: the mouth arch is always visible from the surface; the
+  // colonies inside only exist while the player is in that cave system
+  const inCave = Sim.insideCave;
+  for (const d of (World.caveDressing || [])) {
+    if (d.kind === 'mouth') {
+      const dd = Math.hypot(d.x - XR.rigPos[0], d.z - XR.rigPos[2]);
+      if (dd > 300) continue;
+      pushInst(dynBucket('caveMouth'), d.x, groundYAt(d.x, d.z) - 0.2, d.z, 1.0, qFromAxisY(d.rot),
+        0.95, 0.95, 1.0, 0.35, 0, 0, 0, 0);
+    } else if (inCave === d.sys) {
+      const dd = Math.hypot(d.x - XR.rigPos[0], d.z - XR.rigPos[2]);
+      if (dd > 90) continue;
+      const name = d.kind === 'fungus' ? 'caveFungus' : 'caveGeode';
+      const tint = d.kind === 'fungus' ? [0.85, 1.0, 0.94] : [0.86, 0.80, 1.0];
+      pushInst(dynBucket(name), d.x, d.y, d.z, d.s, qFromAxisY(d.rot),
+        tint[0], tint[1], tint[2], 0.85, 0, 0, 1, 0);
+    }
+  }
+  uploadDynamicInstances();
+}
+
+/* ----------------------------------------------------------------- panels */
+function buildPanels(VP) {
+  Panels.length = 0;
+  // pointer beams
+  for (const c of XR.controllers.values()) {
+    if (!c.rayValid) continue;
+    const len = c.target ? Math.min(c.targetDist, 4) : 2.2;
+    const mid = add3(c.rayOrigin, scale3(c.rayDir, len * 0.5));
+    const right = norm3(cross3(c.rayDir, [0, 1, 0]));
+    Panels.push({
+      quad: panelQuad(0.45, 0.9, 1.0, 0.35),
+      pos: mid, right, up: scale3(c.rayDir, len), scale: 1,
+      tex: null, useTex: false
+    });
+  }
+  // journal
+  if (XR.journalOpen) {
+    const fwd = [Math.sin(XR.headYaw), 0, -Math.cos(XR.headYaw)];
+    const pos = [XR.headPos[0] + fwd[0] * 0.85, XR.headPos[1] - 0.12, XR.headPos[2] + fwd[2] * 0.85];
+    const right = [Math.cos(XR.headYaw), 0, Math.sin(XR.headYaw)];
+    const up = [0, 1, 0];
+    Panels.push({
+      quad: panelQuad(1, 1, 1, 1),
+      pos, right, up, scale: 0.42,
+      tex: JournalUI.tex, useTex: true
+    });
+  }
+  for (const p of Panels) {
+    // pack into the shared panel buffer per draw (drawPanels handles one at a time)
+  }
+}
+
+/* ------------------------------------------------------------------ boot */
+const UI = {};
+function bindUI() {
+  UI.enter = document.getElementById('enter');
+  UI.status = document.getElementById('status');
+  UI.hint = document.getElementById('hint2');
+  UI.enter.addEventListener('click', () => enterVR());
+}
+
+async function enterVR() {
+  if (!navigator.xr) {
+    UI.status.innerHTML = 'This experience requires <b>WebXR</b>.<br>Open it in a WebXR browser on a VR headset.';
+    return;
+  }
+  try {
+    const ok = await navigator.xr.isSessionSupported('immersive-vr');
+    if (!ok) {
+      UI.status.innerHTML = 'No <b>immersive-vr</b> device was found.<br>Connect a headset and reload.';
+      return;
+    }
+    const session = await navigator.xr.requestSession('immersive-vr', {
+      optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'],
+      requiredFeatures: ['local-floor']
+    });
+    XR.session = session;
+    XR.layer = new XRWebGLLayer(session, gl, { framebufferScaleFactor: 1.0, antialias: true });
+    session.updateRenderState({ baseLayer: XR.layer });
+    XR.refSpace = await session.requestReferenceSpace('local-floor');
+    session.addEventListener('selectstart', (e) => {
+      for (const c of XR.controllers.values()) if (c.src === e.inputSource) c.selectStart = true;
+    });
+    session.addEventListener('selectend', (e) => {
+      for (const c of XR.controllers.values()) if (c.src === e.inputSource) c.selectEnd = true;
+    });
+    session.addEventListener('inputsourceschange', () => {
+      for (const src of session.inputSources) {
+        if (!XR.controllers.has(src)) XR.controllers.set(src, makeControllerState(src));
+      }
+    });
+    session.addEventListener('end', () => {
+      XR.session = null; XR.running = false;
+      UI.status.innerHTML = 'Session ended. Reload to return.';
+      document.getElementById('shell').classList.remove('gone');
+    });
+    document.getElementById('shell').classList.add('gone');
+    lastFrameTime = 0;
+    session.requestAnimationFrame(onXRFrame);
+    XR.running = true;
+  } catch (e) {
+    UI.status.innerHTML = 'Could not start the VR session:<br><code>' + (e && e.message ? e.message : e) + '</code>';
+  }
+}
+
+/* a small inspection hook (handy for debugging and for automated checks) */
+window.__XENOA = {
+  XR, Sim, Props, Artefacts, Journal, ALTARS, CAVES, BIOMES, World, Frame, Particles, Creatures,
+  terrainHeight, biomeAt, groundYAt, caveFloorAt, caveClearance,
+  tryPlaceAtAltar, tryCollect, teleportTo, scanPulse,
+  state: () => ({
+    chunks: World.chunks.size, props: Props.length, artefacts: Artefacts.length,
+    found: Journal.found, altars: Journal.altarCount, rig: XR.rigPos.slice(),
+    biome: BIOMES[Sim.biome].id, inCave: Sim.insideCave ? Sim.insideCave.name : null,
+    particles: Particles.list.length, frames: XR.frameId
+  })
+};
+
+async function boot() {
+  const canvas = document.getElementById('gfx');
+  try {
+    initGL(canvas);
+  } catch (e) {
+    document.getElementById('status').innerHTML = 'Could not start the renderer:<br><code>' + e.message + '</code>';
+    return;
+  }
+  bindUI();
+  // build the shared meshes
+  uploadMesh('flora_stalk', buildFlora('stalk'));
+  uploadMesh('flora_mushroom', buildFlora('mushroom'));
+  uploadMesh('flora_shard', buildFlora('shard'));
+  uploadMesh('flora_cinder', buildFlora('cinder'));
+  uploadMesh('flora_crystal', buildFlora('crystal'));
+  uploadMesh('flora_reed', buildFlora('reed'));
+  uploadMesh('rock0', buildRock(3.1));
+  uploadMesh('rock1', buildRock(7.7));
+  uploadMesh('rock2', buildRock(11.3));
+  for (const t of RUIN_TYPES) uploadMesh('ruin_' + t, buildRuin(t));
+  uploadMesh('tablet', buildTablet());
+  uploadMesh('altar', buildAltar());
+  uploadMesh('drifter', buildDrifter());
+  uploadMesh('skitter', buildSkitter());
+  uploadMesh('moth', buildMoth());
+  uploadMesh('ring', buildRing(0.45, 0.05, [0.5, 0.95, 1.0], 1.4));
+  uploadMesh('caveMouth', buildCaveMouth());
+  uploadMesh('caveFungus', buildCaveFungus());
+  uploadMesh('caveGeode', buildCaveGeode());
+  buildCaveMeshes();
+  buildCaveDressing();
+
+  // world state
+  XR.rigPos = [START_POS[0], terrainHeight(START_POS[0], START_POS[2]), START_POS[2]];
+  initWildlife();
+  initArtefacts();
+  initJournal();
+  ensureChunks(XR.rigPos[0], XR.rigPos[2]);
+  let built = 0;
+  while (built < 9 && World.queue.length) {
+    const c = World.queue.shift();
+    uploadMesh('chunk_' + c.key, buildTerrainChunk(c.cx, c.cz));
+    World.chunks.set(c.key, { cx: c.cx, cz: c.cz });
+    built++;
+  }
+  rebuildStaticProps();
+  uploadStaticInstances();
+  buildFarShell(XR.rigPos[0], XR.rigPos[2]);
+
+  // altars sit on the ground
+  for (const a of ALTARS) a.pos = [a.x, terrainHeight(a.x, a.z), a.z];
+
+  if (navigator.xr) {
+    navigator.xr.isSessionSupported('immersive-vr').then(ok => {
+      if (!ok) UI.status.innerHTML = 'WebXR found, but no <b>immersive-vr</b> headset is detected.<br>Connect a headset and press <b>ENTER</b>.';
+    });
+  } else {
+    UI.status.innerHTML = 'This browser has no <b>WebXR</b>.<br>Use a WebXR-capable browser on a VR headset.';
+  }
+  document.getElementById('ready').style.display = 'block';
+}
+
+boot();
+</script>
+</body>
+</html>

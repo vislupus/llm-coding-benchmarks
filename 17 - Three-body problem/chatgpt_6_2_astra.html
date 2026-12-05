@@ -1,0 +1,758 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gravity Flight — Sun, Earth & Jupiter</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #222d2b;
+      --muted: #5c6865;
+      --line: #c8cfcb;
+      --paper: #f5f6f2;
+      --sun: #c58918;
+      --earth: #286ca5;
+      --jupiter: #ad502c;
+      --ship: #116c50;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 15px/1.45 system-ui, sans-serif;
+    }
+    main { width: min(1080px, 95vw); margin: 24px auto; }
+    header, .legend, .controls, .instruments {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    header { justify-content: space-between; margin-bottom: 12px; }
+    h1 { margin: 2px 0; font-size: clamp(24px, 4vw, 38px); line-height: 1.1; }
+    .eyebrow {
+      font-size: 10px;
+      font-weight: 750;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .legend { gap: 14px; font-size: 13px; }
+    .legend i {
+      display: inline-block;
+      width: 9px; height: 9px;
+      margin-right: 5px;
+      border-radius: 50%;
+      background: var(--color);
+    }
+    #plot {
+      width: 100%;
+      height: clamp(310px, 59vh, 680px);
+      position: relative;
+      overflow: hidden;
+      background: rgb(220,220,220);
+      border-radius: 10px;
+      box-shadow: 0 0 0 1px var(--line);
+    }
+    canvas { display: block; }
+    #busy {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      text-align: center;
+      color: var(--muted);
+    }
+    .controls {
+      margin: 12px 0 0;
+      padding: 0 0 12px;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      min-width: 0;
+    }
+    button, select {
+      border: 1px solid #bac4be;
+      border-radius: 6px;
+      padding: 6px 10px;
+      background: white;
+      color: var(--ink);
+      font: inherit;
+      cursor: pointer;
+    }
+    #play { min-width: 78px; background: #254a3f; color: white; }
+    input { accent-color: #276b53; }
+    #seek { flex: 1 1 160px; min-width: 70px; }
+    #clock, .numbers { font-variant-numeric: tabular-nums; }
+    #clock { min-width: 105px; text-align: right; }
+    .instruments { justify-content: space-between; padding: 12px 0; }
+    #phase { display: block; font-size: clamp(17px, 2.5vw, 23px); }
+    #ranges, figcaption, details, .hint { color: var(--muted); }
+    figure { margin: 0; }
+    #lens { border-radius: 5px; background: #dcdcdc; }
+    figcaption { font-size: 11px; margin-top: 2px; }
+    details { border-top: 1px solid var(--line); padding-top: 10px; }
+    summary { cursor: pointer; color: var(--ink); }
+    details p { max-width: 90ch; }
+    .hint { font-size: 12px; }
+    @media (max-width: 550px) {
+      main { margin-top: 14px; }
+      .controls { gap: 7px; }
+      #seek { order: 2; flex-basis: 100%; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <div class="eyebrow">Orbital laboratory / barycentric frame</div>
+      <h1>Gravity Flight</h1>
+    </div>
+    <div class="legend" aria-label="Orbit colors">
+      <span><i style="--color:var(--sun)"></i>Sun</span>
+      <span><i style="--color:var(--earth)"></i>Earth</span>
+      <span><i style="--color:var(--jupiter)"></i>Jupiter</span>
+      <span><i style="--color:var(--ship)"></i>Spacecraft</span>
+    </div>
+  </header>
+
+  <div id="plot" aria-label="Animated gravitational system">
+    <div id="busy">Preparing the orbital experiment…</div>
+  </div>
+
+  <fieldset id="controls" class="controls" disabled aria-label="Playback">
+    <button id="play" type="button">Pause</button>
+    <button id="restart" type="button">Restart</button>
+    <select id="speed" aria-label="Playback speed">
+      <option value=".25">¼ speed</option>
+      <option value=".5">½ speed</option>
+      <option value="1" selected>1× speed</option>
+      <option value="2">2× speed</option>
+      <option value="4">4× speed</option>
+    </select>
+    <label><input id="repeat" type="checkbox" checked> Replay</label>
+    <input id="seek" type="range" min="0" max="1" value="0" step="1"
+           aria-label="Mission timeline; scrubbing pauses playback">
+    <output id="clock">0.00 / 10 yr</output>
+  </fieldset>
+
+  <div class="instruments">
+    <div>
+      <div class="eyebrow">Flight director</div>
+      <strong id="phase">Preflight</strong>
+      <div id="ranges" class="numbers"></div>
+      <div class="hint">Space: pause/play · R: restart · Drag the timeline to inspect a flight event.</div>
+    </div>
+    <figure>
+      <canvas id="lens" width="168" height="78"></canvas>
+      <figcaption id="lensTitle">Magnified local view</figcaption>
+    </figure>
+  </div>
+
+  <details>
+    <summary>Initial conditions, flight plan & numerical model</summary>
+    <p>
+      Distances are in AU, time in years, and masses in solar masses.
+      The masses are 1, 0.0016, and 0.0075. Earth and Jupiter are deliberately
+      massive, eccentric <em>analogues</em>, not the real planets.
+      The Sun moves too. Marker sizes are enlarged for visibility.
+    </p>
+    <p id="measure" class="numbers"></p>
+    <p id="schedule" class="numbers"></p>
+    <p>
+      The spacecraft begins supported on Earth's surface. After launch it is
+      a negligible-mass fourth body. Its only powered events are launch,
+      transfer injection, and Jupiter orbit insertion. Small diamonds mark
+      those impulses. All intervening motion, including the final orbit,
+      is integrated, not interpolated along a prescribed flight path.
+    </p>
+    <p>
+      The ten-year record is checked for close collisions, escape, orbital
+      variation, and sensitivity to initial conditions. This is a finite-time
+      experiment, not a claim of eternal stability. Replay starts the same
+      experiment again; there are no boundary forces.
+    </p>
+  </details>
+  <noscript>This simulation requires JavaScript.</noscript>
+</main>
+
+<!-- Optional at runtime: the same file also runs offline using Canvas 2D. -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+<script>
+(() => {
+  "use strict";
+
+  const $ = id => document.getElementById(id);
+  const TAU = 2 * Math.PI;
+  const G = TAU * TAU;
+  const mass = [1, 0.0016, 0.0075];
+  const mu = mass.map(m => G * m);
+  const radius = [0.00465, 0.00057, 0.00062]; // Physical, not drawing radii.
+  const HZ = 1536;                           // Primary integration steps/year.
+  const H = 1 / HZ;
+  const YEARS = 10;
+  const N = YEARS * HZ;
+  const hypot = Math.hypot;
+  const frac = x => x - Math.floor(x);
+  const wait = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  // A primary ephemeris sample contains [x,y,vx,vy] for each of 3 bodies.
+  function ellipse(a, e, anomaly, peri, gm) {
+    const c = Math.cos(anomaly), s = Math.sin(anomaly);
+    const cw = Math.cos(peri), sw = Math.sin(peri);
+    const p = a * (1 - e * e), r = p / (1 + e * c);
+    const v = Math.sqrt(gm / p);
+    return [
+      r * (cw*c - sw*s), r * (sw*c + cw*s),
+      v * (-cw*s - sw*(e+c)), v * (-sw*s + cw*(e+c))
+    ];
+  }
+
+  function initial(seed, phaseOffset) {
+    const bodies = [
+      [0, 0, 0, 0],
+      ellipse(1, 0.14, TAU*frac(seed*0.4142135624), 0.28, mu[0]+mu[1]),
+      ellipse(
+        1.42 + 0.17*frac(seed*0.7548776662),
+        0.16 + 0.035*frac(seed*0.5698402910),
+        TAU*frac(0.41 + seed*0.6180339887) + phaseOffset,
+        TAU*frac(0.23 + seed*0.3027756377), mu[0]+mu[2]
+      )
+    ];
+
+    // Zero center-of-mass position AND momentum; the Sun is not pinned.
+    const total = mass[0] + mass[1] + mass[2];
+    for (let k = 0; k < 4; ++k) {
+      const mean = bodies.reduce((sum, b, j) => sum + mass[j]*b[k], 0) / total;
+      for (const b of bodies) b[k] -= mean;
+    }
+    return bodies.flat();
+  }
+
+  function primaryAcceleration(P, k, a) {
+    a.fill(0);
+    for (let i = 0; i < 3; ++i) {
+      for (let j = i+1; j < 3; ++j) {
+        const dx = P[k+4*j]   - P[k+4*i];
+        const dy = P[k+4*j+1] - P[k+4*i+1];
+        const r2 = dx*dx + dy*dy;
+        const q = 1 / (r2 * Math.sqrt(r2));
+        a[2*i]   += mu[j]*dx*q; a[2*i+1] += mu[j]*dy*q;
+        a[2*j]   -= mu[i]*dx*q; a[2*j+1] -= mu[i]*dy*q;
+      }
+    }
+  }
+
+  // Fixed-step, pair-symmetric velocity Verlet.
+  function ephemeris(seed, phaseOffset = 0) {
+    const P = new Float64Array(12*(N+1));
+    P.set(initial(seed, phaseOffset));
+    let a = new Float64Array(6), b = new Float64Array(6);
+    primaryAcceleration(P, 0, a);
+
+    for (let i = 0; i < N; ++i) {
+      const k = 12*i;
+      for (let j = 0; j < 3; ++j) {
+        const z = k+4*j;
+        P[z+12] = P[z]   + H*(P[z+2] + 0.5*H*a[2*j]);
+        P[z+13] = P[z+1] + H*(P[z+3] + 0.5*H*a[2*j+1]);
+      }
+      primaryAcceleration(P, k+12, b);
+      for (let j = 0; j < 3; ++j) {
+        const z = k+4*j;
+        P[z+14] = P[z+2] + 0.5*H*(a[2*j]   + b[2*j]);
+        P[z+15] = P[z+3] + 0.5*H*(a[2*j+1] + b[2*j+1]);
+      }
+      const tmp = a; a = b; b = tmp;
+    }
+    return P;
+  }
+
+  function assess(P) {
+    let lo = Infinity, hi = 0, minJ = Infinity, minPair = Infinity;
+    for (let k = 0; k < P.length; k += 12) {
+      const re = hypot(P[k+4]-P[k], P[k+5]-P[k+1]);
+      const rj = hypot(P[k+8]-P[k], P[k+9]-P[k+1]);
+      const pair = hypot(P[k+8]-P[k+4], P[k+9]-P[k+5]);
+
+      // Reject whole initial conditions. Never modify a body's motion.
+      if (!(re > 0.38 && re < 2.7 && rj > 0.62 && rj < 2.9 && pair > 0.115))
+        return null;
+
+      const ve2 = (P[k+6]-P[k+2])**2 + (P[k+7]-P[k+3])**2;
+      const vj2 = (P[k+10]-P[k+2])**2 + (P[k+11]-P[k+3])**2;
+      const ae = 1 / (2/re - ve2/(mu[0]+mu[1]));
+      const aj = 1 / (2/rj - vj2/(mu[0]+mu[2]));
+      if (!(ae > 0.45 && ae < 3 && aj > 0.6 && aj < 3.3)) return null;
+      lo = Math.min(lo, ae); hi = Math.max(hi, ae);
+      minJ = Math.min(minJ, rj); minPair = Math.min(minPair, pair);
+    }
+    return hi-lo > 0.085 ? {lo, hi, minJ, minPair} : null;
+  }
+
+  // Compare a twin with only Jupiter's initial anomaly changed by 10^-7 rad.
+  function separationGain(P, Q) {
+    let first = 0, peak = 0;
+    for (let i = 0; i <= N; i += 8) {
+      const k = 12*i;
+      let d2 = 0;
+      for (let j = 4; j <= 8; j += 4) {
+        const x = (P[k+j]-P[k]) - (Q[k+j]-Q[k]);
+        const y = (P[k+j+1]-P[k+1]) - (Q[k+j+1]-Q[k+1]);
+        d2 += x*x + y*y;
+      }
+      if (i === 0) first = d2;
+      peak = Math.max(peak, d2);
+    }
+    return Math.sqrt(peak/first);
+  }
+
+  // Cubic Hermite interpolation of the massive bodies provides a smooth
+  // gravitational field between stored samples for spacecraft substeps.
+  const A = new Float64Array(3);
+  function shipField(P, k, u, s) {
+    const q = u*u*(3-2*u);
+    const h0 = H*u*(1-u)*(1-u), h1 = H*u*u*(u-1);
+    let ax = 0, ay = 0, maxGradient = 0;
+    for (let j = 0; j < 3; ++j) {
+      const z = k+4*j;
+      const dx = P[z] + q*(P[z+12]-P[z])
+                    + h0*P[z+2] + h1*P[z+14] - s[0];
+      const dy = P[z+1] + q*(P[z+13]-P[z+1])
+                    + h0*P[z+3] + h1*P[z+15] - s[1];
+      const r2 = dx*dx + dy*dy;
+      if (!(r2 >= radius[j]**2 * (1-1e-8))) return false;
+      const g = mu[j] / (r2*Math.sqrt(r2));
+      ax += g*dx; ay += g*dy;
+      maxGradient = Math.max(maxGradient, g);
+    }
+    A[0] = ax; A[1] = ay; A[2] = Math.sqrt(maxGradient);
+    return true;
+  }
+
+  function shipStep(P, i, s) {
+    const k = 12*i;
+    let u = 0;
+    if (!shipField(P, k, u, s)) return false;
+    while (u < 1) {
+      // Resolve the short local dynamical time near a planetary surface.
+      const du = Math.min(1-u, 0.025/(H*A[2]));
+      const dt = H*du;
+      const vx = s[2] + 0.5*dt*A[0], vy = s[3] + 0.5*dt*A[1];
+      s[0] += dt*vx; s[1] += dt*vy;
+      u += du;
+      if (1-u < 1e-13) u = 1;
+      if (!shipField(P, k, u, s)) return false;
+      s[2] = vx + 0.5*dt*A[0]; s[3] = vy + 0.5*dt*A[1];
+    }
+    return true;
+  }
+
+  const jRadius = (P, i) =>
+    hypot(P[12*i+8]-P[12*i], P[12*i+9]-P[12*i+1]);
+
+  // Solar half-ellipses are ONLY launch-window guesses. Test flights below
+  // use full gravity and must actually enter the Jovian capture region.
+  function windows(P, C, lap, last) {
+    const choices = [];
+    const halfPeriod = (r, ra) => 0.5*((r+ra)/2)**1.5;
+    for (let d = lap; d <= last; d += 6) {
+      const k = 12*d, z = 4*d;
+      const x = C[z]-P[k], y = C[z+1]-P[k+1], r = hypot(x,y);
+      const ux = x/r, uy = y/r;
+      if (hypot(C[z]-P[k+8], C[z+1]-P[k+9]) < 0.35) continue;
+
+      for (const factor of [1, 0.95, 1.05, 0.90, 1.10]) {
+        let ra = jRadius(P, d);
+        for (let n = 0; n < 6; ++n) {
+          const t = Math.min(N, d + Math.round(HZ*halfPeriod(r,ra)));
+          ra = 0.3*ra + 0.7*factor*jRadius(P,t);
+        }
+        const duration = Math.round(HZ*halfPeriod(r,ra));
+        if (ra < 1.10*r || d+duration >= N) continue;
+        const t = 12*(d+duration);
+        const miss = hypot(P[t+8]-P[t]+ra*ux, P[t+9]-P[t+1]+ra*uy);
+        if (miss > 0.52) continue;
+
+        const v = Math.sqrt(mu[0]*(2/r - 2/(r+ra)));
+        const vx = P[k+2]-uy*v, vy = P[k+3]+ux*v;
+        const dv = hypot(vx-C[z+2], vy-C[z+3]);
+        choices.push({d, duration, vx, vy, dv,
+          score: miss + 0.009*dv + 0.022*(d-lap)/HZ});
+      }
+    }
+    return choices.sort((a,b) => a.score-b.score);
+  }
+
+  function tryTransfer(P, C, launch, lap, last, stats, launchDV) {
+    const cap = Math.min(0.060,
+      0.25*stats.minJ*Math.cbrt(mass[2]/3),
+      0.28*stats.minPair*Math.cbrt(mass[2]/mass[1]));
+    const trial = new Float64Array(C.length);
+
+    for (const w of windows(P,C,lap,last).slice(0,80)) {
+      const d = w.d;
+      const s = [C[4*d], C[4*d+1], w.vx, w.vy];
+      trial.set(s, 4*d);
+      let arrival = -1;
+      const stop = Math.min(N, d + Math.ceil(1.40*w.duration + 0.08*HZ));
+      for (let i = d; i < stop; ++i) {
+        if (!shipStep(P,i,s)) break;
+        const n = i+1, k = 12*n;
+        const rs = hypot(s[0]-P[k], s[1]-P[k+1]);
+        if (!(rs > 0.20 && rs < 3.0)) break;
+        trial.set(s, 4*n);
+        if (hypot(s[0]-P[k+8], s[1]-P[k+9]) <= cap) {
+          arrival = n;
+          break;
+        }
+      }
+      if (arrival < d + 0.40*w.duration) continue;
+
+      // A rocket impulse, NOT a position snap. Circularize at the actual
+      // encounter position in Jupiter's instantaneous rest frame.
+      const k = 12*arrival+8;
+      const dx = s[0]-P[k], dy = s[1]-P[k+1], r = hypot(dx,dy);
+      const rvx = s[2]-P[k+2], rvy = s[3]-P[k+3];
+      const sign = dx*rvy-dy*rvx >= 0 ? 1 : -1;
+      const omega = sign*Math.sqrt(mu[2]/(r*r*r));
+      const captureDV = hypot(-omega*dy-rvx, omega*dx-rvy);
+      s[2] = P[k+2]-omega*dy;
+      s[3] = P[k+3]+omega*dx;
+      trial.set(s, 4*arrival);
+
+      // No attachment or orbit constraint after insertion.
+      let captured = true;
+      for (let i = arrival; i < N; ++i) {
+        if (!shipStep(P,i,s)) { captured = false; break; }
+        const j = 12*(i+1)+8;
+        const range = hypot(s[0]-P[j], s[1]-P[j+1]);
+        if (!(range < 1.9*cap && range > 0.40*cap)) {
+          captured = false; break;
+        }
+        trial.set(s, 4*(i+1));
+      }
+      if (!captured) continue;
+
+      C.set(trial.subarray(4*d), 4*d);
+      return {C, launch, lap, burn:d, arrival, cap,
+              burns:[launchDV, w.dv, captureDV]};
+    }
+    return null;
+  }
+
+  function flight(P, stats) {
+    const launch = Math.round(0.16*HZ), k = 12*launch;
+    const x = P[k+4]-P[k], y = P[k+5]-P[k+1], r = hypot(x,y);
+
+    for (const periRatio of [0.52, 0.40, 0.64]) {
+      // Aim for an inner solar orbit. Account for Earth's escape energy
+      // rather than giving the probe a heliocentric velocity at Earth's center.
+      const v = Math.sqrt(mu[0]*2*periRatio/((1+periRatio)*r));
+      let ux = P[k+2]-y/r*v-P[k+6], uy = P[k+3]+x/r*v-P[k+7];
+      const excess = hypot(ux,uy);
+      if (excess < 0.20) continue;
+      ux /= excess; uy /= excess;
+      const launchDV = Math.sqrt(excess**2 + 2*mu[1]/radius[1]);
+      const C = new Float64Array(4*(N+1));
+      for (let i = 0; i <= launch; ++i) {
+        const j = 12*i+4;
+        C.set([P[j]+radius[1]*ux, P[j+1]+radius[1]*uy, P[j+2], P[j+3]], 4*i);
+      }
+
+      const s = Array.from(C.subarray(4*launch, 4*launch+4));
+      s[2] += launchDV*ux; s[3] += launchDV*uy;
+      C.set(s, 4*launch);
+      let px = s[0]-P[k], py = s[1]-P[k+1];
+      let turn = 0, minR = r, clear = 0, lap = -1, last = launch;
+
+      for (let i = launch; i < launch+Math.floor(3.5*HZ); ++i) {
+        if (!shipStep(P,i,s)) break;
+        const n = i+1, j = 12*n;
+        const rx = s[0]-P[j], ry = s[1]-P[j+1], rr = hypot(rx,ry);
+        if (!(rr > 0.21 && rr < 2.75)) break;
+        turn += Math.atan2(px*ry-py*rx, px*rx+py*ry);
+        px = rx; py = ry;
+        minR = Math.min(minR,rr);
+        clear = Math.max(clear,hypot(s[0]-P[j+4],s[1]-P[j+5]));
+
+        if (lap < 0 && turn >= TAU) {
+          if (minR > 0.84*r || clear < 0.38) break;
+          lap = n; // An actual unwrapped 2π turn about the moving Sun.
+        }
+        if (turn >= 1.96*TAU) break;
+        C.set(s, 4*n);
+        last = n;
+      }
+      if (lap >= 0 && last >= lap) {
+        const result = tryTransfer(P,C,launch,lap,last,stats,launchDV);
+        if (result) return result;
+      }
+    }
+    return null;
+  }
+
+  async function preflight() {
+    for (let seed = 1; seed <= 256; ++seed) {
+      $("busy").textContent = `Checking planetary phases and flight windows · set ${seed}`;
+      await wait();
+      const P = ephemeris(seed), stats = assess(P);
+      if (!stats) continue;
+      const gain = separationGain(P,ephemeris(seed,1e-7));
+      if (!Number.isFinite(gain) || gain < 25) continue;
+      const mission = flight(P,stats);
+      if (mission) return {P,stats,gain,seed,...mission};
+    }
+    throw new Error("No checked flight was found in the phase survey.");
+  }
+
+  // -------------------------- Playback and drawing --------------------------
+
+  function display(run) {
+    const {P,C,launch,lap,burn,arrival,cap,stats,gain} = run;
+    const host = $("plot"), seek = $("seek"), play = $("play");
+    const layer = document.createElement("canvas");
+    const lens = $("lens"), lc = lens.getContext("2d");
+    const colors = ["#d39a27","#286ca5","#ad502c","#116c50"];
+    const trails = ["#a47518","rgba(40,108,165,.66)",
+                    "rgba(173,80,44,.69)","rgba(17,108,80,.87)"];
+    const events = [launch,burn,arrival];
+    const when = i => (i/HZ).toFixed(2);
+
+    $("measure").textContent =
+      `Phase set ${run.seed}. Earth's osculating semimajor axis ranges from ` +
+      `${stats.lo.toFixed(2)} to ${stats.hi.toFixed(2)} AU. A twin run with ` +
+      `Jupiter's starting angle changed by 10⁻⁷ rad amplifies the initial ` +
+      `planet-position difference by up to ${gain.toFixed(0)}× during the record.`;
+
+    $("schedule").textContent =
+      `Launch: ${when(launch)} yr · solar loop complete: ${when(lap)} yr · ` +
+      `transfer burn: ${when(burn)} yr · Jupiter insertion: ${when(arrival)} yr. ` +
+      `Ideal burn magnitudes: ${run.burns.map(v => (4.74047*v).toFixed(1)).join(" / ")} km/s.`;
+
+    // Fit the entire physical record with ONE uniform scale and fixed center.
+    let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+    let sunExtent = 0;
+    for (let i = 0; i <= N; ++i) {
+      for (let b = 0; b < 4; ++b) {
+        const a = b === 3 ? C : P, z = b === 3 ? 4*i : 12*i+4*b;
+        xmin = Math.min(xmin,a[z]); xmax = Math.max(xmax,a[z]);
+        ymin = Math.min(ymin,a[z+1]); ymax = Math.max(ymax,a[z+1]);
+      }
+      sunExtent = Math.max(sunExtent,hypot(P[12*i],P[12*i+1]));
+    }
+
+    let W = 0, V = 0, scale = 1, ox = 0, oy = 0, pen, traced = 0;
+    const X = x => ox+scale*x, Y = y => oy-scale*y;
+    function fit(w,h,density) {
+      W = w; V = h;
+      const pad = Math.min(32,0.085*Math.min(w,h));
+      scale = Math.min((w-2*pad)/(xmax-xmin), (h-2*pad)/(ymax-ymin));
+      ox = (w-scale*(xmin+xmax))/2; oy = (h+scale*(ymin+ymax))/2;
+      layer.width = Math.round(w*density); layer.height = Math.round(h*density);
+      pen = layer.getContext("2d");
+      pen.setTransform(density,0,0,density,0,0);
+      pen.lineCap = pen.lineJoin = "round";
+      traced = 0;
+    }
+
+    // Persistent transparent ink layer. Rebuild only on rewind or resize.
+    function extendTrails(end) {
+      if (end < traced) { pen.clearRect(0,0,W,V); traced = 0; }
+      if (end === traced) return;
+      for (let b = 0; b < 4; ++b) {
+        const a = b === 3 ? C : P, stride = b === 3 ? 4 : 12;
+        const off = b === 3 ? 0 : 4*b;
+        let z = stride*traced+off;
+        pen.beginPath();
+        pen.moveTo(X(a[z]),Y(a[z+1]));
+        for (let i = traced+1; i <= end; ++i) {
+          z += stride;
+          pen.lineTo(X(a[z]),Y(a[z+1]));
+        }
+        pen.lineWidth = b === 3 ? 1.65 : 1.15;
+        pen.strokeStyle = trails[b];
+        pen.stroke();
+      }
+      traced = end;
+    }
+
+    function disk(c,x,y,r,color) {
+      c.fillStyle = color; c.beginPath(); c.arc(x,y,r,0,TAU); c.fill();
+    }
+
+    // The local lens makes solar reflex motion and Jovian capture legible
+    // without exaggerating distances in the main view.
+    function drawLens(end, bodies) {
+      const local = end >= arrival, start = local ? arrival : 0;
+      const w = lens.width, h = lens.height, cx = w/2, cy = h/2;
+      const sc = 0.43*h / (local ? 1.3*cap : sunExtent);
+      lc.fillStyle = "#dcdcdc"; lc.fillRect(0,0,w,h);
+      lc.fillStyle = "#98a39d";
+      lc.fillRect(cx-4,cy,8,1); lc.fillRect(cx,cy-4,1,8);
+
+      lc.strokeStyle = colors[local ? 3 : 0]; lc.lineWidth = 1.1;
+      lc.beginPath();
+      const hop = Math.max(1,Math.floor((end-start)/1700));
+      for (let i = start; i <= end; i += hop) {
+        const x = local ? C[4*i]-P[12*i+8] : P[12*i];
+        const y = local ? C[4*i+1]-P[12*i+9] : P[12*i+1];
+        if (i === start) lc.moveTo(cx+sc*x,cy-sc*y);
+        else lc.lineTo(cx+sc*x,cy-sc*y);
+      }
+      const x = local ? bodies[3][0]-bodies[2][0] : bodies[0][0];
+      const y = local ? bodies[3][1]-bodies[2][1] : bodies[0][1];
+      lc.lineTo(cx+sc*x,cy-sc*y); lc.stroke();
+      if (local) disk(lc,cx,cy,4.5,colors[2]);
+      disk(lc,cx+sc*x,cy-sc*y,3,colors[local ? 3 : 0]);
+      $("lensTitle").textContent = local ? "Jupiter frame · captured spacecraft"
+                                         : "Barycentre · magnified Sun wobble";
+    }
+
+    let pos = 0, playing = true, previous = performance.now();
+    function buttonText() {
+      play.textContent = playing ? "Pause" : pos >= N ? "Replay" : "Play";
+    }
+    function toggle() {
+      if (!playing && pos >= N) pos = 0;
+      playing = !playing; previous = performance.now(); buttonText();
+    }
+    function restart() { pos = 0; playing = true; previous = performance.now(); buttonText(); }
+    play.onclick = toggle;
+    $("restart").onclick = restart;
+    seek.max = N;
+    seek.oninput = () => { pos = Number(seek.value); playing = false; buttonText(); };
+    window.addEventListener("keydown", e => {
+      if (/INPUT|SELECT|BUTTON|TEXTAREA|SUMMARY/.test(e.target.tagName)) return;
+      if (e.code === "Space") { e.preventDefault(); toggle(); }
+      if (e.key.toLowerCase() === "r") restart();
+    });
+
+    function paint(ctx, drawDisk) {
+      const now = performance.now();
+      const elapsed = Math.min(0.06,(now-previous)/1000);
+      previous = now;
+      if (playing) {
+        pos += elapsed * 0.125 * HZ * Number($("speed").value);
+        if (pos >= N) {
+          if ($("repeat").checked) pos %= N;
+          else { pos = N; playing = false; buttonText(); }
+        }
+      }
+
+      const end = Math.floor(pos), n = Math.min(N-1,end), f = pos-n;
+      extendTrails(end);
+      ctx.save();
+      ctx.drawImage(layer,0,0,W,V);
+
+      // Barycentre cross and a scale bar.
+      ctx.fillStyle = "#83908a";
+      ctx.fillRect(ox-4,oy,8,1); ctx.fillRect(ox,oy-4,1,8);
+      const unit = scale > W*0.28 ? 0.5 : 1;
+      ctx.fillStyle = "#53615a"; ctx.font = "11px system-ui";
+      ctx.fillText(`${unit} AU`,14,V-19);
+      ctx.fillRect(14,V-14,unit*scale,1);
+
+      for (const e of events) {
+        if (e > end) continue;
+        ctx.save();
+        ctx.translate(X(C[4*e]),Y(C[4*e+1])); ctx.rotate(Math.PI/4);
+        ctx.fillStyle = "#35574b"; ctx.fillRect(-2.8,-2.8,5.6,5.6);
+        ctx.fillStyle = "#f5f6f2"; ctx.fillRect(-1.3,-1.3,2.6,2.6);
+        ctx.restore();
+      }
+
+      // Interpolate for display only. Physics never depends on frame rate.
+      const bodies = [];
+      for (let b = 0; b < 4; ++b) {
+        const a = b === 3 ? C : P, stride = b === 3 ? 4 : 12;
+        const z = stride*n + (b === 3 ? 0 : 4*b);
+        const s = [];
+        for (let j = 0; j < 4; ++j) s[j] = a[z+j]+f*(a[z+stride+j]-a[z+j]);
+        bodies.push(s);
+        if (b < 3) drawDisk(X(s[0]),Y(s[1]),[8,5.1,6.6][b],colors[b]);
+      }
+
+      const ship = bodies[3], ref = bodies[end >= arrival ? 2 : 0];
+      ctx.save();
+      ctx.translate(X(ship[0]),Y(ship[1]));
+      ctx.rotate(Math.atan2(ref[3]-ship[3],ship[2]-ref[2]));
+      ctx.beginPath();
+      ctx.moveTo(6.2,0); ctx.lineTo(-4.3,-3.6);
+      ctx.lineTo(-2.3,0); ctx.lineTo(-4.3,3.6); ctx.closePath();
+      ctx.fillStyle = colors[3]; ctx.fill();
+      ctx.restore();
+      ctx.restore();
+
+      drawLens(end,bodies);
+      $("phase").textContent =
+        end < launch  ? "On Earth · awaiting launch" :
+        end < lap     ? "Free flight · circling the Sun" :
+        end < burn    ? "Solar loop complete · coasting to the window" :
+        end < arrival ? "Transfer coast · outbound to Jupiter" :
+                        "Arrival complete · orbiting Jupiter";
+      const rs = hypot(ship[0]-bodies[0][0],ship[1]-bodies[0][1]);
+      const rj = hypot(ship[0]-bodies[2][0],ship[1]-bodies[2][1]);
+      $("ranges").textContent =
+        `Spacecraft range — Sun: ${rs.toFixed(3)} AU · Jupiter: ${rj.toFixed(3)} AU`;
+      $("clock").textContent = `${(pos/HZ).toFixed(2)} / ${YEARS} yr`;
+      seek.value = end;
+    }
+
+    $("busy").remove();
+    $("controls").disabled = false;
+    const density = Math.min(2,window.devicePixelRatio || 1);
+
+    if (window.p5) {
+      new p5(p => {
+        p.setup = () => {
+          p.pixelDensity(density);
+          p.createCanvas(host.clientWidth,host.clientHeight);
+          p.noStroke();
+          fit(p.width,p.height,density);
+        };
+        p.draw = () => {
+          if (W !== host.clientWidth || V !== host.clientHeight) {
+            p.resizeCanvas(host.clientWidth,host.clientHeight,true);
+            fit(p.width,p.height,density);
+          }
+          p.background(220);
+          p.noStroke();
+          paint(p.drawingContext,(x,y,r,c) => {
+            p.fill(c); p.circle(x,y,2*r);
+          });
+        };
+      },host);
+    } else {
+      // Offline fallback: identical ephemeris, flight, controls, and trails.
+      const canvas = document.createElement("canvas");
+      host.appendChild(canvas);
+      const ctx = canvas.getContext("2d");
+      function frame() {
+        const w = host.clientWidth, h = host.clientHeight;
+        if (W !== w || V !== h) {
+          canvas.width = Math.round(w*density); canvas.height = Math.round(h*density);
+          canvas.style.width = w+"px"; canvas.style.height = h+"px";
+          ctx.setTransform(density,0,0,density,0,0);
+          fit(w,h,density);
+        }
+        ctx.fillStyle = "rgb(220,220,220)"; ctx.fillRect(0,0,W,V);
+        paint(ctx,(x,y,r,c) => disk(ctx,x,y,r,c));
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    }
+  }
+
+  preflight().then(display).catch(err => {
+    console.error(err);
+    const message = $("busy") || $("phase");
+    message.textContent = "Preflight error: " + err.message;
+  });
+})();
+</script>
+</body>
+</html>
